@@ -785,10 +785,8 @@ fn draw_bursts(
 }
 
 fn fade(color: Color32, alpha: f32) -> Color32 {
-    Color32::from_rgba_unmultiplied(
-        color.r(),
-        color.g(),
-        color.b(),
+    with_alpha(
+        color,
         ((color.a() as f32) * alpha).round().clamp(0.0, 255.0) as u8,
     )
 }

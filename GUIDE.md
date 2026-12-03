@@ -3115,7 +3115,7 @@ Tests:
 
 * `swap_systems_exchanges_coords_and_refreshes_distance`, `swap_systems_unknown_id_errors` in [src/model/sector_model/mutation.rs](src/model/sector_model/mutation.rs).
 * `swap_systems_round_trip`, `replace_system_round_trip` in [builder/src/builder/command.rs](builder/src/builder/command.rs).
-* `handle_click_select_focuses_system`, `handle_click_shift_adds_to_selection`, `handle_drag_drop_move_succeeds`, `handle_drag_drop_collision_arms_dialog`, `handle_drag_drop_out_of_bounds_rejected`, `apply_rect_select_picks_systems_in_box`, `map_cache_refresh_populates_subsectors`, `map_cache_stable_across_idempotent_calls`, `secondary_click_on_system_opens_menu`, `secondary_click_on_empty_hex_returns_empty_hex_target`, `secondary_click_dismissed_during_drag`, `secondary_click_dismissed_during_rect_select`, `secondary_click_in_region_paint_needs_ctrl`, `multi_selection_target_when_two_selected`, `escape_closes_menu`, `context_menu_field_default_none` in [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs).
+* `handle_click_select_focuses_system`, `handle_click_shift_adds_to_selection`, `handle_drag_drop_move_succeeds`, `handle_drag_drop_collision_arms_dialog`, `handle_drag_drop_out_of_bounds_rejected`, `apply_rect_select_picks_systems_in_box`, `map_cache_refresh_populates_subsectors`, `map_cache_stable_across_idempotent_calls`, `secondary_click_on_system_opens_menu`, `secondary_click_on_empty_hex_returns_empty_hex_target`, `secondary_click_dismissed_during_drag`, `secondary_click_dismissed_during_rect_select`, `secondary_click_in_region_paint_needs_ctrl`, `multi_selection_target_when_two_selected`, `context_menu_field_default_none` in [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs).
 * `bulk_rename_applies_pattern`, `bulk_control_state_flips_selection`, `bulk_pin_unpin_round_trip`, `apply_coord_move_rejects_out_of_bounds`, `system_view_renders_when_no_worlds`, `world_click_updates_selected_world_id` in [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs).
 * §CTX1 Phase 6: `pick_world_orbital_returns_{star_at_center, background_at_corner, world_when_on_planet, empty_orbit_on_ring_without_planet}` in [gui-core/src/system_view.rs](gui-core/src/system_view.rs); `set_star_round_trip`, `remove_star_clears_spectral`, `set_star_spectral_round_trip`, `set_star_spectral_errors_when_no_star`, `rename_world_round_trip`, `set_world_orbit_round_trip` in [builder/src/builder/command.rs](builder/src/builder/command.rs); `resolve_star_pick_returns_star_target`, `resolve_world_pick_uses_world_index`, `add_star_then_remove_round_trips_through_bus`, `cycle_spectral_class_wraps_to_first_when_unknown`, `set_world_orbit_dispatches_command_when_changed`, `set_world_orbit_noop_when_unchanged`, `duplicate_world_produces_unique_id`, `add_world_at_orbit_sets_orbit`, `remove_world_drops_world`, `rename_world_open_arms_dialog`, `focus_star_details_arms_scroll_target` in [builder/src/builder/panels/system_map.rs](builder/src/builder/panels/system_map.rs).
 
@@ -3290,7 +3290,7 @@ Phase B §10. The FACTIONS tab in [builder/src/builder/panels/factions.rs](build
 Tests:
 
 * `optional_style_fields_skip_serialize_when_none`, `optional_style_fields_round_trip` in [src/gen/factions.rs](src/gen/factions.rs).
-* `hex_round_trip`, `hex_rejects_bad_input`, `border_parser_covers_all_variants`, `overrides_replace_derived_fields`, `overrides_none_leaves_derived_intact` in [src/gen/faction_style.rs](src/gen/faction_style.rs).
+* `hex_round_trip`, `hex_rejects_bad_input`, `overrides_replace_derived_fields`, `overrides_none_leaves_derived_intact` in [src/gen/faction_style.rs](src/gen/faction_style.rs).
 
 #### REG1–REG7 regions panel (DONE)
 
@@ -3565,7 +3565,7 @@ BUILDER_REQS §20 (ST1..ST4). Planetary sites are a pure overlay over the finish
 | ST3 player-edition toggle | `BuilderState::sites_player_edition` is flipped by the "player edition (--player)" checkbox in `show_header_actions`; `recompute_sites` overrides `SitesConfig::player_edition` from this flag every run so the cached report drops rows where `public_status != actual_status` — mirroring the CLI `--player` behaviour. The detail card and the list grid also hide the `Actual` column when the flag is on. |
 | ST4 sites.toml editor + round-trip | `show_config_section` binds `SitesConfig::max_per_world` (DragValue, 0..=32) and `SitesConfig::skip_uninhabited` (checkbox). The shared `panels::catalog_save_row` writes `data/sites.toml` through `project_io::save_project` (`[inputs].sites` defaults to `data/sites.toml` and is filled in lazily by `ensure_sites_catalog` on first edit). `project_io::catalogs_from_input` / `save_project_as` / `reload_catalog` and the file watcher round-trip the file alongside the other catalogs. |
 
-`BuilderState` adds six sites fields: `sites_report: Option<SitesReport>`, `sites_auto_recompute: bool`, `sites_player_edition: bool`, `sites_filter_kind: Option<SiteKind>`, `selected_site_id: Option<String>`, `sites_edit_target: Option<String>`. Defaults: `None` / `true` / `false` / `None` / `None` / `None` in both `new_blank` and the `.sgforge` session loader. `DataCatalogs::sites: Option<SitesConfig>` mirrors the on-disk file; the [`SitesConfig::manual`](src/gen/sites.rs) field — already present from §46 PSI2 — is appended after derivation and survives "Auto-derive sites". `synthesize_project_input` now feeds `data_catalogs.sites` to validation / regeneration instead of `SitesConfig::default()`.
+`BuilderState` adds five sites fields: `sites_report: Option<SitesReport>`, `sites_auto_recompute: bool`, `sites_player_edition: bool`, `sites_filter_kind: Option<SiteKind>`, `selected_site_id: Option<String>`. Defaults: `None` / `true` / `false` / `None` / `None` in both `new_blank` and the `.sgforge` session loader. `DataCatalogs::sites: Option<SitesConfig>` mirrors the on-disk file; the [`SitesConfig::manual`](src/gen/sites.rs) field — already present from §46 PSI2 — is appended after derivation and survives "Auto-derive sites". `synthesize_project_input` now feeds `data_catalogs.sites` to validation / regeneration instead of `SitesConfig::default()`.
 
 ### MISSIONS tab — §M1..§M5
 
@@ -3777,12 +3777,13 @@ Public surface:
 Re-exported types: `AppConfig`, `SectorError`, `ProjectInput`, `ProjectCatalogs`, `InvariantReport`,
 `InvariantViolation`, `GeneratedSector`, `GeneratedSystem`, `HexCoord`,
 `Subsector`, `SubsectorConfig`, `SubsectorBuildError`,
-`ConflictState`, `HYSTERESIS_TICKS`,
-`MapTheme`, `MapThemeConfig`, `LabelDensity`, `LegendStyle`,
-`RouteLineMode`, `SymbolSet`, `ValidationIssue`, `ValidationReport`,
-`HistoryConfig`, `SectorChronicle`, `HistoryEvent`, `SectorProgress`,
-`Segmentum`, `SegmentumProgress`, `Stage`, and `RerollNonces` (the last two
-are the §4.2 prefix-run seam).
+`ConflictState`, `HYSTERESIS_TICKS`, `ValidationIssue`, `ValidationReport`,
+`SectorProgress`, `Segmentum`, `SegmentumProgress`, `Stage`, and `RerollNonces`
+(the last two are the §4.2 prefix-run seam). Overlay types are reached through
+their module aliases rather than the crate root: `sectorforge::map_theme::{MapTheme,
+MapThemeConfig, LabelDensity, LegendStyle, RouteLineMode, SymbolSet}`,
+`sectorforge::history::{HistoryConfig, SectorChronicle, HistoryEvent}`, and
+likewise `sectorforge::economy`, `sectorforge::regions` and `sectorforge::relations`.
 
 ### Typed identifiers
 
@@ -3798,9 +3799,9 @@ IDs are strongly typed via the newtypes in [src/model/ids.rs](src/model/ids.rs):
 Most string-valued DTO fields across `sector_model.rs` and `analytics.rs`
 (names, tags, kind/disposition, world classifications, distribution-map keys)
 use `Arc<str>` rather than `String` to cut clone cost on hot generation /
-analysis paths. The `text_edit` / `text_field_id` / `combo_*_id` GUI helpers
-accept any `AsRef<str> + From<String>` so they round-trip `Arc<str>` fields
-through a scratch `String` while keeping `egui::TextEdit` unchanged.
+analysis paths. The `text_field_id` GUI helper accepts any
+`AsRef<str> + From<String>` so it round-trips `Arc<str>` fields through a
+scratch `String` while keeping `egui::TextEdit` unchanged.
 
 Each newtype is `#[serde(transparent)]` so on-disk JSON is unchanged from the
 earlier String-based representation: existing `sector.json` files round-trip
@@ -3987,8 +3988,8 @@ across runs, so a regression check is a diff away.
 |---|---|
 | [src/lib.rs](src/lib.rs) | Public API surface and re-exports (with doc-tests + `# Errors` on every fallible fn) |
 | [src/main.rs](src/main.rs) | `sectorforge` binary entry: parses `cli::Cli`, dispatches to `cli::run`, maps `SectorError` → a stable exit code via `cli::exit_code::from_error` (sysexits-style: 1/65/70/74/78, 130 for cancel) |
-| [src/cli/mod.rs](src/cli/mod.rs) | Clap `Cli`/`Command` definitions (each variant wraps the subcommand's `<Name>Args` struct, declared beside its runner) + one-line-per-variant `run` dispatcher |
-| [src/cli/common.rs](src/cli/common.rs) | Shared CLI helpers: `print_json`/`to_json_pretty`, validation+invariant+workbook printers, `parse_heatmap`, `resolve_sector_with_cfg`, all `log_*progress` hooks |
+| [src/cli/mod.rs](src/cli/mod.rs) | Clap `Cli`/`Command` definitions (each variant wraps the subcommand's `<Name>Args` struct, declared beside its runner, or the shared `common::ReportArgs` for `history`/`personae`/`relations`/`economy`) + one-line-per-variant `run` dispatcher |
+| [src/cli/common.rs](src/cli/common.rs) | Shared CLI helpers: `print_json`/`to_json_pretty`, validation+invariant+workbook printers, `parse_heatmap`, `resolve_sector_with_cfg`, `ReportArgs` (the shared `--project`/`--sector`/`--out`/`--json` flags of the nine derived-report subcommands), all `log_*progress` hooks |
 | [src/cli/generate.rs](src/cli/generate.rs) | `generate` + `generate-system` runners (incl. §15 NEW2 constraint search wiring) |
 | [src/cli/generate_all.rs](src/cli/generate_all.rs) | `generate-all` runner: batch `run_generate` over every `sectorforge.toml`-bearing subdir of `--dir` (default `examples`), sorted order, continue-on-failure |
 | [src/cli/validate.rs](src/cli/validate.rs) | `validate`, `validate-sector`, `render-markdown`, `inspect-worlds` runners |
@@ -4039,7 +4040,7 @@ across runs, so a regression check is a diff away.
 | [src/export/svg_export/mod.rs](src/export/svg_export/mod.rs) | SVG export facade: `render_sector_svg`, `write_sector_svg_to`, `write_sector_svg_to_with`, top-level orchestrator, shared `HEX_SIZE` constant + `star_radius_ratio` helper |
 | [src/export/svg_export/primitives.rs](src/export/svg_export/primitives.rs) | `<rect>` / `<circle>` / `<polygon>` / `<line>` / `<text>` emitters + XML escaping |
 | [src/export/svg_export/colors.rs](src/export/svg_export/colors.rs) | Star spectral colours, route stability/thickness, RGBA mix/tint/darken/dim, string-truncation helper |
-| [src/export/svg_export/geom.rs](src/export/svg_export/geom.rs) | `MapBounds`, `map_bounds`, `hex_center`, `hex_vertices` |
+| [src/export/svg_export/geom.rs](src/export/svg_export/geom.rs) | `MapBounds`, `map_bounds`, `hex_center` (wrappers over `render_core/geom.rs`) |
 | [src/export/svg_export/grid.rs](src/export/svg_export/grid.rs) | Hex grid fill + subsector polka-dot borders; re-exports the shared tint computation `render_core::grid::compute_heat_tints` |
 | [src/export/svg_export/routes.rs](src/export/svg_export/routes.rs) | Route line drawing — solid/strided/jagged/zigzag/disc-trail/chevron/tripod/burst patterns + midpoint route-control glyph; exports `draw_route_pattern` for the legend |
 | [src/export/svg_export/regions.rs](src/export/svg_export/regions.rs) | §5 warp-region label overlay (centroid anchor, truncated uppercase) |
@@ -4072,7 +4073,7 @@ across runs, so a regression check is a diff away.
 | [src/gen/factions.rs](src/gen/factions.rs) | Faction file types |
 | [src/gen/routes.rs](src/gen/routes.rs) | Route-rules file types, including modifier conditions for notable feature, world type, government, and route type |
 | [src/model/rng.rs](src/model/rng.rs) | Stage-based deterministic RNG |
-| [src/model/taxonomy.rs](src/model/taxonomy.rs) | Variant-name ↔ enum bridge |
+| [src/model/taxonomy.rs](src/model/taxonomy.rs) | Variant-name → enum parsing (`parse_*_variant`); the enum → name direction is derived `Debug` |
 | [src/model/ids.rs](src/model/ids.rs) | Typed-id newtypes (`SystemId` / `WorldId` / `FactionId` / `RouteId`, `#[serde(transparent)]`) + canonical id-string constructors |
 | [src/model/errors.rs](src/model/errors.rs) | `SectorError` type |
 | [src/gen/faction_style.rs](src/gen/faction_style.rs) | Pure-data per-faction style (RGB fill/accent + glyph + border); shared by GUI + PNG renderers |
@@ -4094,7 +4095,7 @@ across runs, so a regression check is a diff away.
 | [viewer/src/app/export_ui.rs](viewer/src/app/export_ui.rs) | PNG / SVG / HTML export dialogs + sector JSON bundle export, dispatched through background export jobs with all-system PNG cancellation |
 | [gui-core/src/sector_view/](gui-core/src/sector_view/mod.rs) | Hex map render widget — split (F3) into view / render / cache |
 | [gui-core/src/system_view.rs](gui-core/src/system_view.rs) | System detail panel widget |
-| [viewer/src/factions_overview.rs](viewer/src/factions_overview.rs) | High-level faction overview and broad edit-mode controls |
+| [viewer/src/factions_overview.rs](viewer/src/factions_overview.rs) | High-level faction overview table |
 | [viewer/src/data_editor.rs](viewer/src/data_editor.rs) | `worlds.toml` data editor UI |
 | [viewer/src/route_planner.rs](viewer/src/route_planner.rs) | Route planner (Safest / Shortest / Strategic) |
 | [gui-core/src/info_panel/](gui-core/src/info_panel/mod.rs) | Text formatting widgets — split (F8) by entity section |
@@ -4330,12 +4331,19 @@ reuse the domain stance and system-state enums; their count and decimal report
 helpers retain integer comparisons, float conversion order, and printed precision.
 
 CLI commands own their `clap::Args` structs in [src/cli/](src/cli/), keeping flags,
-defaults, and help text beside each handler. Public facade names remain available
+defaults, and help text beside each handler. The nine derived-report commands
+share one `common::ReportArgs` (`--project`/`--sector`/`--out`/`--json`).
+`history`/`personae`/`relations`/`economy` take it directly.
+`hooks`/`missions`/`prose`/`sites`/`interestingness` put
+`#[command(flatten)] pub report: ReportArgs` first in their own `*Args`, so flag
+order and `--help` text are unchanged. Public facade names remain available
 as re-exports where no adaptation is needed. Validation retains every rule and
 diagnostic string; shared codes are string constants.
 
 PNG and SVG share label predicates, legend metadata (`render_core/legend.rs`: row
-tables, `legend_lines`, `faction_row`, `legend_width`), heat tint calculation
+tables, `legend_lines`, `faction_row`, `legend_width`), the FACTIONS legend rows
+(`render_core/labels.rs`: `faction_legend_rows`, one display-bucket pass per
+legend), heat tint calculation
 (`grid::compute_heat_tints`), the `f32` hex layout (`render_core/geom.rs`), and test
 fixtures (`test_fixtures::sample_sector`) in
 [src/export/render_core/](src/export/render_core/). Each backend keeps its original
@@ -4427,4 +4435,4 @@ so a thin preset that `inherits = "_base"` must overlay the nested versions.
 `data/routes/regions.toml` is mandatory — the scaffolder patches its
 `count`/`mean_size` in place. The
 `themed_baselines_scaffold_load_validate_and_enable_overlays` integration test
-guards this for all four presets.
+guards this for `_full` and all four themed presets.

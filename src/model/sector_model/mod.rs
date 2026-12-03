@@ -320,8 +320,8 @@ impl From<WorldDto> for WorldDtoRaw {
 /// Find the variant in `variants` whose `Display` form equals `s`. The wire
 /// strings are exactly each enum's `Display` (= `{:?}` variant name), which is
 /// what the serialize side writes — so this is the exact inverse. Used for the
-/// enums whose hand-written `FromStr` accepts the *spaced* display form
-/// (e.g. `Population` parses "Densely Populated", not the wire "DenselyPopulated").
+/// enums whose `display_name()` is the *spaced* form (e.g. `Population`'s
+/// "Densely Populated", not the wire "DenselyPopulated").
 fn find_by_display<T: Clone + core::fmt::Display>(variants: &[T], s: &str) -> Option<T> {
     variants.iter().find(|v| v.to_string() == s).cloned()
 }

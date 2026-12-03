@@ -8,7 +8,7 @@ This checklist covers the full surface. Skip steps explicitly marked *optional* 
 
 Add one `Variant => "Display Label"` line to the `world_enum! { … WorldType { … } }` declaration (line ~61), keeping the (roughly alphabetical) order. The macro ([src/worlds.rs:11](../src/worlds.rs#L11)) generates the `pub enum`, `WorldType::VARIANTS` (in declaration order) and `display_name()` from that single line, so the three can't drift apart. Declaration order therefore drives UI dropdowns and golden tests.
 
-The label must be **unique** — `FromStr` (line ~372) resolves by linear search over `VARIANTS` comparing `display_name()`, so a duplicate string makes one variant unparseable. `FromStr` needs no manual arm.
+`WorldType` has no `FromStr` (the only one in worlds.rs is `StarColour`'s, which parses spectral codes). Variant names are parsed by derived serde and `taxonomy::parse_world_type_variant` (step 2), so no parse arm is needed. Keep the label **unique** so the `display_name()` dropdowns stay unambiguous.
 
 The `Debug`/`Display` impls use the Rust identifier (`Self::HiveWorld` prints `HiveWorld`), so the variant name is what TOML files reference. Pick a `CamelCase` name that won't need quoting in TOML.
 
@@ -21,7 +21,7 @@ The `Debug`/`Display` impls use the Rust identifier (`Self::HiveWorld` prints `H
 Two string-keyed match tables provide built-in behavior. Either extend them or supply equivalents via TOML overrides.
 
 1. **`default_world_type_vector`** (line ~11): production/consumption vector (ore / promethium / foodstuffs / manufactured / archeotech / recruits). Falls through to a neutral default if absent.
-2. **`default_strategic_world_type`** (line ~101): strategic output bucket. Same fallback behavior.
+2. **`default_strategic_world_type`** (line ~93): strategic output bucket. Same fallback behavior.
 
 *Optional* if your project's `economy.toml` already covers the variant — note the two tables have **different** TOML keys, and they merge differently:
 
@@ -60,7 +60,7 @@ cargo test --workspace                       # enum coverage + loader tests
 cargo test --test it -- golden               # byte-stable output check
 ```
 
-One test **will** fail by construction: `assert_eq!(WorldType::VARIANTS.len(), 24)` in [builder/src/builder/panels/world/mod.rs:289](../builder/src/builder/panels/world/mod.rs#L289). Bump the count.
+One test **will** fail by construction: `assert_eq!(WorldType::VARIANTS.len(), 24)` in [builder/src/builder/panels/world/mod.rs:296](../builder/src/builder/panels/world/mod.rs#L296). Bump the count.
 
 If the new variant appears in golden inputs, golden tests will fail — review the diff, confirm it's expected, and re-bake the goldens. The CLAUDE.md determinism invariant still applies: only re-bake when *you* changed the rendering or generation logic, not because a flaky byte changed.
 
@@ -72,7 +72,7 @@ Quick grep to confirm no stragglers:
 grep -rn "HiveWorld" src/ builder/ viewer/ gui-core/ --include="*.rs"
 ```
 
-Most hits are test fixtures (including `src/gen/world_pool.rs:384`, which is inside `#[cfg(test)] mod tests`). The production code that genuinely branches per world type, outside `src/worlds.rs` and the economy tables of step 3, is:
+Most hits are test fixtures (including `src/gen/world_pool.rs:358`, which is inside `#[cfg(test)] mod tests`). The production code that genuinely branches per world type, outside `src/worlds.rs` and the economy tables of step 3, is:
 
 - `src/gen/surface_region.rs:88` — surface-region mix per world type.
 - `src/gen/sites.rs:273` — candidate site kinds per world type.

@@ -32,16 +32,10 @@ pub fn goldens_dir() -> Utf8PathBuf {
     Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens")
 }
 
-/// Absolute path to the freshly built `sectorforge` binary (the
-/// `CARGO_BIN_EXE_*` cargo-test env var). Shared by the CLI smoke + behaviour
-/// suites that drive the binary as a subprocess.
-pub fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_sectorforge")
-}
-
-/// Run the binary with `args`, returning `(exit_code, stdout, stderr)`.
+/// Run the freshly built `sectorforge` binary (the `CARGO_BIN_EXE_*` cargo-test
+/// env var) with `args`, returning `(exit_code, stdout, stderr)`.
 pub fn run_cli(args: &[&str]) -> (Option<i32>, String, String) {
-    let out = Command::new(bin())
+    let out = Command::new(env!("CARGO_BIN_EXE_sectorforge"))
         .args(args)
         .output()
         .unwrap_or_else(|e| panic!("failed to spawn `sectorforge {args:?}`: {e}"));

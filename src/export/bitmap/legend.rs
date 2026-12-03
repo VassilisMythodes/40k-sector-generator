@@ -3,9 +3,6 @@
 use image::{Rgba, RgbaImage};
 
 use crate::heatmap::HeatmapMode;
-use crate::importance::{
-    DEFAULT_DISPLAY_CAP as FACTION_DISPLAY_CAP, DEFAULT_MINOR_FRACTION as FACTION_MINOR_FRACTION,
-};
 use crate::map_theme::LegendStyle;
 use crate::sector_model::{GeneratedSector, RouteType};
 
@@ -14,8 +11,9 @@ use super::geom::Geom;
 use super::primitives::{draw_line_thick, draw_rect_outline, draw_text, fill_circle, fill_rect};
 use super::routes::{draw_route_pattern_legend, ControlKind};
 use super::RenderOptions;
+use crate::export::render_core::labels::faction_legend_rows;
 use crate::export::render_core::legend::{
-    faction_row, legend_lines, COMPACT_STABILITY_ROWS, CONTROL_ROWS, STABILITY_ROWS,
+    legend_lines, COMPACT_STABILITY_ROWS, CONTROL_ROWS, STABILITY_ROWS,
 };
 
 pub(super) fn legend_height(sector: &GeneratedSector, g: &Geom, opts: &RenderOptions) -> i32 {
@@ -226,13 +224,7 @@ pub(super) fn draw_legend(
     if !sector.factions.is_empty() {
         draw_text(img, x0, y, "FACTIONS", opts.theme.text, body);
         y += line_h;
-        let buckets = crate::importance::compute_display_buckets(
-            sector,
-            FACTION_MINOR_FRACTION,
-            FACTION_DISPLAY_CAP,
-        );
-        for b in &buckets {
-            let (label, sys_n, world_n, swatch_rgb) = faction_row(b);
+        for (label, sys_n, world_n, swatch_rgb) in faction_legend_rows(sector) {
             let swatch_color = rgba(swatch_rgb);
             fill_rect(img, x0, y + 2 * g.scale, swatch, swatch, swatch_color);
             draw_rect_outline(
@@ -307,13 +299,7 @@ fn draw_compact_legend_body(
     if !sector.factions.is_empty() {
         draw_text(img, x0, y, "FACTIONS", opts.theme.text, body);
         y += line_h;
-        let buckets = crate::importance::compute_display_buckets(
-            sector,
-            FACTION_MINOR_FRACTION,
-            FACTION_DISPLAY_CAP,
-        );
-        for b in &buckets {
-            let (label, sys_n, _, swatch_rgb) = faction_row(b);
+        for (label, sys_n, _, swatch_rgb) in faction_legend_rows(sector) {
             let swatch_color = rgba(swatch_rgb);
             fill_rect(img, x0, y + 2 * g.scale, swatch, swatch, swatch_color);
             draw_rect_outline(

@@ -410,8 +410,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
             "rel_pub",
             &mut ov.public_attitude,
             ATTITUDES,
-            RelationAttitude::label,
-            |v: RelationAttitude| v.as_slug(),
+            |v: RelationAttitude| (v.label(), v.as_slug()),
         );
         changed |= override_combo(
             ui,
@@ -420,8 +419,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
             "rel_sec",
             &mut ov.secret_attitude,
             ATTITUDES,
-            RelationAttitude::label,
-            |v: RelationAttitude| v.as_slug(),
+            |v: RelationAttitude| (v.label(), v.as_slug()),
         );
         changed |= override_combo(
             ui,
@@ -430,8 +428,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
             "rel_treaty",
             &mut ov.treaty_status,
             TREATIES,
-            TreatyStatus::label,
-            |v: TreatyStatus| v.as_slug(),
+            |v: TreatyStatus| (v.label(), v.as_slug()),
         );
     });
 
@@ -455,8 +452,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
                     "rel_ab_pub",
                     &mut ov.a_public_attitude,
                     ATTITUDES,
-                    RelationAttitude::label,
-                    |v: RelationAttitude| v.as_slug(),
+                    |v: RelationAttitude| (v.label(), v.as_slug()),
                 );
                 changed |= override_combo(
                     ui,
@@ -465,8 +461,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
                     "rel_ab_sec",
                     &mut ov.a_secret_attitude,
                     ATTITUDES,
-                    RelationAttitude::label,
-                    |v: RelationAttitude| v.as_slug(),
+                    |v: RelationAttitude| (v.label(), v.as_slug()),
                 );
             });
             ui.separator();
@@ -487,8 +482,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
                     "rel_ba_pub",
                     &mut ov.b_public_attitude,
                     ATTITUDES,
-                    RelationAttitude::label,
-                    |v: RelationAttitude| v.as_slug(),
+                    |v: RelationAttitude| (v.label(), v.as_slug()),
                 );
                 changed |= override_combo(
                     ui,
@@ -497,8 +491,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
                     "rel_ba_sec",
                     &mut ov.b_secret_attitude,
                     ATTITUDES,
-                    RelationAttitude::label,
-                    |v: RelationAttitude| v.as_slug(),
+                    |v: RelationAttitude| (v.label(), v.as_slug()),
                 );
             });
         });
@@ -693,10 +686,10 @@ fn matches_pair(a: &str, b: &str, lo: &FactionId, hi: &FactionId) -> bool {
 }
 
 /// Generic override-able enum combo: offers an `(inherit)` choice plus one
-/// entry per `variants`. Callers pass `label_of`/`slug_of` directly (same
-/// shape as the WORLD tab's `combo_enum`) instead of forwarding through a
-/// per-type trait — [`RelationAttitude`] and [`TreatyStatus`] share an
-/// identical combo body modulo the variant list, label, and slug.
+/// entry per `variants`. Callers pass a `names` closure returning
+/// `(label, slug)` directly instead of forwarding through a per-type trait —
+/// [`RelationAttitude`] and [`TreatyStatus`] share an identical combo body
+/// modulo the variant list, label, and slug.
 fn override_combo<T: Copy + PartialEq>(
     ui: &mut Ui,
     label: &str,
@@ -704,12 +697,11 @@ fn override_combo<T: Copy + PartialEq>(
     id_salt: &str,
     field: &mut Option<T>,
     variants: &[T],
-    label_of: impl Fn(T) -> &'static str,
-    slug_of: impl Fn(T) -> &'static str,
+    names: impl Fn(T) -> (&'static str, &'static str),
 ) -> bool {
     let mut changed = false;
     labeled(ui, label, help, |ui| {
-        let current_label = field.map(&label_of).unwrap_or("(inherit)");
+        let current_label = field.map_or("(inherit)", |v| names(v).0);
         ui_kit::combo(id_salt, current_label).show_ui(ui, |ui| {
             if ui
                 .selectable_label(field.is_none(), "(inherit)")
@@ -720,9 +712,10 @@ fn override_combo<T: Copy + PartialEq>(
                 changed = true;
             }
             for &v in variants {
+                let (name, slug) = names(v);
                 if ui
-                    .selectable_label(*field == Some(v), label_of(v))
-                    .on_hover_text(format!("key: {}", slug_of(v)))
+                    .selectable_label(*field == Some(v), name)
+                    .on_hover_text(format!("key: {slug}"))
                     .clicked()
                 {
                     *field = Some(v);

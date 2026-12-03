@@ -102,8 +102,7 @@ impl FactionDef {
 #[must_use]
 pub fn legacy_top_faction_id(kind: &str) -> String {
     match kind {
-        "imperial"
-        | "inquisition"
+        "inquisition"
         | "talons_of_the_emperor"
         | "adeptus_astartes"
         | "grey_knights"

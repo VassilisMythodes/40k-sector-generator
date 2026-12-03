@@ -2,32 +2,24 @@
 
 use std::process::ExitCode;
 
-use camino::Utf8PathBuf;
-
-use super::common::{emit_report, resolve_sector_with_cfg};
+use super::common::{emit_report, resolve_sector_with_cfg, ReportArgs};
 
 #[derive(Debug, clap::Args)]
 pub(super) struct SitesArgs {
-    #[arg(long)]
-    pub project: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub sector: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub out: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub json: bool,
+    #[command(flatten)]
+    pub report: ReportArgs,
     #[arg(long)]
     pub player: bool,
 }
 
 pub(crate) fn run_sites(args: SitesArgs) -> Result<ExitCode, sectorforge::SectorError> {
-    let SitesArgs {
+    let SitesArgs { report, player } = args;
+    let ReportArgs {
         project,
         sector,
         out,
         json,
-        player,
-    } = args;
+    } = report;
     let project = project.as_ref();
     let sector = sector.as_ref();
     let out = out.as_ref();

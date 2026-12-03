@@ -86,10 +86,10 @@ enum Command {
     /// a generated sector. Accepts either `--project <dir>` (regenerates) or
     /// `--sector <path>` (loads an existing sector.json). Writes
     /// `history.md` + `history.json` to `--out`, or prints Markdown to stdout.
-    History(history::HistoryArgs),
+    History(common::ReportArgs),
     /// §3 NEW.md: derive a deterministic dramatis personae overlay (named
     /// characters per faction presence). Accepts `--project` or `--sector`.
-    Personae(personae::PersonaeArgs),
+    Personae(common::ReportArgs),
     /// §7 NEW.md: derive adventure / plot hooks. Accepts `--project` or
     /// `--sector`. `--player` hides GM-only hooks (hidden-presence derived).
     Hooks(hooks::HooksArgs),
@@ -99,14 +99,14 @@ enum Command {
     Prose(prose::ProseArgs),
     /// §5 NEW2.md: derive the inter-faction diplomacy matrix.
     /// Accepts `--project` or `--sector`.
-    Relations(relations::RelationsArgs),
+    Relations(common::ReportArgs),
     /// §5 NEW.md: emit the regional warp-phenomena overlay for a project's
     /// grid. Requires a project so the regions config can be read.
     Regions(regions::RegionsArgs),
     /// §12 NEW.md / §4 NEW2.md: derive trade, tithe, and strategic-resource snapshot.
     /// Accepts `--project` or `--sector`.
     #[command(alias = "analyze-economy", alias = "analyze-tithes")]
-    Economy(economy::EconomyArgs),
+    Economy(common::ReportArgs),
     /// §14 NEW.md: compose a segmentum (multi-sector) from `segmentum.toml`.
     /// Loads + generates every listed child sector (reusing the existing
     /// deterministic pipeline), then runs a deterministic stitch stage to

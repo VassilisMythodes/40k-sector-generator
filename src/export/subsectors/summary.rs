@@ -68,12 +68,7 @@ pub(super) fn resolve_system_owners(
                     ownership_influence_weight(p.influence);
             }
             // Capital-like world bonus.
-            let capital_like = any_capital_like(
-                w.tags
-                    .iter()
-                    .map(|t| t.as_ref())
-                    .chain(w.world.notable_features.iter().map(|f| f.as_ref())),
-            );
+            let capital_like = any_capital_like(w);
             if capital_like {
                 if let Some(owner) = inferred_owner.as_ref() {
                     *scores.entry(owner.clone()).or_default() += 4;
@@ -645,12 +640,7 @@ fn score_world_as_capital(
     let tech = tech_rank(&w.world.tech_level);
     let mut score = pop * 8 + prosperity * 7 + tech * 4;
 
-    let capital_like = any_capital_like(
-        w.tags
-            .iter()
-            .map(|t| t.as_ref())
-            .chain(w.world.notable_features.iter().map(|f| f.as_ref())),
-    );
+    let capital_like = any_capital_like(w);
     if capital_like {
         score += 10;
     }
@@ -738,9 +728,13 @@ fn is_capital_like_tag(tag: &str) -> bool {
     l.contains("capital") || l.contains("admin") || l.contains("bureaucratic") || l.contains("seat")
 }
 
-/// Any tag in `iter` matches `is_capital_like_tag`.
-fn any_capital_like<'a, I: IntoIterator<Item = &'a str>>(iter: I) -> bool {
-    iter.into_iter().any(is_capital_like_tag)
+/// Any of `w`'s tags or notable features matches `is_capital_like_tag`.
+fn any_capital_like(w: &GeneratedWorld) -> bool {
+    w.tags
+        .iter()
+        .map(|t| t.as_ref())
+        .chain(w.world.notable_features.iter().map(|f| f.as_ref()))
+        .any(is_capital_like_tag)
 }
 
 pub(crate) fn population_rank(value: &Population) -> i32 {

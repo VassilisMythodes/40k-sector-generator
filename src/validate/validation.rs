@@ -7,10 +7,6 @@ use serde::Serialize;
 use crate::input::ProjectInput;
 use crate::taxonomy;
 use crate::world_pool;
-use crate::worlds::{
-    Atmosphere, Biosphere, Government, NotableFeature, Population, StarColour, TechLevel,
-    Temperature, WorldType,
-};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ValidationReport {
@@ -163,20 +159,7 @@ pub fn validate(input: &ProjectInput) -> ValidationReport {
         world_pool::apply_authored_features(&mut pool, features);
     }
 
-    let key_counts: BTreeMap<String, usize> = [
-        ("star_colours", StarColour::VARIANTS.len()),
-        ("world_types", WorldType::VARIANTS.len()),
-        ("atmospheres", Atmosphere::VARIANTS.len()),
-        ("temperatures", Temperature::VARIANTS.len()),
-        ("biospheres", Biosphere::VARIANTS.len()),
-        ("populations", Population::VARIANTS.len()),
-        ("tech_levels", TechLevel::VARIANTS.len()),
-        ("governments", Government::VARIANTS.len()),
-        ("notable_features", NotableFeature::VARIANTS.len()),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v))
-    .collect();
+    let key_counts = crate::worlds::key_table_counts();
 
     if input.catalogs.world_rows.is_empty() {
         errors.push(issue(
