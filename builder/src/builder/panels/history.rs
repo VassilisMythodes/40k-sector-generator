@@ -18,8 +18,9 @@
 use egui::{Color32, RichText, Ui};
 
 use sectorforge::history::{
-    EventKind, HistoryAnchor, HistoryConsequence, HistoryConsequenceKind, HistoryEntityKind,
-    HistoryEntityRef, HistoryEra, HistoryEvent, HistoryEventRule,
+    event_kind_from_str, kind_slug, EventKind, HistoryAnchor, HistoryConsequence,
+    HistoryConsequenceKind, HistoryEntityKind, HistoryEntityRef, HistoryEra, HistoryEvent,
+    HistoryEventRule,
 };
 use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::sector_model::SystemState;
@@ -481,7 +482,7 @@ fn show_event_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                         "Prefer event",
                         "Favour this event type when the rule matches (schema: prefer_event).",
                     );
-                    let mut kind_pick = rule.prefer_event.as_deref().and_then(parse_event_kind_str);
+                    let mut kind_pick = rule.prefer_event.as_deref().and_then(event_kind_from_str);
                     let kind_before = kind_pick;
                     ui_kit::combo(
                         format!("h3_prefer_{idx}"),
@@ -1512,68 +1513,6 @@ pub(crate) fn kind_label(k: EventKind) -> &'static str {
     }
 }
 
-fn kind_slug(k: EventKind) -> &'static str {
-    match k {
-        EventKind::Foundation => "foundation",
-        EventKind::Discovery => "discovery",
-        EventKind::Annexation => "annexation",
-        EventKind::ImperialMandateGranted => "mandate",
-        EventKind::Consecration => "consecration",
-        EventKind::CommercialCharter => "charter",
-        EventKind::DynasticClaim => "dynasty",
-        EventKind::Secession => "secession",
-        EventKind::Uprising => "uprising",
-        EventKind::Reconquest => "reconquest",
-        EventKind::Purge => "purge",
-        EventKind::CultExposed => "cult",
-        EventKind::NecronAwakening => "necron",
-        EventKind::TyranidContact => "tyranid",
-        EventKind::OrkWaaagh => "waaagh",
-        EventKind::QuarantineDeclared => "quarantine",
-        EventKind::Blockade => "blockade",
-        EventKind::WarpStormSurge => "warpstorm",
-        EventKind::TauContact => "tau",
-        EventKind::AeldariActivity => "aeldari",
-        EventKind::ChaosIncursion => "chaos",
-        _ => "unknown",
-    }
-}
-
-fn parse_event_kind_str(s: &str) -> Option<EventKind> {
-    let key: String = s
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect();
-    use EventKind::*;
-    match key.as_str() {
-        "foundation" | "founding" => Some(Foundation),
-        "discovery" => Some(Discovery),
-        "annexation" => Some(Annexation),
-        "compliance" | "imperialmandate" | "imperialmandategranted" | "mandate" => {
-            Some(ImperialMandateGranted)
-        }
-        "consecration" => Some(Consecration),
-        "treaty" | "commercialcharter" | "charter" => Some(CommercialCharter),
-        "dynasticclaim" | "dynasty" => Some(DynasticClaim),
-        "schism" | "secession" => Some(Secession),
-        "rebellion" | "uprising" => Some(Uprising),
-        "war" | "reconquest" | "crusade" => Some(Reconquest),
-        "purge" => Some(Purge),
-        "cultexposed" | "cult" => Some(CultExposed),
-        "awakening" | "necronawakening" | "necron" => Some(NecronAwakening),
-        "tyranidcontact" | "tyranid" => Some(TyranidContact),
-        "orkwaaagh" | "waaagh" | "ork" => Some(OrkWaaagh),
-        "quarantinedeclared" | "quarantine" => Some(QuarantineDeclared),
-        "blockade" => Some(Blockade),
-        "plague" | "warpstormsurge" | "warpstorm" => Some(WarpStormSurge),
-        "taucontact" | "tau" => Some(TauContact),
-        "aeldariactivity" | "aeldari" => Some(AeldariActivity),
-        "chaosincursion" | "chaos" => Some(ChaosIncursion),
-        _ => None,
-    }
-}
-
 /// Parses a loosely-formatted system-state string (any case, punctuation
 /// stripped) back into a [`SystemState`] by comparing against each
 /// candidate's canonical slug — every `SYSTEM_STATES` slug is already a
@@ -1693,6 +1632,17 @@ mod tests {
         w.anchor_world = Some(WorldId::from("wrld-0001-1"));
         w.anchor_system = Some(SystemId::from("sys-0001"));
         assert!(wizard_anchor_ready(&w));
+    }
+
+    #[test]
+    fn prefer_event_slug_round_trips_through_engine_parser() {
+        // `EVENT_KINDS` lists every `EventKind`. The §H3 editor writes
+        // `kind_slug`; generation and the reload both parse it with
+        // `event_kind_from_str`. The hover's `as_slug()` key must parse too.
+        for &k in EVENT_KINDS {
+            assert_eq!(event_kind_from_str(kind_slug(k)), Some(k), "{k:?}");
+            assert_eq!(event_kind_from_str(k.as_slug()), Some(k), "{k:?}");
+        }
     }
 
     #[test]

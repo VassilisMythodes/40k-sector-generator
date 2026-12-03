@@ -58,7 +58,10 @@ pub(super) fn apply_event_rules(ctx: &EmitContext, out: &mut Vec<HistoryEvent>) 
     }
 }
 
-pub(super) fn event_kind_from_str(s: &str) -> Option<EventKind> {
+/// Parse an event-kind name loosely (any case, punctuation ignored): the
+/// `EventKind` slug, a [`kind_slug`] short form, or a legacy alias.
+#[must_use]
+pub fn event_kind_from_str(s: &str) -> Option<EventKind> {
     let key: String = s
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -69,9 +72,11 @@ pub(super) fn event_kind_from_str(s: &str) -> Option<EventKind> {
         "foundation" | "founding" => Some(Foundation),
         "discovery" | "disappearance" => Some(Discovery),
         "annexation" => Some(Annexation),
-        "compliance" | "imperialmandate" | "imperialmandategranted" => Some(ImperialMandateGranted),
+        "compliance" | "imperialmandate" | "imperialmandategranted" | "mandate" => {
+            Some(ImperialMandateGranted)
+        }
         "consecration" => Some(Consecration),
-        "treaty" | "commercialcharter" => Some(CommercialCharter),
+        "treaty" | "commercialcharter" | "charter" => Some(CommercialCharter),
         "dynasticclaim" | "dynasty" => Some(DynasticClaim),
         "schism" | "secession" => Some(Secession),
         "rebellion" | "uprising" => Some(Uprising),

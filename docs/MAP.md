@@ -124,8 +124,8 @@ so downstream crates and existing `crate::foo::Item` paths see no change.
 | [src/analysis/history/routes.rs](../src/analysis/history/routes.rs) | Per-route emission: warp hazards, concealed passages, pirate/interdictor control |
 | [src/analysis/history/subsectors.rs](../src/analysis/history/subsectors.rs) | Per-subsector emission: clustering vs deterministic sampling |
 | [src/analysis/history/regions.rs](../src/analysis/history/regions.rs) | Per-region emission: warp phenomena → chronicle entries |
-| [src/analysis/history/rules.rs](../src/analysis/history/rules.rs) | Declarative `[[event_rules]]` enforcement + `EventKind` aliases |
-| [src/analysis/history/labels.rs](../src/analysis/history/labels.rs) | Small string helpers: `kind_slug`, `article_phrase`, `gsc_stage_label`, `tau_band_label` |
+| [src/analysis/history/rules.rs](../src/analysis/history/rules.rs) | Declarative `[[event_rules]]` enforcement + `EventKind` aliases (`pub event_kind_from_str`, re-exported as `sectorforge::history::event_kind_from_str` and shared with the builder) |
+| [src/analysis/history/labels.rs](../src/analysis/history/labels.rs) | Small string helpers: `kind_slug` (`pub`, re-exported via `sectorforge::history`), `article_phrase`, `gsc_stage_label`, `tau_band_label` |
 | [src/analysis/history/markdown.rs](../src/analysis/history/markdown.rs) | `render_markdown` + `write_report` (history.md/json) |
 | [src/analysis/history/tests.rs](../src/analysis/history/tests.rs) | Determinism + smoke tests for the chronicle pipeline |
 

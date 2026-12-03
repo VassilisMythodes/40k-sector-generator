@@ -34,12 +34,14 @@ mod worlds;
 mod tests;
 
 pub use config::{HistoryConfig, HistoryEra, HistoryEventRule, HistoryFile};
+pub use labels::kind_slug;
 pub use markdown::{render_markdown, write_report};
 pub use model::{
     EventKind, HistoryAnchor, HistoryConsequence, HistoryConsequenceKind, HistoryEntityKind,
     HistoryEntityRef, HistoryEvent, HistoryReport, SectorChronicle,
 };
 pub use progress::{should_report_progress, HistoryProgress};
+pub use rules::event_kind_from_str;
 
 use build::EmitContext;
 

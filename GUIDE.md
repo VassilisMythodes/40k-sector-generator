@@ -596,7 +596,10 @@ covers:
 * §H2 — eras editor: id / label / relative_start / relative_end
   plus an inline allowed-events toggle strip.
 * §H3 — event-rule editor: `when_system_state` (any | Pacified | … |
-  Uncharted) + `prefer_event` + `minimum_events`.
+  Uncharted) + `prefer_event` + `minimum_events`. `prefer_event` is saved
+  as the engine's short `kind_slug` (e.g. `mandate`, `charter`) and read
+  back with `sectorforge::history::event_kind_from_str`, the parser that
+  generation uses, so a saved rule fires and reloads as the same kind.
 * §H4 — per-event inspector backed by `sector.chronicle.events`. Edits
   (date / kind / era_label / weight / summary / narrative / faction
   refs / consequences) flip the event to `manual = true`.
@@ -626,8 +629,11 @@ use`). `config.rs` holds `HistoryConfig`/`HistoryEra`/`HistoryEventRule`
 shared event constructor (date/era/id/entity/consequence) and holds the
 borrowed `EmitContext`. Emission families are one file each:
 `worlds.rs`, `systems.rs`, `routes.rs`, `subsectors.rs`, `regions.rs`.
-`rules.rs` enforces `[[event_rules]]`. `labels.rs` is tiny string
-helpers. `markdown.rs` renders the chronicle Markdown + writes
+`rules.rs` enforces `[[event_rules]]` and holds the loose `prefer_event`
+parser `event_kind_from_str`. `labels.rs` is tiny string helpers,
+including `kind_slug`. Both functions are `pub` and re-exported from
+`sectorforge::history`, so the builder calls them instead of keeping its
+own copies. `markdown.rs` renders the chronicle Markdown + writes
 `history.{md,json}`. `tests.rs` holds determinism + smoke tests.
 
 ### `sectorforge personae` (§3 old/DONE.md)
