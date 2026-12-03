@@ -126,8 +126,7 @@ impl ResourceVector {
         }
     }
     /// Mutable refs to every resource field, in declaration order — single
-    /// source of the field list for `scale` and per-field accumulation
-    /// (builder `recompute_economy`, B5).
+    /// source of the field list for `scale` and `add_assign`.
     pub fn fields_mut(&mut self) -> [&mut f32; 6] {
         [
             &mut self.ore,

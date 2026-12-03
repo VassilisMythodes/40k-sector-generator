@@ -1,10 +1,11 @@
 //! Headless GUI smoke test (T6 / §40).
 //!
 //! Drives the core builder tabs through one off-screen egui frame each, with no
-//! GPU and no display server. This is a crash-only test:egui tessellates into shapes in software (texture uploads
-//! are deferred to the absent renderer), so a clean `ctx.run` over each panel
-//! proves the paint path doesn't panic on a freshly-constructed state. It is
-//! deterministic and fast (<1s) so it stays CI-safe.
+//! GPU and no display server. This is a crash-only test: egui tessellates into
+//! shapes in software (texture uploads are deferred to the absent renderer), so
+//! a clean `ctx.run` over each panel proves the paint path doesn't panic on a
+//! freshly-constructed state. It is deterministic and fast (<1s) so it stays
+//! CI-safe.
 
 use crate::builder::panels::nav::show_active_panel;
 use crate::builder::state::{BuilderState, BuilderTab};

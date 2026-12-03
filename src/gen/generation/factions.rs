@@ -186,20 +186,19 @@ pub(super) fn assign_factions(
     // Post-pass: derive per-world claims + multi-winner snapshots, then roll up
     // to system-level state classification. Pure, deterministic.
     // Build a temporary top-faction catalog for stability derivation.
-    let stability_factions: Vec<crate::sector_model::GeneratedFaction> =
-        build_faction_groups(factions)
-            .iter()
-            .map(|g| crate::sector_model::GeneratedFaction {
-                id: g.id.clone(),
-                name: g.name.clone().into(),
-                kind: g.kind.clone().into(),
-                disposition: g.disposition.clone().into(),
-                subfactions: Vec::new(),
-                system_presence: vec![],
-                world_presence: vec![],
-                power: crate::sector_model::PowerProfile::default(),
-            })
-            .collect();
+    let stability_factions: Vec<crate::sector_model::GeneratedFaction> = groups
+        .iter()
+        .map(|g| crate::sector_model::GeneratedFaction {
+            id: g.id.clone(),
+            name: g.name.clone().into(),
+            kind: g.kind.clone().into(),
+            disposition: g.disposition.clone().into(),
+            subfactions: Vec::new(),
+            system_presence: vec![],
+            world_presence: vec![],
+            power: crate::sector_model::PowerProfile::default(),
+        })
+        .collect();
     for sys in systems.iter_mut() {
         for world in &mut sys.worlds {
             world.claims = control::derive_world_claims(world);

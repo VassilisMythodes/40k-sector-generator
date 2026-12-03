@@ -2,20 +2,12 @@
 
 use std::process::ExitCode;
 
-use camino::Utf8PathBuf;
-
-use super::common::{emit_report, resolve_sector_with_cfg};
+use super::common::{emit_report, resolve_sector_with_cfg, ReportArgs};
 
 #[derive(Debug, clap::Args)]
 pub(super) struct ProseArgs {
-    #[arg(long)]
-    pub project: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub sector: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub out: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub json: bool,
+    #[command(flatten)]
+    pub report: ReportArgs,
     /// Use the terse Administratum-dispatch tone instead of the
     /// florid gazetteer voice.
     #[arg(long)]
@@ -23,13 +15,13 @@ pub(super) struct ProseArgs {
 }
 
 pub(crate) fn run_prose(args: ProseArgs) -> Result<ExitCode, sectorforge::SectorError> {
-    let ProseArgs {
+    let ProseArgs { report, dispatch } = args;
+    let ReportArgs {
         project,
         sector,
         out,
         json,
-        dispatch,
-    } = args;
+    } = report;
     let project = project.as_ref();
     let sector = sector.as_ref();
     let out = out.as_ref();

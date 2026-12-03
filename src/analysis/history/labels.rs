@@ -4,7 +4,11 @@ use crate::archetypes::{GscStage, TauSphereBand};
 
 use super::model::EventKind;
 
-pub(super) fn kind_slug(k: EventKind) -> &'static str {
+/// Short slug for an event kind, used in event ids and as the builder's
+/// `prefer_event` value; [`event_kind_from_str`](super::event_kind_from_str)
+/// parses it back.
+#[must_use]
+pub fn kind_slug(k: EventKind) -> &'static str {
     use EventKind::*;
     match k {
         Foundation => "foundation",

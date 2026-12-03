@@ -21,6 +21,21 @@ pub fn to_json_pretty<T: Serialize>(value: &T) -> Result<String, sectorforge::Se
     })
 }
 
+/// `--project` / `--sector` / `--out` / `--json`: the flags shared by the
+/// derived-report subcommands. Exactly one of `project` / `sector` is required
+/// (see [`resolve_sector_with_cfg`]); `out` / `json` pick the [`emit_report`] sink.
+#[derive(Debug, clap::Args)]
+pub struct ReportArgs {
+    #[arg(long)]
+    pub project: Option<Utf8PathBuf>,
+    #[arg(long)]
+    pub sector: Option<Utf8PathBuf>,
+    #[arg(long)]
+    pub out: Option<Utf8PathBuf>,
+    #[arg(long)]
+    pub json: bool,
+}
+
 /// Emit a derived report to one of the three CLI sinks (C3): write a `--out`
 /// directory, print JSON to stdout (`--json`), or print rendered Markdown to
 /// stdout (the default). Exactly one branch runs.

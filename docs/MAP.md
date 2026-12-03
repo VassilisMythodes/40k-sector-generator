@@ -58,7 +58,7 @@ so downstream crates and existing `crate::foo::Item` paths see no change.
 | [src/model/ids.rs](../src/model/ids.rs) | Typed `SystemId` / `WorldId` / `RouteId` / `FactionId` |
 | [src/model/errors.rs](../src/model/errors.rs) | Top-level `SectorError` (thiserror) |
 | [src/model/rng.rs](../src/model/rng.rs) | Deterministic stage RNG (blake3-keyed ChaCha8Rng) |
-| [src/model/taxonomy.rs](../src/model/taxonomy.rs) | Variant-name ↔ enum bridge |
+| [src/model/taxonomy.rs](../src/model/taxonomy.rs) | Variant-name → enum parsing (`parse_*_variant` wrappers over a private generic `parse_variant`; the enum → name direction is derived `Debug`) |
 
 ### loading/
 
@@ -124,8 +124,8 @@ so downstream crates and existing `crate::foo::Item` paths see no change.
 | [src/analysis/history/routes.rs](../src/analysis/history/routes.rs) | Per-route emission: warp hazards, concealed passages, pirate/interdictor control |
 | [src/analysis/history/subsectors.rs](../src/analysis/history/subsectors.rs) | Per-subsector emission: clustering vs deterministic sampling |
 | [src/analysis/history/regions.rs](../src/analysis/history/regions.rs) | Per-region emission: warp phenomena → chronicle entries |
-| [src/analysis/history/rules.rs](../src/analysis/history/rules.rs) | Declarative `[[event_rules]]` enforcement + `EventKind` aliases |
-| [src/analysis/history/labels.rs](../src/analysis/history/labels.rs) | Small string helpers: `kind_slug`, `article_phrase`, `gsc_stage_label`, `tau_band_label` |
+| [src/analysis/history/rules.rs](../src/analysis/history/rules.rs) | Declarative `[[event_rules]]` enforcement + `EventKind` aliases (`pub event_kind_from_str`, re-exported as `sectorforge::history::event_kind_from_str` and shared with the builder) |
+| [src/analysis/history/labels.rs](../src/analysis/history/labels.rs) | Small string helpers: `kind_slug` (`pub`, re-exported via `sectorforge::history`), `article_phrase`, `gsc_stage_label`, `tau_band_label` |
 | [src/analysis/history/markdown.rs](../src/analysis/history/markdown.rs) | `render_markdown` + `write_report` (history.md/json) |
 | [src/analysis/history/tests.rs](../src/analysis/history/tests.rs) | Determinism + smoke tests for the chronicle pipeline |
 
@@ -153,8 +153,8 @@ exist and both backends import them.
 | [src/export/render_core/geom.rs](../src/export/render_core/geom.rs) | `f32` pointy-top odd-r hex layout (`map_size`, `hex_center`) for both backends; bitmap rounds centres and truncates bounds |
 | [src/export/render_core/grid.rs](../src/export/render_core/grid.rs) | Shared hex-grid fill + subsector-border drawing (both backends); per-hex region colours (`compute_region_colours`) and heatmap tints (`compute_heat_tints`) |
 | [src/export/render_core/routes.rs](../src/export/render_core/routes.rs) | Shared route-line drawing for both PNG and SVG backends |
-| [src/export/render_core/labels.rs](../src/export/render_core/labels.rs) | Backend-neutral label predicates (C4): visibility decisions shared by PNG and SVG renderers |
-| [src/export/render_core/legend.rs](../src/export/render_core/legend.rs) | Legend content shared by PNG and SVG (layout stays per backend): `STABILITY_ROWS` / `COMPACT_STABILITY_ROWS` / `CONTROL_ROWS` tables, `legend_lines` row count, `faction_row` extraction, `legend_width` |
+| [src/export/render_core/labels.rs](../src/export/render_core/labels.rs) | Backend-neutral label predicates (C4): visibility decisions shared by PNG and SVG renderers; plus `faction_legend_rows` → `Vec<FactionLegendRow>`, the FACTIONS rows that the full and compact legends of both backends iterate (one `importance::compute_display_buckets` pass, each bucket mapped through `legend::faction_row`) |
+| [src/export/render_core/legend.rs](../src/export/render_core/legend.rs) | Legend content shared by PNG and SVG (layout stays per backend): `STABILITY_ROWS` / `COMPACT_STABILITY_ROWS` / `CONTROL_ROWS` tables, `legend_lines` row count, `faction_row` per-bucket extraction (the backends iterate the per-sector rows from `labels::faction_legend_rows`), `legend_width` |
 | [src/export/bitmap/mod.rs](../src/export/bitmap/mod.rs) | Sector PNG facade: `write_bitmap*`, `render_sector_image`, `encode_png_bytes`, top-level `render()` orchestrator. `RenderOptions` is now a re-export of `super::render_core::RenderOptions`. |
 | [src/export/bitmap/primitives.rs](../src/export/bitmap/primitives.rs) | Pixel primitives + 5×7 font (shared w/ system_map) |
 | [src/export/bitmap/geom.rs](../src/export/bitmap/geom.rs) | `Geom`, `MapBounds`, integer wrappers over `render_core::geom`, `Rect` collision type |
@@ -171,7 +171,7 @@ exist and both backends import them.
 | [src/export/svg_export/primitives.rs](../src/export/svg_export/primitives.rs) | Low-level SVG emitters: `<rect>`/`<circle>`/`<polygon>`/`<line>`/`<text>` + XML escape |
 | [src/export/svg_export/colors.rs](../src/export/svg_export/colors.rs) | `f32`-native `route_thickness` wrapper; re-exports the shared helpers from `render_core::colors` |
 | [src/export/svg_export/canvas.rs](../src/export/svg_export/canvas.rs) | `Canvas` impl for the SVG backend: emits XML primitives |
-| [src/export/svg_export/geom.rs](../src/export/svg_export/geom.rs) | `MapBounds`, `map_bounds`, `hex_center`, `hex_vertices` |
+| [src/export/svg_export/geom.rs](../src/export/svg_export/geom.rs) | `MapBounds`, `map_bounds`, `hex_center` (thin wrappers over `render_core::geom`) |
 | [src/export/svg_export/grid.rs](../src/export/svg_export/grid.rs) | Backend grid geometry: `draw_hex_grid` / `draw_subsector_borders` wrappers over `render_core::grid`; re-exports `compute_heat_tints` from there |
 | [src/export/svg_export/routes.rs](../src/export/svg_export/routes.rs) | Route line patterns + route-control glyphs (exports `draw_route_pattern`, `ControlKind` for legend) |
 | [src/export/svg_export/regions.rs](../src/export/svg_export/regions.rs) | §5 warp-region label overlay |
@@ -192,11 +192,14 @@ exist and both backends import them.
 
 Each runner file also owns its subcommand's `#[derive(clap::Args)]`
 `<Name>Args` struct (flags, defaults, per-flag help); runners take it by value.
+The exception is the shared report flag set: `history`/`personae`/`relations`/`economy`
+take `common::ReportArgs` directly, and `hooks`/`missions`/`prose`/`sites`/`interestingness`
+flatten it ahead of their own flags.
 
 | File | Purpose |
 |---|---|
-| [src/cli/mod.rs](../src/cli/mod.rs) | Clap `Cli` + `Command` enum (tuple variants wrapping each runner's `*Args`) + one-line-per-variant `run` dispatcher |
-| [src/cli/common.rs](../src/cli/common.rs) | Shared CLI helpers: JSON printing, validation/invariant/workbook printers, `parse_heatmap`, `resolve_sector_with_cfg`, `log_*progress` |
+| [src/cli/mod.rs](../src/cli/mod.rs) | Clap `Cli` + `Command` enum (tuple variants wrapping each runner's `*Args`, or `common::ReportArgs` for history/personae/relations/economy) + one-line-per-variant `run` dispatcher |
+| [src/cli/common.rs](../src/cli/common.rs) | Shared CLI helpers: JSON printing, validation/invariant/workbook printers, `parse_heatmap`, `resolve_sector_with_cfg`, `ReportArgs` (shared `--project`/`--sector`/`--out`/`--json` report flags), `log_*progress` |
 | [src/cli/exit_code.rs](../src/cli/exit_code.rs) | Maps `SectorError` variants to stable `ExitCode` values |
 | [src/cli/generate.rs](../src/cli/generate.rs) | `generate` + `generate-system` runners (with §15 NEW2 constraint search wiring) |
 | [src/cli/generate_all.rs](../src/cli/generate_all.rs) | `generate-all` runner — batch regenerate all projects in a directory |

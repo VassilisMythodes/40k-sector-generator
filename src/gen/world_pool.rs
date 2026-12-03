@@ -303,20 +303,7 @@ pub fn inspect_workbook(path: &str) -> Result<WorkbookStats, SectorError> {
     let cfg = WorldSelectionConfig::default();
     let pool = build_pool(&rows, &cfg);
 
-    let key_counts: BTreeMap<String, usize> = [
-        ("star_colours", StarColour::VARIANTS.len()),
-        ("world_types", WorldType::VARIANTS.len()),
-        ("atmospheres", Atmosphere::VARIANTS.len()),
-        ("temperatures", Temperature::VARIANTS.len()),
-        ("biospheres", Biosphere::VARIANTS.len()),
-        ("populations", Population::VARIANTS.len()),
-        ("tech_levels", TechLevel::VARIANTS.len()),
-        ("governments", Government::VARIANTS.len()),
-        ("notable_features", NotableFeature::VARIANTS.len()),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v))
-    .collect();
+    let key_counts = crate::worlds::key_table_counts();
 
     let mut star_totals: BTreeMap<String, f64> = BTreeMap::new();
     let mut wt_totals: BTreeMap<String, f64> = BTreeMap::new();

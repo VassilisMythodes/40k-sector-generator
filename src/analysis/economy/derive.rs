@@ -68,7 +68,7 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &EconomyConfig) -> EconomyRepo
                 .by_tech_level
                 .get(w.world.tech_level.to_string().as_str())
                 .copied()
-                .unwrap_or_else(|| default_tech_multiplier(&w.world.tech_level.to_string()));
+                .unwrap_or_else(|| default_tech_multiplier(&w.world.tech_level));
             let pop = cfg
                 .by_population
                 .get(pop_tag.as_ref())

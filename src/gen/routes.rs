@@ -174,25 +174,20 @@ pub fn ensure_connected_routes(
 /// over the routes whose endpoints both resolve to a known system).
 #[must_use]
 pub fn route_component_count(systems: &[GeneratedSystem], routes: &[GeneratedRoute]) -> usize {
-    let n = systems.len();
-    if n == 0 {
-        return 0;
-    }
     let mut parent = route_dsu(systems, routes);
-    let mut roots = BTreeSet::new();
-    for i in 0..n {
-        roots.insert(find_root(&mut parent, i));
-    }
-    roots.len()
+    (0..systems.len())
+        .map(|i| find_root(&mut parent, i))
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 /// Union-find parent array over `systems`, with every route whose endpoints
 /// both resolve to a known system already unioned.
 fn route_dsu(systems: &[GeneratedSystem], routes: &[GeneratedRoute]) -> Vec<usize> {
-    let index: BTreeMap<SystemId, usize> = systems
+    let index: BTreeMap<&SystemId, usize> = systems
         .iter()
         .enumerate()
-        .map(|(i, sys)| (sys.id.clone(), i))
+        .map(|(i, sys)| (&sys.id, i))
         .collect();
     let mut parent: Vec<usize> = (0..systems.len()).collect();
     for route in routes {

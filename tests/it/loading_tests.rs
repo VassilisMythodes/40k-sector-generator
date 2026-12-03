@@ -4,17 +4,15 @@
 use camino::Utf8PathBuf;
 use sectorforge::{load_project, ProjectInput, SectorError};
 
-use crate::shared::{copy_dir_all, fixture_dir};
+use crate::shared::{copy_dir_all, fixture_dir, tempdir_utf8};
 
 /// Copy the canonical m42 fixture into a fresh tempdir, inject a chosen
 /// `theme_file` value under the existing `[outputs.bitmap]` table, and return
 /// the load result. `theme_file` is read by `read_relative` (input.rs) *before*
 /// the worlds load, so an escaping value trips the guard first.
-fn load_m42_with_bitmap_theme_file(
-    tmp: &tempfile::TempDir,
-    theme_file_value: &str,
-) -> Result<ProjectInput, SectorError> {
-    let dest = Utf8PathBuf::from_path_buf(tmp.path().join("proj")).expect("utf8 tempdir path");
+fn load_m42_with_bitmap_theme_file(theme_file_value: &str) -> Result<ProjectInput, SectorError> {
+    let (_tmp, tmp_path) = tempdir_utf8();
+    let dest = tmp_path.join("proj");
     copy_dir_all(fixture_dir().as_std_path(), dest.as_std_path());
 
     let toml_path = dest.join("sectorforge.toml");
@@ -38,8 +36,7 @@ fn load_m42_with_bitmap_theme_file(
 fn read_relative_rejects_escaping_paths() {
     // `..` first: `/abs/...` is not absolute on Windows, so that row fails there.
     for value in ["../escape.toml", "/abs/escape.toml"] {
-        let tmp = tempfile::tempdir().unwrap();
-        let err = load_m42_with_bitmap_theme_file(&tmp, value)
+        let err = load_m42_with_bitmap_theme_file(value)
             .expect_err("an escaping theme_file path must be rejected by the escape guard");
         assert!(
             matches!(err, SectorError::ConfigParse { .. }),

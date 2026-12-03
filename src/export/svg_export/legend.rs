@@ -10,8 +10,9 @@ use crate::sector_model::{GeneratedSector, RouteType};
 use super::colors::{darken, rgba_from_tuple, route_thickness, short, stability_color};
 use super::primitives::{circle, line, rect, text};
 use super::routes::{draw_route_pattern, ControlKind};
+use crate::export::render_core::labels::faction_legend_rows;
 use crate::export::render_core::legend::{
-    faction_row, legend_lines, COMPACT_STABILITY_ROWS, CONTROL_ROWS, STABILITY_ROWS,
+    legend_lines, COMPACT_STABILITY_ROWS, CONTROL_ROWS, STABILITY_ROWS,
 };
 
 pub(super) const LEGEND_PAD: f32 = 16.0;
@@ -235,13 +236,7 @@ pub(super) fn draw_legend(
         text(s, x0, y, "FACTIONS", theme.text, BODY_FONT, "start");
         y += LINE_H;
         let swatch = 12.0;
-        let buckets = crate::importance::compute_display_buckets(
-            sector,
-            crate::importance::DEFAULT_MINOR_FRACTION,
-            crate::importance::DEFAULT_DISPLAY_CAP,
-        );
-        for b in &buckets {
-            let (label, sys_n, world_n, swatch_rgb) = faction_row(b);
+        for (label, sys_n, world_n, swatch_rgb) in faction_legend_rows(sector) {
             let swatch_color = rgba_from_tuple(swatch_rgb);
             rect(
                 s,
@@ -323,13 +318,7 @@ fn draw_compact_legend_body(
         text(s, x0, y, "FACTIONS", theme.text, BODY_FONT, "start");
         y += LINE_H;
         let swatch = 12.0;
-        let buckets = crate::importance::compute_display_buckets(
-            sector,
-            crate::importance::DEFAULT_MINOR_FRACTION,
-            crate::importance::DEFAULT_DISPLAY_CAP,
-        );
-        for b in &buckets {
-            let (label, sys_n, _, swatch_rgb) = faction_row(b);
+        for (label, sys_n, _, swatch_rgb) in faction_legend_rows(sector) {
             let swatch_color = rgba_from_tuple(swatch_rgb);
             rect(
                 s,

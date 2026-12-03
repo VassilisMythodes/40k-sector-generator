@@ -1,6 +1,7 @@
 //! Per-subsector emission: capital naming via full clustering when cheap,
 //! or deterministic sampled stand-in when sector exceeds the cap.
 
+use crate::export::subsectors::summary::{population_rank, tech_rank};
 use crate::sector_model::GeneratedSystem;
 
 use super::build::{build_event, EmitContext};
@@ -124,12 +125,9 @@ fn emit_sampled_subsector_events(ctx: &EmitContext, out: &mut Vec<HistoryEvent>,
         let idx = (i * systems.len()) / emit_count;
         let sys = systems[idx];
         let capital_world = sys.worlds.iter().max_by(|a, b| {
-            population_rank(&a.world.population.to_string())
-                .cmp(&population_rank(&b.world.population.to_string()))
-                .then_with(|| {
-                    tech_rank(&a.world.tech_level.to_string())
-                        .cmp(&tech_rank(&b.world.tech_level.to_string()))
-                })
+            population_rank(&a.world.population)
+                .cmp(&population_rank(&b.world.population))
+                .then_with(|| tech_rank(&a.world.tech_level).cmp(&tech_rank(&b.world.tech_level)))
                 .then_with(|| a.id.cmp(&b.id))
         });
         let subsector_id = format!("chronicle-subsector-{:04}", i + 1);
@@ -169,31 +167,5 @@ fn emit_sampled_subsector_events(ctx: &EmitContext, out: &mut Vec<HistoryEvent>,
             entity_id: Some(subsector_id),
         });
         out.push(ev);
-    }
-}
-
-fn population_rank(value: &str) -> i32 {
-    match value {
-        "Massive" => 6,
-        "DenselyPopulated" => 5,
-        "Standard" => 4,
-        "LightlyPopulated" => 3,
-        "SoleSettlement" => 2,
-        "Minimal" => 1,
-        "Uninhabited" => 0,
-        _ => 0,
-    }
-}
-
-fn tech_rank(value: &str) -> i32 {
-    match value {
-        "Archeotech" => 6,
-        "High" => 5,
-        "Imperial" => 4,
-        "Standard" => 3,
-        "Low" => 2,
-        "Primitive" => 1,
-        "None" => 0,
-        _ => 0,
     }
 }

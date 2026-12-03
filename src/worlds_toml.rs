@@ -185,7 +185,6 @@ pub fn load_worlds_data(data_dir: impl AsRef<Path>) -> Result<WorldsLoad, WorldE
         .map_err(WorldsTomlError::Io)
         .and_then(|text| WorldsConfig::from_str(&text))
         .map_err(|e| WorldError::Invalid(format!("worlds.toml: {e}")))?;
-    let rows = cfg.generation.clone();
     let features = cfg
         .resolved_features()
         .map_err(|e| WorldError::Invalid(format!("worlds.toml features: {e}")))?;
@@ -195,7 +194,7 @@ pub fn load_worlds_data(data_dir: impl AsRef<Path>) -> Result<WorldsLoad, WorldE
         Some(features)
     };
     Ok(WorldsLoad {
-        rows,
+        rows: cfg.generation,
         authored_features,
     })
 }

@@ -1,6 +1,6 @@
 //! Maps variant-name strings (used in user configs and tags) to worlds.rs enums.
 //!
-//! worlds.rs `FromStr` already accepts the *display* names (e.g. "Hive World").
+//! worlds.rs `display_name()` gives the *display* names (e.g. "Hive World").
 //! Configs in this app use *variant* names (e.g. "`HiveWorld`"). Helpers here
 //! bridge both directions and provide stable `snake_case` tag forms.
 

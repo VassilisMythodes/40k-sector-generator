@@ -41,7 +41,7 @@ pub(crate) use preview::show_system_map_section;
 /// [`BuilderState::scroll_target`] points at the Star header. Mirrors the
 /// literal passed to the inner `egui::Grid::new` so both sides stay in sync.
 ///
-/// §CTX1 Phase 6 — `panels/system_map.rs` mirrors this constant so the
+/// §CTX1 Phase 6 — `panels/system_map.rs` shares this constant so the
 /// in-system right-click menu's `FOCUS STAR DETAILS` row arms the same anchor.
 pub(super) const SYS_STAR_GRID_ANCHOR: &str = "sys_star_grid";
 

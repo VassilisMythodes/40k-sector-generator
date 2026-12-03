@@ -157,7 +157,7 @@ Harness for all: load `examples/m42_project`, mutate via `Arc::make_mut` on the 
 | `common.rs parse_heatmap` | unit | `"OFF"`→Off, `"industry"`→Industrial, `"trade-volume"==tradevol`→TradeVolume, case-insensitive; unknown→Err w/ mode name | M |
 | `generate.rs run_generate` bad formats | int | `--exclude json`→nonzero, stderr "json cannot be excluded", `sector.json` NOT written; `--formats bogus`→nonzero (78) | M |
 | `validate.rs` exit codes | int | `--strict`→1 iff warnings (verify fixture warns first!); failing report→1; `validate-sector` invalid→1 (bypasses `from_error`) | M |
-| `common.rs load_or_regenerate`/`resolve_sector_with_cfg` | unit | both supplied & neither → Err "pass exactly one of --project"; `--sector` arm → `C::default()` without calling extract (marker type) | M |
+| `common.rs resolve_sector_with_cfg` | unit | both supplied & neither → Err "pass exactly one of --project"; `--sector` arm → `C::default()` without calling extract (marker type) | M |
 | `diff.rs run_diff` mode-select | int | `--before` alone, mixed flags → Err "pass either --before" (78) | L |
 | `briefing.rs run_briefing` | int | `--preset bogus`→Err listing valid set (78); `--preset gm`→files written | L |
 

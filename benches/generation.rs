@@ -20,7 +20,7 @@ use sectorforge::{
     validate_project, validate_sector, GeneratedSector,
 };
 
-// docs/IMPROVEMENT.txt §42 PERF3..PERF6 are all specified at the 500-system
+// docs/IMPROVEMENT.txt §42 PERF3..PERF5 are all specified at the 500-system
 // scale. A 40×40 grid (square — the geometry invariant) comfortably holds 500
 // systems. The seed is fixed (m42_project's configured seed), so every run of
 // these benches builds the same sector.

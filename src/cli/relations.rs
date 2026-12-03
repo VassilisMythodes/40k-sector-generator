@@ -2,24 +2,10 @@
 
 use std::process::ExitCode;
 
-use camino::Utf8PathBuf;
+use super::common::{emit_report, resolve_sector_with_cfg, ReportArgs};
 
-use super::common::{emit_report, resolve_sector_with_cfg};
-
-#[derive(Debug, clap::Args)]
-pub(super) struct RelationsArgs {
-    #[arg(long)]
-    pub project: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub sector: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub out: Option<Utf8PathBuf>,
-    #[arg(long)]
-    pub json: bool,
-}
-
-pub(crate) fn run_relations(args: RelationsArgs) -> Result<ExitCode, sectorforge::SectorError> {
-    let RelationsArgs {
+pub(crate) fn run_relations(args: ReportArgs) -> Result<ExitCode, sectorforge::SectorError> {
+    let ReportArgs {
         project,
         sector,
         out,

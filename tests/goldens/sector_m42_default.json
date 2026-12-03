@@ -1752,7 +1752,7 @@
       },
       "archetype": {
         "imperial_co_sovereigns": [],
-        "necron_phase": "none",
+        "necron_phase": "dormant",
         "tyranid_stage": "none",
         "ork_waaagh": 0,
         "gsc_stage": "none",
@@ -54207,6 +54207,36 @@
           }
         ],
         "weight": 88
+      },
+      {
+        "id": "evt-sys-0002-necron-2",
+        "date": "M40.716",
+        "era_id": "age_of_wounds",
+        "era_label": "Age of Wounds",
+        "relative_year": -31,
+        "anchor": {
+          "scope": "system",
+          "system_id": "sys-0002"
+        },
+        "kind": "necron_awakening",
+        "summary": "Dormant tomb signals were charted beneath Caestorum.",
+        "narrative": "Dormant tomb signals were charted beneath Caestorum.",
+        "factions": [],
+        "entities": [
+          {
+            "kind": "system",
+            "id": "sys-0002",
+            "role": "anchor"
+          }
+        ],
+        "consequences": [
+          {
+            "kind": "conflict_escalated",
+            "description": "local grudges and emergency powers persist",
+            "severity": 80
+          }
+        ],
+        "weight": 80
       },
       {
         "id": "evt-sys-0018-necron-1",

@@ -353,10 +353,10 @@ pub struct World {
     pub notable_features: Vec<NotableFeature>,
 }
 
-// ── FromStr implementations for Key-tab enums ────────────────────────────────
+// ── FromStr ──────────────────────────────────────────────────────────────────
 //
-// Each parser accepts exactly the enum's canonical `display_name()` strings
-// (for `StarColour` that is the spectral `code()`), found via `VARIANTS`.
+// `StarColour` parses exactly its canonical `display_name()` (the spectral
+// `code()`), found via `VARIANTS`.
 
 impl std::str::FromStr for StarColour {
     type Err = ();
@@ -408,17 +408,6 @@ impl std::fmt::Display for TechLevel {
 impl std::fmt::Display for Government {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
-    }
-}
-
-impl std::str::FromStr for NotableFeature {
-    type Err = ();
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::VARIANTS
-            .iter()
-            .find(|v| v.display_name() == s)
-            .cloned()
-            .ok_or(())
     }
 }
 
@@ -533,4 +522,23 @@ impl std::fmt::Display for NotableFeature {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
+}
+
+/// Variant count per Key-sheet column, keyed by table name — the
+/// `key_table_counts` reported by validation and `inspect-worlds`.
+pub(crate) fn key_table_counts() -> std::collections::BTreeMap<String, usize> {
+    [
+        ("star_colours", StarColour::VARIANTS.len()),
+        ("world_types", WorldType::VARIANTS.len()),
+        ("atmospheres", Atmosphere::VARIANTS.len()),
+        ("temperatures", Temperature::VARIANTS.len()),
+        ("biospheres", Biosphere::VARIANTS.len()),
+        ("populations", Population::VARIANTS.len()),
+        ("tech_levels", TechLevel::VARIANTS.len()),
+        ("governments", Government::VARIANTS.len()),
+        ("notable_features", NotableFeature::VARIANTS.len()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
 }

@@ -629,7 +629,7 @@ fn build_persona(params: PersonaParams, used: &mut BTreeSet<String>) -> Persona 
     let name = generate_name(&mut rng, &pools, used);
     let title = pick(&pools.titles, &mut rng).unwrap_or_default();
     let traits = pick_traits(&pools.traits, &mut rng, world);
-    let agenda = build_agenda(kind, faction_id, &anchor, world, sys);
+    let agenda = build_agenda(kind, faction_id, world, sys);
 
     let pid = format!("persona-{}-{}", faction_id, anchor_id(&anchor));
     Persona {
@@ -798,19 +798,15 @@ fn pick_traits(
     out
 }
 
+/// Geographic agenda: world personae act on their world, system-slot personae
+/// on their system.
 fn build_agenda(
     kind: &str,
     faction_id: &str,
-    anchor: &PersonaAnchor,
     world: Option<&crate::sector_model::GeneratedWorld>,
     sys: &GeneratedSystem,
 ) -> String {
-    let where_phrase = match anchor {
-        PersonaAnchor::World { world_id, .. } => world
-            .map(|w| w.name.clone())
-            .unwrap_or_else(|| world_id.as_str().to_string().into()),
-        _ => sys.name.clone(),
-    };
+    let where_phrase = world.map_or_else(|| sys.name.clone(), |w| w.name.clone());
     // Inspect competing claims for color.
     let rival = world.and_then(|w| {
         w.claims

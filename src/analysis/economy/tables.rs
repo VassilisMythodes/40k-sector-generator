@@ -66,21 +66,13 @@ pub(super) fn default_world_type_vector(world_type: &str) -> ResourceVector {
             archeotech: 0.0,
             recruits: 5.0,
         },
-        "DeadWorld" | "WarpLostWorld" => ResourceVector::default(),
-        _ => ResourceVector {
-            ore: 0.0,
-            promethium: 0.0,
-            foodstuffs: 0.0,
-            manufactured: 0.0,
-            archeotech: 0.0,
-            recruits: 0.0,
-        },
+        _ => ResourceVector::default(),
     }
 }
 
-pub(super) fn default_tech_multiplier(tech: &str) -> f32 {
+pub(super) fn default_tech_multiplier(tech: &TechLevel) -> f32 {
     match tech {
-        "Primitive" => 0.2,
+        TechLevel::Primitive => 0.2,
         _ => 1.0,
     }
 }

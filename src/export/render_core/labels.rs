@@ -7,11 +7,15 @@
 //! to `i32` pixels with real glyph metrics, SVG works in `f32` with heuristic
 //! text widths, and unifying the two would change the golden bytes (see the
 //! [`super`] module docs on the precision constraint).
+//!
+//! [`faction_legend_rows`] likewise shares the FACTIONS legend text (labels,
+//! counts, swatch colours) of both backends: pure model logic, no geometry.
 
 use std::collections::HashSet;
 
+use super::legend::faction_row;
 use crate::map_theme::{LabelDensity, MapTheme};
-use crate::sector_model::{offset_r_neighbors, GeneratedSystem};
+use crate::sector_model::{offset_r_neighbors, GeneratedSector, GeneratedSystem};
 use crate::subsectors::Subsector;
 
 /// Whether `sys`'s name label should be drawn under the active label density.
@@ -63,4 +67,23 @@ pub(crate) fn subsector_label_backed(
         let sw = (q + nbrs[2].0, r + nbrs[2].1);
         cells.contains(&se) && cells.contains(&sw)
     }
+}
+
+/// One FACTIONS legend row: upper-cased label, system count, world count, and
+/// swatch RGB (aggregated buckets get a neutral grey).
+pub(crate) type FactionLegendRow = (String, usize, usize, (u8, u8, u8));
+
+/// The FACTIONS legend rows, one per importance-display bucket: the buckets
+/// are computed once (default minor fraction / display cap) and each mapped
+/// through [`faction_row`]. The full and compact legends of both backends
+/// iterate these.
+pub(crate) fn faction_legend_rows(sector: &GeneratedSector) -> Vec<FactionLegendRow> {
+    crate::importance::compute_display_buckets(
+        sector,
+        crate::importance::DEFAULT_MINOR_FRACTION,
+        crate::importance::DEFAULT_DISPLAY_CAP,
+    )
+    .iter()
+    .map(faction_row)
+    .collect()
 }
