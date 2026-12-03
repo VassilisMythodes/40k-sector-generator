@@ -215,8 +215,7 @@ fn apply_necron_phase(sector: &mut GeneratedSector, kinds: &BTreeMap<FactionId, 
         for w in &sys.worlds {
             if w.world
                 .notable_features
-                .iter()
-                .any(|f| f.as_ref() == "TombWorld")
+                .contains(&crate::worlds::NotableFeature::AncientTombs)
             {
                 has_tomb = true;
             }

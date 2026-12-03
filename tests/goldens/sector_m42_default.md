@@ -30,7 +30,7 @@ _Region glyphs:_ `~` warp storm · `^` turbulence · `=` calm corridor · `#` bl
 
 ## Sector History
 
-Chronicle events: **427**
+Chronicle events: **428**
 
 | Date | Era | Kind | Event |
 |---|---|---|---|
@@ -357,6 +357,7 @@ Chronicle events: **427**
 - **Top factions:** imperial (101), merchant (69), tau (22), xenos (19), criminal (18)
 - **Stability:** order=70 corr=0 fear=0 rebel=5 xenos=2 warp=0 stress=0
 - **Conflict:** intensity 25 momentum 0 (age 0)
+- **Necron phase:** dormant
 - **Tau sphere:** fringe
 
 **Orbital assets:**
