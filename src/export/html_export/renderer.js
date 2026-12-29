@@ -105,9 +105,10 @@ function heatColor(mode, intensity){
 // ── Rendering ──────────────────────────────────────────────────────────────
 const sectorWidth = 56 + state.hexSize * Math.sqrt(3) * (SECTOR.width + 0.5);
 const sectorHeight = 56 + state.hexSize * (1.5 * (SECTOR.height - 1) + 2);
-// The window's last size and the scale that fits the whole sector into it. It starts as
-// a window of the sector's own size, so the first resize() shows the whole sector.
-let shown = {width: sectorWidth, height: sectorHeight, fit: 1}, retry;
+// The window's last size, the scale that fits the whole sector into it, and the scale the
+// map then had. It starts as a window of the sector's own size, so the first resize()
+// shows the whole sector.
+let shown = {width: sectorWidth, height: sectorHeight, fit: 1, scale: 1}, retry;
 function resize(){
   window.cancelAnimationFrame(retry);
   const dpr = window.devicePixelRatio || 1;
@@ -119,7 +120,7 @@ function resize(){
   state.tx = rect.width/2 - (shown.width/2 - state.tx) * by;
   state.ty = rect.height/2 - (shown.height/2 - state.ty) * by;
   state.scale *= by;
-  shown = {width: rect.width, height: rect.height, fit};
+  shown = {width: rect.width, height: rect.height, fit, scale: state.scale};
   canvas.width = rect.width * dpr;
   canvas.height = rect.height * dpr;
   canvas.style.width = rect.width + "px";
@@ -799,8 +800,8 @@ function span(){
 function zoomAt(x, y, factor){
   const rect = canvas.getBoundingClientRect();
   const mx = x - rect.left, my = y - rect.top;
-  // A changed window can leave the scale beyond the limits. It must not jump back to them.
-  const newScale = Math.max(Math.min(0.05, state.scale), Math.min(Math.max(6, state.scale), state.scale * factor));
+  // A window change can bring the scale beyond the limits. They then reach as far as that.
+  const newScale = Math.max(Math.min(0.05, shown.scale), Math.min(Math.max(6, shown.scale), state.scale * factor));
   state.tx = mx - (mx - state.tx) * (newScale / state.scale);
   state.ty = my - (my - state.ty) * (newScale / state.scale);
   state.scale = newScale;

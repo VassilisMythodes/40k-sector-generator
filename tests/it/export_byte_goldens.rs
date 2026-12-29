@@ -180,6 +180,11 @@ const window_is = (width, height) => { size = { width, height, left: 0, top: 0 }
 const wheel = (deltaX, deltaY) => on.wheel({ deltaX, deltaY, clientX: 90, clientY: 70, preventDefault() {} });
 const round = numbers => numbers.map(n => +n.toFixed(6));
 const middle = () => round([(size.width / 2 - x) / by, (size.height / 2 - y) / by]);
+const limit_is_here = (step, text) => {
+  const here = round([by]);
+  wheel(0, step); wheel(0, -step); wheel(0, step);
+  deepEqual(round([by]), here, text);
+};
 
 window_is(400, 800); eval(script);
 const whole_sector = round([x, y, by]);
@@ -200,9 +205,9 @@ deepEqual(round([x, y, by]), swiped, "a sideways swipe moves the map and does no
 
 for (let i = 0; i < 30; i++) wheel(0, -1);
 window_is(1600, 600); on.resize();
-const largest = by;
-wheel(0, -1);
-deepEqual(by, largest, "zooming in after the window grew does not shrink the map");
+limit_is_here(-1, "a larger window raises the upper zoom limit");
+window_is(10, 800); eval(script);
+limit_is_here(1, "a very small window lowers the lower zoom limit");
 
 window_is(1600, 0); on.resize(); on.resize();
 deepEqual(retries.size, 1, "a window without room for the map waits with one redraw");
