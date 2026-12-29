@@ -8,9 +8,8 @@ permissions:
   id-token: write
 concurrency: pages
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment: github-pages
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -36,4 +35,10 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/site
+  # A separate job, because the upload is sometimes not listed yet right after it is made.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
       - uses: actions/deploy-pages@v5
