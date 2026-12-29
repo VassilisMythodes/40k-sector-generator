@@ -1,0 +1,18 @@
+[package]
+name = "sectorforge-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sectorforge = { path = ".." }
+camino.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+wasm-bindgen = "0.2"
+
+[lints]
+workspace = true

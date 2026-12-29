@@ -40,7 +40,7 @@ pub(super) fn place_systems_reroll(
     let mut rng = rng::stage_rng(&g.seed, "placement", &format!("sector{reroll_suffix}"));
     // Fisher-Yates with rng.gen_range — deterministic given seed.
     for i in (1..all.len()).rev() {
-        let j = rng.gen_range(0..=i);
+        let j = rng.gen_range(0..=i as u64) as usize;
         all.swap(i, j);
     }
 
@@ -61,7 +61,7 @@ pub(super) fn place_systems_reroll(
         let mut pool = all;
         while placed.len() < target && !pool.is_empty() {
             let idx = if !placed.is_empty() && rng.gen_bool(bias) {
-                let anchor = placed[rng.gen_range(0..placed.len())];
+                let anchor = placed[rng.gen_range(0..placed.len() as u64) as usize];
                 (0..pool.len())
                     .min_by_key(|&i| hex_distance(pool[i], anchor))
                     .unwrap()

@@ -598,7 +598,7 @@ pub(super) fn canonical_pair_idx<T: Ord>(a: T, b: T) -> (T, T) {
 }
 
 fn normalized_power(v: f32) -> f32 {
-    (v.max(0.0).ln_1p() * 12.0).clamp(0.0, 100.0)
+    (f64::from(v.max(0.0)).ln_1p() as f32 * 12.0).clamp(0.0, 100.0)
 }
 
 fn clamp_score(v: f32) -> u8 {

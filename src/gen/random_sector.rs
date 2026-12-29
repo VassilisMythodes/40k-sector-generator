@@ -340,9 +340,9 @@ fn build_random_config_inner(
     let density: f64 = rng.gen_range(0.25..=0.40);
     let system_count = ((density * cells_f).round() as i64).clamp(4, i64::from(cells)) as usize;
 
-    let min_worlds = rng.gen_range(1..=2usize);
-    let max_worlds = rng.gen_range(4..=7usize).max(min_worlds);
-    let world_feature_count = rng.gen_range(3..=5usize);
+    let min_worlds = rng.gen_range(1..=2u64) as usize;
+    let max_worlds = (rng.gen_range(4..=7u64) as usize).max(min_worlds);
+    let world_feature_count = rng.gen_range(3..=5u64) as usize;
 
     // Roll a placement style (0=uniform, 1=weighted, 2=clustered). The style
     // itself is no longer stored on the config; it only gates whether
@@ -382,7 +382,7 @@ fn build_random_config_inner(
     let mean_size = ((coverage_cells / f64::from(region_count)).round() as u32).max(base_size);
 
     let theme = crate::map_theme::BUILTIN_THEME_NAMES
-        [rng.gen_range(0..crate::map_theme::BUILTIN_THEME_NAMES.len())];
+        [rng.gen_range(0..crate::map_theme::BUILTIN_THEME_NAMES.len() as u64) as usize];
 
     // ── Assemble the config ─────────────────────────────────────────────────
     let slug = seed_slug(seed);
@@ -522,6 +522,31 @@ fn patch_regions_toml(text: &str, count: u32, mean_size: u32) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The scaffold + roll + load steps of [`generate_random_sector_from_with_progress`]
+/// without a disk: `read` serves the baseline's data tree.
+pub fn load_random_project(
+    size: SectorSize,
+    seed: &str,
+    read: &dyn Fn(&Utf8Path) -> std::io::Result<String>,
+) -> Result<ProjectInput, SectorError> {
+    let mut rng = crate::rng::stage_rng(seed, "config", "");
+    let (config, count, mean_size) = build_random_config_inner(seed, size, &mut rng);
+    let toml_text = toml::to_string_pretty(&config).map_err(|e| {
+        SectorError::InvalidConfig(format!("serialising random sectorforge.toml: {e}"))
+    })?;
+    crate::input::load_project_with(Utf8Path::new(""), &|p| {
+        if p.ends_with("sectorforge.toml") {
+            return Ok(toml_text.clone());
+        }
+        let text = read(p)?;
+        Ok(if p.ends_with("regions.toml") {
+            patch_regions_toml(&text, count, mean_size)
+        } else {
+            text
+        })
+    })
 }
 
 /// [`generate_random_sector_from_with_progress`] with a no-op progress

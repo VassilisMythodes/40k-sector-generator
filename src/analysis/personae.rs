@@ -764,7 +764,7 @@ fn pick_traits(
     if pool.is_empty() {
         return Vec::new();
     }
-    let count = rng.gen_range(1..=3.min(pool.len()));
+    let count = rng.gen_range(1..=3.min(pool.len() as u64)) as usize;
     let mut shuffled: Vec<&String> = pool.iter().collect();
     shuffled.shuffle(rng);
     let mut out: Vec<String> = shuffled.iter().take(count).map(|s| (*s).clone()).collect();

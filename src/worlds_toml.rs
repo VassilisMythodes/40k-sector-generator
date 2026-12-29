@@ -179,11 +179,15 @@ pub struct WorldsLoad {
 /// `authored_features` to `world_pool::apply_authored_features` so the
 /// structured pool overlays the row-derived one.
 pub fn load_worlds_data(data_dir: impl AsRef<Path>) -> Result<WorldsLoad, WorldError> {
-    let dir = data_dir.as_ref();
-    let toml_path = dir.join(crate::worlds_toml::DEFAULT_FILENAME);
-    let cfg = fs::read_to_string(&toml_path)
-        .map_err(WorldsTomlError::Io)
-        .and_then(|text| WorldsConfig::from_str(&text))
+    let toml_path = data_dir.as_ref().join(DEFAULT_FILENAME);
+    let text = fs::read_to_string(&toml_path)
+        .map_err(|e| WorldError::Invalid(format!("worlds.toml: {}", WorldsTomlError::Io(e))))?;
+    parse_worlds_data(&text)
+}
+
+/// [`load_worlds_data`] for text that is already in memory.
+pub fn parse_worlds_data(text: &str) -> Result<WorldsLoad, WorldError> {
+    let cfg = WorldsConfig::from_str(text)
         .map_err(|e| WorldError::Invalid(format!("worlds.toml: {e}")))?;
     let features = cfg
         .resolved_features()

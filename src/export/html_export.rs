@@ -135,6 +135,7 @@ pub fn render_html(
         out,
         "<!doctype html>\n\
 <html lang=\"en\"><head><meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
 <meta name=\"generator\" content=\"sectorforge\">\n\
 <meta name=\"sector-id\" content=\"{id}\">\n\
 <title>sectorforge: {title}</title>\n\
@@ -142,8 +143,8 @@ pub fn render_html(
 </head><body>\n\
 <div id=\"app\">\n\
   <header id=\"hdr\"><span class=\"title\">{title}</span> <span class=\"edition\">{edition}</span></header>\n\
-  <aside id=\"side\"><div id=\"panel\">Click a system.</div></aside>\n\
   <main><canvas id=\"map\"></canvas></main>\n\
+  <aside id=\"side\"><div id=\"panel\">Click a system.</div></aside>\n\
   <footer id=\"ctl\">\n\
     <label>Heatmap <select id=\"heat\"></select></label>\n\
     <label><input type=\"checkbox\" id=\"factionFill\" checked>Faction fill</label>\n\

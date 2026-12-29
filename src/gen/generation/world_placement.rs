@@ -44,7 +44,7 @@ pub(super) fn generate_worlds_for_system(
     let world_count = if min_w == max_w {
         min_w
     } else {
-        sys_rng.gen_range(min_w..=max_w)
+        sys_rng.gen_range(min_w as u64..=max_w as u64) as usize
     };
 
     let mut used_world_types: BTreeSet<crate::worlds::WorldType> = BTreeSet::new();
@@ -252,14 +252,14 @@ fn pick_world_name(
             .replace("{roman}", &roman_numeral(world_index));
     }
 
-    let root = pool.roots[rng.gen_range(0..pool.roots.len())].clone();
+    let root = pool.roots[rng.gen_range(0..pool.roots.len() as u64) as usize].clone();
     let prefix = if !pool.prefixes.is_empty() && rng.gen::<f64>() < 0.4 {
-        Some(pool.prefixes[rng.gen_range(0..pool.prefixes.len())].clone())
+        Some(pool.prefixes[rng.gen_range(0..pool.prefixes.len() as u64) as usize].clone())
     } else {
         None
     };
     let suffix = if !pool.suffixes.is_empty() && rng.gen::<f64>() < 0.35 {
-        Some(pool.suffixes[rng.gen_range(0..pool.suffixes.len())].clone())
+        Some(pool.suffixes[rng.gen_range(0..pool.suffixes.len() as u64) as usize].clone())
     } else {
         None
     };

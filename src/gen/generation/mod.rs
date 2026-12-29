@@ -7,7 +7,7 @@
 //! cancellation, and per-stage timings without touching the internals.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::config::AppConfig;
 use crate::errors::SectorError;

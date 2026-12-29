@@ -61,11 +61,21 @@ pub struct ProjectInput {
 }
 
 pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError> {
+    load_project_with(project_dir, &|p| fs::read_to_string(p))
+}
+
+/// [`load_project`] over any file source, e.g. files embedded in the binary.
+pub fn load_project_with(
+    project_dir: &Utf8Path,
+    read: &dyn Fn(&Utf8Path) -> std::io::Result<String>,
+) -> Result<ProjectInput, SectorError> {
+    let read_relative = |root: &Utf8Path, rel: &str, digests: &mut BTreeMap<String, String>| {
+        read_relative(read, root, rel, digests)
+    };
     let root_dir = project_dir.to_path_buf();
     let config_path = root_dir.join("sectorforge.toml");
 
-    let config_text =
-        fs::read_to_string(&config_path).map_err(|e| SectorError::io(config_path.as_str(), e))?;
+    let config_text = read(&config_path).map_err(|e| SectorError::io(config_path.as_str(), e))?;
     let mut config: AppConfig = toml::from_str(&config_text)
         .map_err(|e| SectorError::config_parse(config_path.as_str(), e.to_string()))?;
 
@@ -87,16 +97,15 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
     let trimmed_rel = data_dir_rel.trim_end_matches('/');
     let toml_rel = format!("{}/{}", trimmed_rel, crate::worlds_toml::DEFAULT_FILENAME);
     let toml_path = data_dir.join(crate::worlds_toml::DEFAULT_FILENAME);
-    let bytes = fs::read(&toml_path).map_err(|e| SectorError::io(toml_path.as_str(), e))?;
-    digests.insert(toml_rel, blake3_of_bytes(&bytes));
+    let worlds_text = read(&toml_path).map_err(|e| SectorError::io(toml_path.as_str(), e))?;
+    digests.insert(toml_rel, blake3_of(&worlds_text));
 
-    let worlds_load =
-        crate::worlds::load_worlds_data(data_dir.as_std_path()).map_err(|source| {
-            SectorError::WorldDataLoad {
-                path: data_dir.to_string(),
-                source,
-            }
-        })?;
+    let worlds_load = crate::worlds_toml::parse_worlds_data(&worlds_text).map_err(|source| {
+        SectorError::WorldDataLoad {
+            path: data_dir.to_string(),
+            source,
+        }
+    })?;
     let crate::worlds::WorldsLoad {
         rows: world_rows,
         authored_features,
@@ -237,6 +246,7 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
 }
 
 fn read_relative(
+    read: &dyn Fn(&Utf8Path) -> std::io::Result<String>,
     root: &Utf8Path,
     rel: &str,
     digests: &mut BTreeMap<String, String>,
@@ -253,7 +263,7 @@ fn read_relative(
         ));
     }
     let abs = root.join(rel_path);
-    let text = fs::read_to_string(&abs).map_err(|e| SectorError::io(abs.as_str(), e))?;
+    let text = read(&abs).map_err(|e| SectorError::io(abs.as_str(), e))?;
     digests.insert(rel.to_string(), blake3_of(&text));
     Ok(text)
 }

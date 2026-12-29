@@ -748,7 +748,7 @@ fn stitch_pair(
         let mut bucket: Vec<(usize, usize, u32)> = pairs[bucket_start..i].to_vec();
         // Fisher-Yates shuffle on the bucket using the seeded RNG.
         for k in (1..bucket.len()).rev() {
-            let j = rng.gen_range(0..=k);
+            let j = rng.gen_range(0..=k as u64) as usize;
             bucket.swap(k, j);
         }
         for (ia, ib, units) in bucket {

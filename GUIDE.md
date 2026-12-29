@@ -4397,6 +4397,21 @@ In addition to the JSON-byte test in
   HashMap iteration-order leak or other nondeterminism reaching the
   rasteriser / PNG encoder.
 
+## 15. The web page (`web/`)
+
+[web/](web/) runs the generator in a browser. The
+[pages workflow](.github/workflows/pages.yml) publishes it on GitHub Pages after
+every push to `main`, once [web/parity.mjs](web/parity.mjs) has confirmed that the
+page and the desktop program make the same sector. [WEBPAGE.md](WEBPAGE.md) has the
+build and publishing steps.
+
+Two rules keep the page working when the engine changes:
+
+- **Draw random numbers over `u64`, never `usize`.** `usize` is 32 bits wide in a
+  browser, so a `usize` draw gives a different sector there.
+- **Generation must not use the disk, `std::time`, threads or the process id.** The
+  code still compiles for the web and fails only when the page runs.
+
 ## Random baselines (themed presets)
 
 `sectorforge random` builds a fully-randomised sector by scaffolding a preset's

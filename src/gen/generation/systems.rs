@@ -136,21 +136,21 @@ fn generate_base_name(names: &NameTables, index: usize, rng: &mut ChaCha8Rng) ->
         return format!("System {index}");
     }
     if !have_pairs {
-        let i = rng.gen_range(0..sys.single_names.len());
+        let i = rng.gen_range(0..sys.single_names.len() as u64) as usize;
         return sys.single_names[i].clone();
     }
     if !have_singles {
-        let pi = rng.gen_range(0..sys.prefixes.len());
-        let si = rng.gen_range(0..sys.suffixes.len());
+        let pi = rng.gen_range(0..sys.prefixes.len() as u64) as usize;
+        let si = rng.gen_range(0..sys.suffixes.len() as u64) as usize;
         return format!("{} {}", sys.prefixes[pi], sys.suffixes[si]);
     }
     // Both pools available — flip a coin.
     if rng.gen::<bool>() {
-        let i = rng.gen_range(0..sys.single_names.len());
+        let i = rng.gen_range(0..sys.single_names.len() as u64) as usize;
         sys.single_names[i].clone()
     } else {
-        let pi = rng.gen_range(0..sys.prefixes.len());
-        let si = rng.gen_range(0..sys.suffixes.len());
+        let pi = rng.gen_range(0..sys.prefixes.len() as u64) as usize;
+        let si = rng.gen_range(0..sys.suffixes.len() as u64) as usize;
         format!("{} {}", sys.prefixes[pi], sys.suffixes[si])
     }
 }

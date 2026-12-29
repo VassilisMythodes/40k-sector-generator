@@ -740,47 +740,59 @@ function buildFactionFilter(){
 }
 
 // ── Interaction ────────────────────────────────────────────────────────────
-let dragging = false, lastX = 0, lastY = 0, dragMoved = false;
-canvas.addEventListener("mousedown", e => {
-  dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
+const fingers = new Map();
+let start = null; // where a press began, until it turns into a drag
+canvas.addEventListener("pointerdown", e => {
+  if (e.button || e.ctrlKey) return; // a right-click (Ctrl+click on a Mac) may never send its pointerup
+  start = fingers.size ? null : [e.clientX, e.clientY];
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
   canvas.classList.add("dragging");
 });
-window.addEventListener("mouseup", e => {
-  if (!dragging) return;
-  dragging = false;
+for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, e => {
+  if (!fingers.delete(e.pointerId) || fingers.size) return;
   canvas.classList.remove("dragging");
-  if (!dragMoved){
-    const rect = canvas.getBoundingClientRect();
-    const x = (e.clientX - rect.left - state.tx) / state.scale;
-    const y = (e.clientY - rect.top  - state.ty) / state.scale;
-    const sys = pixelToOddR(x, y);
-    if (sys) selectSystem(sys.id);
-  }
+  if (!start || type === "pointercancel") return;
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left - state.tx) / state.scale;
+  const y = (e.clientY - rect.top  - state.ty) / state.scale;
+  const sys = pixelToOddR(x, y);
+  if (sys) selectSystem(sys.id);
 });
-window.addEventListener("mousemove", e => {
-  if (!dragging) return;
-  const dx = e.clientX - lastX, dy = e.clientY - lastY;
-  if (Math.abs(dx) + Math.abs(dy) > 3) dragMoved = true;
-  state.tx += dx; state.ty += dy;
-  lastX = e.clientX; lastY = e.clientY;
-  draw();
+window.addEventListener("pointermove", e => {
+  const from = fingers.get(e.pointerId);
+  if (!from) return;
+  if (start && Math.abs(e.clientX - start[0]) + Math.abs(e.clientY - start[1]) > 6) start = null;
+  const before = span();
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  // Each finger moves the middle of the group by its share of the step.
+  state.tx += (e.clientX - from[0]) / fingers.size;
+  state.ty += (e.clientY - from[1]) / fingers.size;
+  const [a, b] = [...fingers.values()];
+  if (b) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, span() / before);
+  else draw();
 });
 canvas.addEventListener("wheel", e => {
   e.preventDefault();
+  zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.15 : 1/1.15);
+}, {passive: false});
+function span(){
+  const [a, b] = [...fingers.values()];
+  return b && Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+}
+function zoomAt(x, y, factor){
   const rect = canvas.getBoundingClientRect();
-  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-  const factor = e.deltaY < 0 ? 1.15 : 1/1.15;
-  const newScale = Math.max(0.2, Math.min(6, state.scale * factor));
+  const mx = x - rect.left, my = y - rect.top;
+  const newScale = Math.max(0.05, Math.min(6, state.scale * factor));
   state.tx = mx - (mx - state.tx) * (newScale / state.scale);
   state.ty = my - (my - state.ty) * (newScale / state.scale);
   state.scale = newScale;
   draw();
-}, {passive: false});
+}
 
 heatSel.addEventListener("change", () => { state.heat = heatSel.value; draw(); });
 factionFillBox.addEventListener("change", () => { state.factionFill = factionFillBox.checked; draw(); });
 showRoutesBox.addEventListener("change", () => { state.showRoutes = showRoutesBox.checked; draw(); });
-routeTopLevelBox.addEventListener("change", () => { state.routeTopLevel = routeTopLevelBox.checked; updatePanel(); draw(); });
+routeTopLevelBox.addEventListener("change", () => { state.routeTopLevel = routeTopLevelBox.checked; draw(); });
 showLabelsBox.addEventListener("change", () => { state.showLabels = showLabelsBox.checked; draw(); });
 window.addEventListener("resize", resize);
 
@@ -790,6 +802,7 @@ buildFactionFilter();
 // Centre + fit on first render.
 (function fit(){
   const rect = canvas.parentElement.getBoundingClientRect();
+  if (!rect.width || !rect.height) return requestAnimationFrame(fit); // a new frame can get its size later
   const horiz = state.hexSize * Math.sqrt(3);
   const vert = state.hexSize * 1.5;
   const w = 56 + horiz * (SECTOR.width + 0.5);
@@ -798,6 +811,6 @@ buildFactionFilter();
   state.scale = Math.min(sx, sy) * 0.92;
   state.tx = (rect.width  - w*state.scale)/2;
   state.ty = (rect.height - h*state.scale)/2;
+  resize();
 })();
-resize();
 })();

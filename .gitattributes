@@ -1,0 +1,5 @@
+# These files are compiled in or fingerprinted, so they need the same line endings everywhere.
+*.toml text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+tests/goldens/* text=auto eol=lf
