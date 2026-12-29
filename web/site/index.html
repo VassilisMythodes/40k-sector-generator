@@ -58,7 +58,8 @@
     };
     try {
       // Loaded here and not by the worker, so that a second press does not start the download again.
-      engine ??= WebAssembly.compileStreaming(fetch('dist/sectorforge_web_bg.wasm'));
+      // After two minutes a stuck download counts as failed, so that the next press can start a new one.
+      engine ??= WebAssembly.compileStreaming(fetch('dist/sectorforge_web_bg.wasm', { signal: AbortSignal.timeout?.(120000) }));
       mine.postMessage({ ...job, engine: await engine });
     } catch (e) { failed(`${lost} (${e.message})`); }
   }
