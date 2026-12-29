@@ -25,6 +25,7 @@ Pass these verbatim into the brief of any subagent whose work touches the releva
 
 - **Never iterate `FxMap`/`FxHashMap`/`FxSet`/`FxHashSet` for output.** Use `BTreeMap`/`BTreeSet`, or sort keys explicitly before emission. The Fx aliases in [src/lib.rs](src/lib.rs) are for internal lookup only.
 - **All RNG draws go through [src/model/rng.rs](src/model/rng.rs)** (stage-keyed via `blake3`). Do not introduce `rand::thread_rng()` or seed from anything outside the stage RNG.
+- **Draw random numbers over `u64`, never `usize`** (`rng.gen_range(0..len as u64) as usize`). `usize` is 32 bits wide in a browser, so a `usize` draw gives the web page a different sector for the same seed.
 - **Output writers must be byte-stable.** After any change to rendering (`bitmap`, `svg_export`, `html_export`, `render`), run the golden tests via the `test-runner` agent: `cargo test --test it -- golden`.
 - **Mutations in the builder always go through the command bus.** Call `state.run(BuilderCommand::...)`. Never write directly to `BuilderState` fields from inside a panel — that breaks undo/redo (§R4). _Carve-out:_ **transient, non-undoable UI state** is exempt and may be written directly — selection (`selected_*_id`), drag/rect-select scratch, scroll/context-menu/modal fields, nav-rail collapse, etc. These are view state, not document state; they never land in `sector.json` and have nothing to undo. Anything that mutates `state.sector` / `state.data_catalogs` / chronicle / presence / claim / roster / relations- or economy-overrides is document state and **must** go through a `BuilderCommand`. (`#[cfg(test)]` code may bypass the bus to construct fixtures.)
 
@@ -40,6 +41,7 @@ Pass these verbatim into the brief of any subagent whose work touches the releva
 | `sectorforge-builder` | [builder/](builder/) | Egui editor — full sector construction (writes) |
 | `sectorforge-viewer` | [viewer/](viewer/) | Egui viewer with **limited** in-place editing (map/faction/world edits, `worlds.toml` data editor, save/save-as) — not read-only; full construction lives in the builder |
 | `sectorforge-gui-core` | [gui-core/](gui-core/) | Shared egui widgets (`SectorView`, palette, info_panel) |
+| `sectorforge-web` | [web/](web/) | Web page that runs the generator in a browser: thin engine wrapper, embedded presets, static page ([WEBPAGE.md](WEBPAGE.md)) |
 | integration tests | [tests/it/](tests/it/) | Single-binary integration suite |
 
 File-by-file map: **[docs/MAP.md](docs/MAP.md)** — large; **never load it into the main thread.** Delegate lookups to `rust-explorer`, which returns only `path:line` citations.
@@ -103,7 +105,7 @@ Built-in `Explore` (read-only, Haiku, skips this file) is the right choice for f
 3. `test-runner`: `cargo test --test it -- cli`.
 
 **Bulk find/replace across the workspace.**
-Four `rust-explorer` agents in parallel (`src/`, `builder/src/`, `viewer/src/`, `gui-core/src/`), merge, apply with one agent, then a fifth `rust-explorer` (or `cargo check`) to confirm nothing was missed.
+Four `rust-explorer` agents in parallel (`src/`, `builder/src/`, `viewer/src/`, `gui-core/src/` plus the small `web/`), merge, apply with one agent, then a fifth `rust-explorer` (or `cargo check`) to confirm nothing was missed.
 
 **Change a `pub`/re-exported item in `src/lib.rs`.**
 Sequential, never parallel: enumerate downstream callers (`rust-explorer` ×4 trees, cross-checked) → apply in `src/` → `cargo check --workspace` → fix downstream → tests.

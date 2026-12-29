@@ -2,7 +2,7 @@
 
 `sectorforge` is a deterministic Warhammer 40,000 star-sector generator. It reads a project directory of typed TOML configuration files and turns it into a complete, reproducible sector — stars and worlds, the factions contesting them, the warp lanes between systems, the warp-storm regions painted across the map, an inter-faction diplomacy matrix, a trade-and-tithe economy, and a dated in-universe chronicle — then exports that sector as JSON, Markdown, a PNG hex map, an SVG map, and a self-contained interactive HTML page. Generation is a **pure function of the project input**: the same seed and configuration produce byte-identical output on every run, on every machine. Every random draw is keyed through a stage-keyed `blake3`-seeded `ChaCha8Rng`, every output writer is byte-stable, and the guarantees are locked down by committed golden tests.
 
-The repository is a Rust workspace with four crates: the `sectorforge` generation engine and CLI (library + binary), a full-construction egui editor (`sectorforge-builder`), an egui viewer with limited in-place editing (`sectorforge-viewer`), and a shared egui widget library (`sectorforge-gui-core`).
+The repository is a Rust workspace with five crates: the `sectorforge` generation engine and CLI (library + binary), a full-construction egui editor (`sectorforge-builder`), an egui viewer with limited in-place editing (`sectorforge-viewer`), a shared egui widget library (`sectorforge-gui-core`), and a web page that runs the generator in a browser (`sectorforge-web`).
 
 ## Table of contents
 
@@ -721,7 +721,7 @@ Determinism is the central design constraint, not an afterthought.
 
 ## Workspace layout
 
-All four crates share one version (0.1.0), edition (2021), and MSRV (1.87) via `[workspace.package]`.
+All five crates share one version (0.1.0), edition (2021), and MSRV (1.87) via `[workspace.package]`.
 
 | Crate | Path | Purpose |
 |---|---|---|
@@ -729,6 +729,7 @@ All four crates share one version (0.1.0), edition (2021), and MSRV (1.87) via `
 | `sectorforge-builder` | `builder/` | Egui desktop editor (eframe) for full sector construction with write access. Depends on `sectorforge` + `sectorforge-gui-core`. |
 | `sectorforge-viewer` | `viewer/` | Egui viewer (eframe) with limited in-place editing (map/faction/world edits, `worlds.toml` data editor, save/save-as). Depends on `sectorforge` + `sectorforge-gui-core`. |
 | `sectorforge-gui-core` | `gui-core/` | Shared egui widget library (`SectorView`, palette, `info_panel`, and the rest of the GUI chrome) used by both the builder and viewer. Owns the raw paint primitives; `#![forbid(unsafe_code)]`. |
+| `sectorforge-web` | `web/` | The generator on a web page: the engine compiled for browsers with the presets built in, plus the page itself (`web/site/`). Depends on `sectorforge`. See [WEBPAGE.md](WEBPAGE.md). |
 
 The builder and viewer both ship the bundled fonts that `gui-core` always embeds (no feature flag). Integration tests live as a single-binary suite under `tests/it/`.
 
