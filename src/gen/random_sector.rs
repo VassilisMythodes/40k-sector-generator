@@ -338,7 +338,10 @@ fn build_random_config_inner(
 
     // ── Structural knobs (rolled in a fixed order for determinism) ──────────
     let density: f64 = rng.gen_range(0.25..=0.40);
-    let system_count = ((density * cells_f).round() as i64).clamp(4, i64::from(cells)) as usize;
+    // Not `clamp(4, cells)`: that panics on a 1 × 1 grid.
+    let system_count = ((density * cells_f).round() as i64)
+        .max(4)
+        .min(i64::from(cells)) as usize;
 
     let min_worlds = rng.gen_range(1..=2u64) as usize;
     let max_worlds = (rng.gen_range(4..=7u64) as usize).max(min_worlds);
@@ -820,30 +823,18 @@ mod tests {
         assert_eq!(SectorSize::Custom { dim: 0 }.dims(), (0, 0));
     }
 
-    // GAP 172 (b): `build_random_config` at the smallest *valid* Custom dim
-    // (dim:2). Exercises the `cells.max(1)` / `div_ceil(4).max(1)` guards and
-    // the `system_count` clamp without tripping the `clamp(4, cells)` panic
-    // that dim:1 (cells=1) hits.
+    // GAP 172 (b): `build_random_config` at the two smallest dims. The floor of
+    // 4 systems is capped at the cell count, so every cell gets a system
+    // regardless of the rolled density.
     #[test]
-    fn build_random_config_smallest_grid_dim2() {
-        let cfg = build_random_config("degenerate-dim", SectorSize::Custom { dim: 2 });
-        assert_eq!(cfg.generation.sector_width, 2);
-        assert_eq!(cfg.generation.sector_height, 2);
-        // cells = 2*2 = 4; density*4 rounds to 1..2 then clamps up to the lower
-        // bound 4 (== cells), so system_count is exactly 4 regardless of the
-        // rolled density.
-        assert_eq!(cfg.generation.system_count, 4);
-        assert!(cfg.generation.max_worlds_per_system >= cfg.generation.min_worlds_per_system);
-    }
-
-    // GAP 172 (c): regression marker — `Custom{dim:1}` yields cells=1, so
-    // `system_count` does `clamp(4, 1)`, and Rust's `i64::clamp` panics when
-    // `min > max`. This pins the *current* behaviour: if the roller is ever
-    // fixed to clamp the lower bound down to `cells`, this test must be updated.
-    #[test]
-    #[should_panic(expected = "min > max")]
-    fn build_random_config_dim1_panics_today() {
-        let _ = build_random_config("dim1", SectorSize::Custom { dim: 1 });
+    fn build_random_config_smallest_grids_fill_every_cell() {
+        for dim in [1, 2] {
+            let cfg = build_random_config("degenerate-dim", SectorSize::Custom { dim });
+            assert_eq!(cfg.generation.sector_width, dim);
+            assert_eq!(cfg.generation.sector_height, dim);
+            assert_eq!(cfg.generation.system_count, (dim * dim) as usize);
+            assert!(cfg.generation.max_worlds_per_system >= cfg.generation.min_worlds_per_system);
+        }
     }
 
     #[test]

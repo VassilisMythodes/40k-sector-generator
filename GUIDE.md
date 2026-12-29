@@ -32,7 +32,7 @@ You need **Rust** installed via [rustup](https://rustup.rs/).
 Verify installation:
 
 ```bash
-rustc --version   # any 1.87+ works
+rustc --version   # any 1.94+ works
 cargo --version
 ```
 
@@ -212,7 +212,8 @@ two seeds differ in *shape*, not just in contents.
 > over **at most 50 blobs** (`MAX_REGIONS` in `random_sector.rs`). Small grids
 > get a handful of small regions; once 60% coverage would need more than 50
 > blobs the count caps and per-region size grows instead — so an 80×80 `huge`
-> sector gets ~45–50 large regions, not hundreds of tiny ones.
+> sector gets ~45–50 large regions, not hundreds of tiny ones. A 1×1 sector is
+> one system inside one region, with no routes.
 
 > **Complete world templates.** The bundled workbook
 > (`data/worlds/worlds.toml`) must carry **complete** rows: each `[[generation]]`
@@ -233,7 +234,7 @@ two seeds differ in *shape*, not just in contents.
 | Flag | Meaning |
 |---|---|
 | `--size <SIZE>` | `small` (8×8) · `medium` (16×16, default) · `large` (32×32) · `vast` (48×48) · `massive` (64×64) · `huge` (80×80) |
-| `--width <W>` / `--height <H>` | Explicit **square** side length (overrides `--size`). Sectors must be square — pass one, or both equal; unequal values are rejected. |
+| `--width <W>` / `--height <H>` | Explicit **square** side length, 1 to 80 (overrides `--size`). Sectors must be square — pass one, or both equal; unequal values are rejected. |
 | `--seed <SEED>` | Reproducibility seed. Omit to mint one (echoed on completion + in `manifest.seed`) |
 | `--out <DIR>` | Project directory to create (must not exist). Default `./random-<seed>` |
 | `--presets-dir <DIR>` | Source presets dir; must contain the chosen `--baseline` (`_full` by default). Default `./presets` |
@@ -1545,6 +1546,11 @@ own env var — `UPDATE_GOLDEN_HEATMAP`, `UPDATE_GOLDEN_HEATMAP_PNG`,
 `UPDATE_GOLDEN_SYSTEM_MAP`, `UPDATE_GOLDEN_HTML`, and (with `--ignored`)
 `UPDATE_GOLDEN_SEGMENTUM` — then review `git diff tests/goldens/`.
 
+The HTML pin only shows that the bytes did not change, so the same file also runs
+the exported map script in Node. It checks that a system without a star is drawn, and
+that the map follows the window, a sideways swipe and the zoom limits. Where Node is not
+installed, these tests pass without checking anything.
+
 Two further determinism nets: an exhaustive `apply ∘ revert == identity` test
 over **every** `BuilderCommand` variant
 ([builder/src/builder/state/tests.rs](builder/src/builder/state/tests.rs),
@@ -1869,7 +1875,8 @@ Self-contained, fully **offline** interactive map. Single file — no
 external assets, no network calls — with the sector JSON inlined alongside
 a small vanilla-JS canvas renderer (`src/export/html_export/renderer.js`):
 
-- Pan (click-drag) and zoom (wheel).
+- Pan (click-drag, or a sideways swipe on a touchpad) and zoom (wheel). When the
+  window changes size, the map keeps showing the same part of the sector.
 - Click a system → side panel with worlds, primary factions, control.
 - Heatmap toggle (off / control / worlds / presences / factions).
 - Faction-fill tint toggle.
@@ -2479,7 +2486,7 @@ Several `s*` aliases are registered in [.cargo/config.toml](.cargo/config.toml):
 - `cargo sba` — pre-build every runnable bin so the three aliases above launch
   with no recompile. Deliberately uses `--bins`, not `--all-targets`:
   tests/benches drag dev-deps (proptest, criterion, tempfile) into the graph and
-  widen shared-dep features under resolver v2, which diverges from the plain
+  widen shared-dep features, which diverges from the plain
   `cargo run` feature set and forces a full rebuild on first launch.
 
 ```bash
@@ -3877,7 +3884,7 @@ Common codes:
 | `RELATIONS_OVERRIDE_UNKNOWN_FACTION` | `[[relations.overrides]]` references a faction id that does not exist |
 | `RELATIONS_KIND_RULE_EMPTY` | `[[relations.kind_rules]]` row has empty `a` or `b` kind |
 | `REGIONS_COUNT_ZERO` | `regions.enabled = true` but `count = 0` |
-| `REGIONS_COUNT_OVERFLOW` | `regions.count` exceeds half the grid cells |
+| `REGIONS_COUNT_OVERFLOW` | `regions.count` exceeds half the grid cells (one region is always allowed) |
 | `REGIONS_MEAN_SIZE_ZERO` | `regions.mean_size = 0` |
 | `REGIONS_CONDITION_BAD_WEIGHT` | A `regions.conditions[].weight` is non-finite or negative |
 | `ECONOMY_TECH_MULTIPLIER_BAD` / `ECONOMY_POP_MULTIPLIER_BAD` | Multiplier is non-finite or negative |

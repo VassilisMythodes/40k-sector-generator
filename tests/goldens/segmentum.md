@@ -33,8 +33,8 @@ Generator: sectorforge v0.1.0
 ## Super-manifest
 
 - Stitch seed hash: `d9f0725e41490c20aac37d45aefb745a0b38d4bd0459a892d315efa003abf0c0`
-- Settings digest: `blake3:28c740d7c4ca61be06b9425df77110b14e2d6b41420b132b664a9ba999a70ed2`
+- Settings digest: `blake3:7863e6f45b59c2356435f39c3155d1c237a82144f66bea7affe5883b00cf13ea`
 - Child digests:
-  - `alpha` → `blake3:a9c8231f3992711dc3f4ef987dae74f6db8d242d89eae8fe05831c8e3ba70703`
-  - `beta` → `blake3:1c2f00b9ab496130ae59e3b505463b715d935d4f2b6588b5b8959a0eee2427eb`
+  - `alpha` → `blake3:bd7b13d2e709469a92336ee38fbe665395428f68f56d15b49f179f9444dc18ac`
+  - `beta` → `blake3:fbdd096de23321cff685926db2c71677ab9b9d0070dbef9fb504cc9d1eff53c6`
 

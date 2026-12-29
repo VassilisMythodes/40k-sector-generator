@@ -120,6 +120,102 @@ fn html_export_matches_pinned_blake3_hash() {
     );
 }
 
+// The pin above cannot tell whether the script works. This runs the exported file in
+// Node, with `page` as a stand-in for the browser, and returns what it prints.
+fn run_html_map(sector: &sectorforge::sector_model::GeneratedSector, page: &str) -> Option<String> {
+    let (_tmp, dir) = tempdir_utf8();
+    let html = sectorforge::html_export::write_html(sector, &dir, &Default::default()).unwrap();
+    // shortcut: passes unchecked where Node is missing, fail instead once the tests require Node
+    let out = std::process::Command::new("node")
+        .args(["-e", page, html.as_str()])
+        .output()
+        .ok()?;
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{errors}");
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+// The stand-in page prints each label the map draws. `add_system` leaves `star` null,
+// which the generator never does.
+#[test]
+fn html_map_draws_a_system_without_a_star() {
+    const PAGE: &str = r#"
+const page = new Proxy(() => {}, {
+  get: (_, key) => key === "fillText" ? text => console.log(text) : key === Symbol.toPrimitive ? () => 1 : page,
+  apply: () => page,
+  set: () => true,
+});
+globalThis.document = globalThis.window = page;
+eval(require("fs").readFileSync(process.argv[1], "utf8").split(/<\/?script>/)[1]);
+"#;
+    use sectorforge::sector_model::{empty_sector, HexCoord};
+    let mut sector = empty_sector("s", "S", "seed", 2, 2);
+    sector.add_system(HexCoord { q: 1, r: 1 }, "Added").unwrap();
+    let Some(labels) = run_html_map(&sector, PAGE) else {
+        return;
+    };
+    assert_eq!(labels, "ADDED\n");
+}
+
+// The stand-in page keeps the script's event handlers and the numbers it last drew with.
+#[test]
+fn html_map_follows_the_window_and_sideways_swipes() {
+    const PAGE: &str = r#"
+const { deepEqual } = require("assert"), on = {}, retries = new Set();
+let size, fill, x, y, by;
+const known = {
+  addEventListener: (type, run) => { on[type] = run; },
+  getBoundingClientRect: () => size,
+  fillRect: (...area) => { fill = area; },
+  translate: (...to) => { [x, y] = to; },
+  scale: to => { by = to; },
+  requestAnimationFrame: () => { const id = {}; retries.add(id); return id; },
+  cancelAnimationFrame: id => { retries.delete(id); },
+  [Symbol.toPrimitive]: () => 1,
+};
+const page = new Proxy(() => {}, { get: (_, key) => known[key] ?? page, apply: () => page, set: () => true });
+globalThis.document = globalThis.window = page;
+const script = require("fs").readFileSync(process.argv[1], "utf8").split(/<\/?script>/)[1];
+const window_is = (width, height) => { size = { width, height, left: 0, top: 0 }; };
+const wheel = (deltaX, deltaY) => on.wheel({ deltaX, deltaY, clientX: 90, clientY: 70, preventDefault() {} });
+const round = numbers => numbers.map(n => +n.toFixed(6));
+const middle = () => round([(size.width / 2 - x) / by, (size.height / 2 - y) / by]);
+const limit_is_here = (step, text) => {
+  const here = round([by]);
+  wheel(0, step); wheel(0, -step); wheel(0, step);
+  deepEqual(round([by]), here, text);
+};
+
+window_is(400, 800); eval(script);
+const whole_sector = round([x, y, by]);
+deepEqual(round([x, ...middle()]), [16, 129.324972, 112.5], "the first view shows the whole sector");
+window_is(1000, 500); eval(script);
+window_is(400, 800); on.resize();
+deepEqual(round([x, y, by]), whole_sector, "a turned phone still shows the whole sector");
+deepEqual(fill, [0, 0, 400, 800], "the background covers the window");
+
+wheel(0, -1);
+const zoomed = middle();
+window_is(800, 300); on.resize();
+deepEqual(middle(), zoomed, "a zoomed map keeps its middle");
+
+const swiped = round([x - 30, y, by]);
+wheel(30, -1);
+deepEqual(round([x, y, by]), swiped, "a sideways swipe moves the map and does not zoom");
+
+for (let i = 0; i < 30; i++) wheel(0, -1);
+window_is(1600, 600); on.resize();
+limit_is_here(-1, "a larger window raises the upper zoom limit");
+window_is(10, 800); eval(script);
+limit_is_here(1, "a very small window lowers the lower zoom limit");
+
+window_is(1600, 0); on.resize(); on.resize();
+deepEqual(retries.size, 1, "a window without room for the map waits with one redraw");
+"#;
+    let sector = sectorforge::sector_model::empty_sector("s", "S", "seed", 4, 4);
+    run_html_map(&sector, PAGE);
+}
+
 // ── segmentum ────────────────────────────────────────────────────────────────
 //
 // `compose_segmentum` runs full per-child generation, so — exactly like the
@@ -127,8 +223,10 @@ fn html_export_matches_pinned_blake3_hash() {
 // `#[ignore]` (slow). The serialised `Segmentum` is byte-deterministic for a
 // fixed config (proven by `compose_is_byte_deterministic`, which compares two
 // runs from *different* output dirs, so the serialised form carries no absolute
-// paths). A full committed JSON golden (mirroring `sector_m42_default.json`)
-// surfaces the exact field that drifted under `git diff tests/goldens/`.
+// paths). The base directory is empty because `.` would put the system's own
+// path separator into the output. A full committed JSON golden (mirroring
+// `sector_m42_default.json`) surfaces the exact field that drifted under
+// `git diff tests/goldens/`.
 
 fn segmentum_base_file() -> sectorforge::segmentum::SegmentumFile {
     crate::segmentum_tests::base_file("seg-golden", "Golden Segmentum", "stitch-golden")
@@ -139,7 +237,7 @@ fn segmentum_base_file() -> sectorforge::segmentum::SegmentumFile {
 fn segmentum_composition_matches_committed_golden() {
     let (_tmp, out) = tempdir_utf8();
     let file = segmentum_base_file();
-    let base = Utf8PathBuf::from(".");
+    let base = Utf8PathBuf::new();
     let seg = sectorforge::compose_segmentum(&file, &base, &out).expect("compose");
     let json = serde_json::to_string_pretty(&seg).unwrap();
     assert_content_golden("segmentum_golden.json", "UPDATE_GOLDEN_SEGMENTUM", &json);
@@ -156,7 +254,7 @@ fn segmentum_composition_matches_committed_golden() {
 fn segmentum_markdown_matches_committed_golden() {
     let (_tmp, out) = tempdir_utf8();
     let file = segmentum_base_file();
-    let base = Utf8PathBuf::from(".");
+    let base = Utf8PathBuf::new();
     let seg = sectorforge::compose_segmentum(&file, &base, &out).expect("compose");
     let md = sectorforge::segmentum::render_markdown(&seg);
     assert_content_golden("segmentum.md", "UPDATE_GOLDEN_SEGMENTUM_MD", &md);

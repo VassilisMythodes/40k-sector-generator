@@ -54,7 +54,7 @@ Sectors also carry two further map overlays — a continuous Voronoi-style **inf
 
 ## Prerequisites
 
-You need **Rust** installed via [rustup](https://rustup.rs/). The minimum supported Rust version (MSRV) is **1.87** (Rust edition 2021).
+You need **Rust** installed via [rustup](https://rustup.rs/). The minimum supported Rust version (MSRV) is **1.94** (Rust edition 2021).
 
 - **macOS:** Install Xcode Command Line Tools first (`xcode-select --install`), then run the rustup installer.
 - **Linux (Ubuntu/Debian):** install the X11 dev packages the GUI crates link against:
@@ -66,7 +66,7 @@ You need **Rust** installed via [rustup](https://rustup.rs/). The minimum suppor
 Verify your toolchain:
 
 ```bash
-rustc --version   # any 1.87+ works
+rustc --version   # any 1.94+ works
 cargo --version
 ```
 
@@ -721,7 +721,7 @@ Determinism is the central design constraint, not an afterthought.
 
 ## Workspace layout
 
-All five crates share one version (0.1.0), edition (2021), and MSRV (1.87) via `[workspace.package]`.
+All five crates share one version (0.1.0), edition (2021), and MSRV (1.94) via `[workspace.package]`.
 
 | Crate | Path | Purpose |
 |---|---|---|

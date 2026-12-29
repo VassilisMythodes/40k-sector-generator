@@ -10,13 +10,13 @@
   "children": [
     {
       "id": "alpha",
-      "project": "/Users/vassilis/Documents/40k-sector-generator/examples/m42_project",
+      "project": "examples/m42_project",
       "column": 0,
       "row": 0,
       "title": "Alpha",
       "sector_id": "m42-sector",
       "seed": "alpha-seed",
-      "sector_digest": "blake3:a9c8231f3992711dc3f4ef987dae74f6db8d242d89eae8fe05831c8e3ba70703",
+      "sector_digest": "blake3:bd7b13d2e709469a92336ee38fbe665395428f68f56d15b49f179f9444dc18ac",
       "width": 10,
       "height": 10,
       "system_count": 24,
@@ -25,13 +25,13 @@
     },
     {
       "id": "beta",
-      "project": "/Users/vassilis/Documents/40k-sector-generator/examples/m42_project",
+      "project": "examples/m42_project",
       "column": 1,
       "row": 0,
       "title": "Beta",
       "sector_id": "m42-sector",
       "seed": "beta-seed",
-      "sector_digest": "blake3:1c2f00b9ab496130ae59e3b505463b715d935d4f2b6588b5b8959a0eee2427eb",
+      "sector_digest": "blake3:fbdd096de23321cff685926db2c71677ab9b9d0070dbef9fb504cc9d1eff53c6",
       "width": 10,
       "height": 10,
       "system_count": 24,
@@ -69,11 +69,11 @@
     "generator_version": "0.1.0",
     "stitch_seed": "stitch-golden",
     "stitch_seed_hash": "d9f0725e41490c20aac37d45aefb745a0b38d4bd0459a892d315efa003abf0c0",
-    "settings_digest": "blake3:28c740d7c4ca61be06b9425df77110b14e2d6b41420b132b664a9ba999a70ed2",
+    "settings_digest": "blake3:7863e6f45b59c2356435f39c3155d1c237a82144f66bea7affe5883b00cf13ea",
     "faction_mode": "shared",
     "child_digests": {
-      "alpha": "blake3:a9c8231f3992711dc3f4ef987dae74f6db8d242d89eae8fe05831c8e3ba70703",
-      "beta": "blake3:1c2f00b9ab496130ae59e3b505463b715d935d4f2b6588b5b8959a0eee2427eb"
+      "alpha": "blake3:bd7b13d2e709469a92336ee38fbe665395428f68f56d15b49f179f9444dc18ac",
+      "beta": "blake3:fbdd096de23321cff685926db2c71677ab9b9d0070dbef9fb504cc9d1eff53c6"
     },
     "system_count": 48,
     "world_count": 187,

@@ -54,7 +54,8 @@ fn assert_complete(report: &RandomReport, size: SectorSize) {
     assert_eq!((s.width, s.height), (dim, dim), "{tag}: wrong dims");
     assert!(!s.systems.is_empty(), "{tag}: no systems");
     assert!(!s.factions.is_empty(), "{tag}: no factions");
-    assert!(!s.routes.is_empty(), "{tag}: no routes");
+    // A 1 × 1 sector has one system, so nothing to route to.
+    assert_eq!(s.routes.is_empty(), dim == 1, "{tag}: wrong routes");
 
     // Overlays — the exact things that ship off-by-default and that this
     // feature has to turn on.
@@ -125,6 +126,7 @@ fn random_small_medium_and_custom_are_complete() {
         (SectorSize::Small, "it-small", "s"),
         (SectorSize::Medium, "it-medium", "m"),
         (SectorSize::Custom { dim: 9 }, "it-custom", "custom"),
+        (SectorSize::Custom { dim: 1 }, "it-one", "one"),
     ] {
         let tmp = tempfile::TempDir::new().unwrap();
         let dest = fresh_dest(&tmp, name);

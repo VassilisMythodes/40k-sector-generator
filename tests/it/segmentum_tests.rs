@@ -5,7 +5,7 @@ use sectorforge::segmentum::{
     ChildEntry, FactionMode, SegmentumConfig, SegmentumFile, StitchConfig,
 };
 
-use crate::shared::{fixture_dir, tempdir_utf8};
+use crate::shared::tempdir_utf8;
 
 pub(crate) fn base_file(id: &str, title: &str, stitch_seed: &str) -> SegmentumFile {
     SegmentumFile {
@@ -22,10 +22,11 @@ pub(crate) fn base_file(id: &str, title: &str, stitch_seed: &str) -> SegmentumFi
             border_depth: 2,
             ..Default::default()
         },
+        // Relative, because the path ends up in the committed goldens.
         children: vec![
             ChildEntry {
                 id: "alpha".into(),
-                project: fixture_dir(),
+                project: "examples/m42_project".into(),
                 column: 0,
                 row: 0,
                 seed: Some("alpha-seed".into()),
@@ -33,7 +34,7 @@ pub(crate) fn base_file(id: &str, title: &str, stitch_seed: &str) -> SegmentumFi
             },
             ChildEntry {
                 id: "beta".into(),
-                project: fixture_dir(),
+                project: "examples/m42_project".into(),
                 column: 1,
                 row: 0,
                 seed: Some("beta-seed".into()),
