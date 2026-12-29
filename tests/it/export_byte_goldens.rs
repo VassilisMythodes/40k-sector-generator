@@ -120,6 +120,34 @@ fn html_export_matches_pinned_blake3_hash() {
     );
 }
 
+// The pin above cannot tell whether the script works. This runs the exported file in
+// Node, with a stand-in page that prints each label the map draws. `add_system` leaves
+// `star` null, which the generator never does.
+#[test]
+fn html_map_draws_a_system_without_a_star() {
+    const RUN: &str = r#"
+const page = new Proxy(() => {}, {
+  get: (_, key) => key === "fillText" ? text => console.log(text) : key === Symbol.toPrimitive ? () => 1 : page,
+  apply: () => page,
+  set: () => true,
+});
+globalThis.document = globalThis.window = page;
+eval(require("fs").readFileSync(process.argv[1], "utf8").split(/<\/?script>/)[1]);
+"#;
+    use sectorforge::sector_model::{empty_sector, HexCoord};
+    let mut sector = empty_sector("s", "S", "seed", 2, 2);
+    sector.add_system(HexCoord { q: 1, r: 1 }, "Added").unwrap();
+    let (_tmp, dir) = tempdir_utf8();
+    let html = sectorforge::html_export::write_html(&sector, &dir, &Default::default()).unwrap();
+    let node = std::process::Command::new("node")
+        .args(["-e", RUN, html.as_str()])
+        .output();
+    // shortcut: passes unchecked where Node is missing, fail instead once the tests require Node
+    let Ok(out) = node else { return };
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "ADDED\n", "{errors}");
+}
+
 // ── segmentum ────────────────────────────────────────────────────────────────
 //
 // `compose_segmentum` runs full per-child generation, so — exactly like the

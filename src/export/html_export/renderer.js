@@ -170,7 +170,7 @@ function draw(){
   for (const s of SECTOR.systems){
     if (factionFiltered(s)) continue;
     const [cx,cy] = hexCenter(s.coord.q, s.coord.r);
-    const sc = STAR_COLORS[s.star.colour_code] || "#b4b4b4";
+    const sc = STAR_COLORS[s.star?.colour_code] || "#b4b4b4";
     ctx.fillStyle = sc;
     ctx.beginPath(); ctx.arc(cx,cy,starR,0,Math.PI*2); ctx.fill();
     ctx.strokeStyle = darken(sc, 0.5);

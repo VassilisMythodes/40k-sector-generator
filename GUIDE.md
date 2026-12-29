@@ -1545,6 +1545,10 @@ own env var — `UPDATE_GOLDEN_HEATMAP`, `UPDATE_GOLDEN_HEATMAP_PNG`,
 `UPDATE_GOLDEN_SYSTEM_MAP`, `UPDATE_GOLDEN_HTML`, and (with `--ignored`)
 `UPDATE_GOLDEN_SEGMENTUM` — then review `git diff tests/goldens/`.
 
+The HTML pin only shows that the bytes did not change, so the same file also runs
+the exported map script in Node and checks that a system without a star is drawn.
+Where Node is not installed, that test passes without checking anything.
+
 Two further determinism nets: an exhaustive `apply ∘ revert == identity` test
 over **every** `BuilderCommand` variant
 ([builder/src/builder/state/tests.rs](builder/src/builder/state/tests.rs),
