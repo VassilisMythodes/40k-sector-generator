@@ -103,9 +103,22 @@ function heatColor(mode, intensity){
 }
 
 // ── Rendering ──────────────────────────────────────────────────────────────
+const sectorWidth = 56 + state.hexSize * Math.sqrt(3) * (SECTOR.width + 0.5);
+const sectorHeight = 56 + state.hexSize * (1.5 * (SECTOR.height - 1) + 2);
+// The window's last size and the scale that fits the whole sector into it. It starts as
+// a window of the sector's own size, so the first resize() shows the whole sector.
+let shown = {width: sectorWidth, height: sectorHeight, fit: 1};
 function resize(){
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.parentElement.getBoundingClientRect();
+  if (!rect.width || !rect.height) return requestAnimationFrame(resize); // a new frame can get its size later
+  // Keep the middle of the view in the middle, and the zoom relative to the fit.
+  const fit = Math.min(rect.width / sectorWidth, rect.height / sectorHeight) * 0.92;
+  const by = fit / shown.fit;
+  state.tx = rect.width/2 - (shown.width/2 - state.tx) * by;
+  state.ty = rect.height/2 - (shown.height/2 - state.ty) * by;
+  state.scale *= by;
+  shown = {width: rect.width, height: rect.height, fit};
   canvas.width = rect.width * dpr;
   canvas.height = rect.height * dpr;
   canvas.style.width = rect.width + "px";
@@ -117,7 +130,7 @@ function resize(){
 function draw(){
   ctx.save();
   ctx.fillStyle = THEME.bg;
-  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillRect(0,0,shown.width,shown.height);
   ctx.translate(state.tx, state.ty);
   ctx.scale(state.scale, state.scale);
 
@@ -773,8 +786,11 @@ window.addEventListener("pointermove", e => {
 });
 canvas.addEventListener("wheel", e => {
   e.preventDefault();
-  zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.15 : 1/1.15);
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { state.tx -= e.deltaX; draw(); } // a sideways swipe on a touchpad
+  else if (e.deltaY) zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.15 : 1/1.15);
 }, {passive: false});
+// After Ctrl+A the browser would drag the marked text instead of the map.
+document.addEventListener("dragstart", e => { if (fingers.size) e.preventDefault(); });
 function span(){
   const [a, b] = [...fingers.values()];
   return b && Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
@@ -799,18 +815,5 @@ window.addEventListener("resize", resize);
 // ── Init ───────────────────────────────────────────────────────────────────
 buildHeatOptions();
 buildFactionFilter();
-// Centre + fit on first render.
-(function fit(){
-  const rect = canvas.parentElement.getBoundingClientRect();
-  if (!rect.width || !rect.height) return requestAnimationFrame(fit); // a new frame can get its size later
-  const horiz = state.hexSize * Math.sqrt(3);
-  const vert = state.hexSize * 1.5;
-  const w = 56 + horiz * (SECTOR.width + 0.5);
-  const h = 56 + (SECTOR.height-1) * vert + 2*state.hexSize;
-  const sx = rect.width / w, sy = rect.height / h;
-  state.scale = Math.min(sx, sy) * 0.92;
-  state.tx = (rect.width  - w*state.scale)/2;
-  state.ty = (rect.height - h*state.scale)/2;
-  resize();
-})();
+resize();
 })();

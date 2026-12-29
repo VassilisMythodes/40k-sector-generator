@@ -121,11 +121,25 @@ fn html_export_matches_pinned_blake3_hash() {
 }
 
 // The pin above cannot tell whether the script works. This runs the exported file in
-// Node, with a stand-in page that prints each label the map draws. `add_system` leaves
-// `star` null, which the generator never does.
+// Node, with `page` as a stand-in for the browser, and returns what it prints.
+fn run_html_map(sector: &sectorforge::sector_model::GeneratedSector, page: &str) -> Option<String> {
+    let (_tmp, dir) = tempdir_utf8();
+    let html = sectorforge::html_export::write_html(sector, &dir, &Default::default()).unwrap();
+    // shortcut: passes unchecked where Node is missing, fail instead once the tests require Node
+    let out = std::process::Command::new("node")
+        .args(["-e", page, html.as_str()])
+        .output()
+        .ok()?;
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{errors}");
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+// The stand-in page prints each label the map draws. `add_system` leaves `star` null,
+// which the generator never does.
 #[test]
 fn html_map_draws_a_system_without_a_star() {
-    const RUN: &str = r#"
+    const PAGE: &str = r#"
 const page = new Proxy(() => {}, {
   get: (_, key) => key === "fillText" ? text => console.log(text) : key === Symbol.toPrimitive ? () => 1 : page,
   apply: () => page,
@@ -137,15 +151,52 @@ eval(require("fs").readFileSync(process.argv[1], "utf8").split(/<\/?script>/)[1]
     use sectorforge::sector_model::{empty_sector, HexCoord};
     let mut sector = empty_sector("s", "S", "seed", 2, 2);
     sector.add_system(HexCoord { q: 1, r: 1 }, "Added").unwrap();
-    let (_tmp, dir) = tempdir_utf8();
-    let html = sectorforge::html_export::write_html(&sector, &dir, &Default::default()).unwrap();
-    let node = std::process::Command::new("node")
-        .args(["-e", RUN, html.as_str()])
-        .output();
-    // shortcut: passes unchecked where Node is missing, fail instead once the tests require Node
-    let Ok(out) = node else { return };
-    let errors = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "ADDED\n", "{errors}");
+    let Some(labels) = run_html_map(&sector, PAGE) else {
+        return;
+    };
+    assert_eq!(labels, "ADDED\n");
+}
+
+// The stand-in page keeps the script's event handlers and the numbers it last drew with.
+#[test]
+fn html_map_follows_the_window_and_sideways_swipes() {
+    const PAGE: &str = r#"
+const { deepEqual } = require("assert"), on = {};
+let size, fill, x, y, by;
+const known = {
+  addEventListener: (type, run) => { on[type] = run; },
+  getBoundingClientRect: () => size,
+  fillRect: (...area) => { fill = area; },
+  translate: (...to) => { [x, y] = to; },
+  scale: to => { by = to; },
+  [Symbol.toPrimitive]: () => 1,
+};
+const page = new Proxy(() => {}, { get: (_, key) => known[key] ?? page, apply: () => page, set: () => true });
+globalThis.document = globalThis.window = page;
+const script = require("fs").readFileSync(process.argv[1], "utf8").split(/<\/?script>/)[1];
+const window_is = (width, height) => { size = { width, height, left: 0, top: 0 }; };
+const wheel = (deltaX, deltaY) => on.wheel({ deltaX, deltaY, clientX: 90, clientY: 70, preventDefault() {} });
+const round = numbers => numbers.map(n => +n.toFixed(6));
+const middle = () => round([(size.width / 2 - x) / by, (size.height / 2 - y) / by]);
+
+window_is(400, 800); eval(script);
+const whole_sector = round([x, y, by]);
+window_is(1000, 500); eval(script);
+window_is(400, 800); on.resize();
+deepEqual(round([x, y, by]), whole_sector, "a turned phone still shows the whole sector");
+deepEqual(fill, [0, 0, 400, 800], "the background covers the window");
+
+wheel(0, -1);
+const zoomed = middle();
+window_is(800, 300); on.resize();
+deepEqual(middle(), zoomed, "a zoomed map keeps its middle");
+
+const swiped = round([x - 30, y, by]);
+wheel(30, -1);
+deepEqual(round([x, y, by]), swiped, "a sideways swipe moves the map and does not zoom");
+"#;
+    let sector = sectorforge::sector_model::empty_sector("s", "S", "seed", 4, 4);
+    run_html_map(&sector, PAGE);
 }
 
 // ── segmentum ────────────────────────────────────────────────────────────────

@@ -1873,7 +1873,8 @@ Self-contained, fully **offline** interactive map. Single file — no
 external assets, no network calls — with the sector JSON inlined alongside
 a small vanilla-JS canvas renderer (`src/export/html_export/renderer.js`):
 
-- Pan (click-drag) and zoom (wheel).
+- Pan (click-drag, or a sideways swipe on a touchpad) and zoom (wheel). When the
+  window changes size, the map keeps showing the same part of the sector.
 - Click a system → side panel with worlds, primary factions, control.
 - Heatmap toggle (off / control / worlds / presences / factions).
 - Faction-fill tint toggle.
