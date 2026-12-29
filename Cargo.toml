@@ -6,6 +6,8 @@ rust-version.workspace = true
 
 [workspace]
 members = ["viewer", "gui-core", "builder", "web"]
+# Makes `cargo update` skip releases that need a newer Rust than `rust-version`.
+resolver = "3"
 
 # Shared package metadata for the root crate + every workspace member. These
 # three fields were identical across all four manifests; hoisting them here
@@ -14,7 +16,7 @@ members = ["viewer", "gui-core", "builder", "web"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.87"
+rust-version = "1.94"
 
 # RUST_FIXES.md TF-S-3 / F-X06 dep-hygiene: single source of truth for every
 # dependency shared by ≥2 workspace members. Per-crate manifests pull these in

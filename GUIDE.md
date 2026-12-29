@@ -32,7 +32,7 @@ You need **Rust** installed via [rustup](https://rustup.rs/).
 Verify installation:
 
 ```bash
-rustc --version   # any 1.87+ works
+rustc --version   # any 1.94+ works
 cargo --version
 ```
 

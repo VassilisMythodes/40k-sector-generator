@@ -155,8 +155,10 @@ eval(require("fs").readFileSync(process.argv[1], "utf8").split(/<\/?script>/)[1]
 // `#[ignore]` (slow). The serialised `Segmentum` is byte-deterministic for a
 // fixed config (proven by `compose_is_byte_deterministic`, which compares two
 // runs from *different* output dirs, so the serialised form carries no absolute
-// paths). A full committed JSON golden (mirroring `sector_m42_default.json`)
-// surfaces the exact field that drifted under `git diff tests/goldens/`.
+// paths). The base directory is empty because `.` would put the system's own
+// path separator into the output. A full committed JSON golden (mirroring
+// `sector_m42_default.json`) surfaces the exact field that drifted under
+// `git diff tests/goldens/`.
 
 fn segmentum_base_file() -> sectorforge::segmentum::SegmentumFile {
     crate::segmentum_tests::base_file("seg-golden", "Golden Segmentum", "stitch-golden")
@@ -167,7 +169,7 @@ fn segmentum_base_file() -> sectorforge::segmentum::SegmentumFile {
 fn segmentum_composition_matches_committed_golden() {
     let (_tmp, out) = tempdir_utf8();
     let file = segmentum_base_file();
-    let base = Utf8PathBuf::from(".");
+    let base = Utf8PathBuf::new();
     let seg = sectorforge::compose_segmentum(&file, &base, &out).expect("compose");
     let json = serde_json::to_string_pretty(&seg).unwrap();
     assert_content_golden("segmentum_golden.json", "UPDATE_GOLDEN_SEGMENTUM", &json);
@@ -184,7 +186,7 @@ fn segmentum_composition_matches_committed_golden() {
 fn segmentum_markdown_matches_committed_golden() {
     let (_tmp, out) = tempdir_utf8();
     let file = segmentum_base_file();
-    let base = Utf8PathBuf::from(".");
+    let base = Utf8PathBuf::new();
     let seg = sectorforge::compose_segmentum(&file, &base, &out).expect("compose");
     let md = sectorforge::segmentum::render_markdown(&seg);
     assert_content_golden("segmentum.md", "UPDATE_GOLDEN_SEGMENTUM_MD", &md);

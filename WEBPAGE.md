@@ -18,8 +18,8 @@ simpler option and a bigger one.
 
 ## 2. Before you start
 
-- **Rust 1.88 or newer.** `rustc --version` shows yours and `rustup update stable` updates
-  it. The locked `image` library no longer builds with 1.87.
+- **Rust 1.94 or newer.** `rustc --version` shows yours and `rustup update stable` updates
+  it.
 - **Node.js 22.7 or newer**, for the check in section 5.
 - **Python**, or any other program that can serve a folder over HTTP.
 - **No unsaved work in the project:** `git status` says there is nothing to commit.
@@ -67,10 +67,6 @@ before you repeat the last two commands.
   Unix-style paths: `read_relative_rejects_escaping_paths`,
   `save_list_load_round_trip_under_examples` and
   `project_with_no_sector_errors_and_lists_paths`.
-- A fresh clone lacks the pictures that git ignores. Without `sectorpic.png` the desktop
-  apps do not build, and without the five in `gui-core/tests/goldens/map` the test
-  `map_snapshots_match_goldens` fails. Copy them in, or use
-  `-p sectorforge -p sectorforge-web` instead of `--workspace`.
 
 Then try the page itself:
 
