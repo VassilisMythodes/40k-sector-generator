@@ -436,13 +436,13 @@ fn validate_regions(
         ));
     }
     let cells = (g.sector_width as u64) * (g.sector_height as u64);
-    if (cfg.count as u64) > cells / 2 {
+    let max_count = (cells / 2).max(1);
+    if (cfg.count as u64) > max_count {
         errors.push(issue(
             "REGIONS_COUNT_OVERFLOW",
             &format!(
-                "regions.count {} exceeds half the grid ({}); shrink count or grow the sector",
-                cfg.count,
-                cells / 2
+                "regions.count {} exceeds half the grid ({max_count}); shrink count or grow the sector",
+                cfg.count
             ),
             Severity::Error,
         ));

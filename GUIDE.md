@@ -212,7 +212,8 @@ two seeds differ in *shape*, not just in contents.
 > over **at most 50 blobs** (`MAX_REGIONS` in `random_sector.rs`). Small grids
 > get a handful of small regions; once 60% coverage would need more than 50
 > blobs the count caps and per-region size grows instead — so an 80×80 `huge`
-> sector gets ~45–50 large regions, not hundreds of tiny ones.
+> sector gets ~45–50 large regions, not hundreds of tiny ones. A 1×1 sector is
+> one system inside one region, with no routes.
 
 > **Complete world templates.** The bundled workbook
 > (`data/worlds/worlds.toml`) must carry **complete** rows: each `[[generation]]`
@@ -233,7 +234,7 @@ two seeds differ in *shape*, not just in contents.
 | Flag | Meaning |
 |---|---|
 | `--size <SIZE>` | `small` (8×8) · `medium` (16×16, default) · `large` (32×32) · `vast` (48×48) · `massive` (64×64) · `huge` (80×80) |
-| `--width <W>` / `--height <H>` | Explicit **square** side length (overrides `--size`). Sectors must be square — pass one, or both equal; unequal values are rejected. |
+| `--width <W>` / `--height <H>` | Explicit **square** side length, 1 to 80 (overrides `--size`). Sectors must be square — pass one, or both equal; unequal values are rejected. |
 | `--seed <SEED>` | Reproducibility seed. Omit to mint one (echoed on completion + in `manifest.seed`) |
 | `--out <DIR>` | Project directory to create (must not exist). Default `./random-<seed>` |
 | `--presets-dir <DIR>` | Source presets dir; must contain the chosen `--baseline` (`_full` by default). Default `./presets` |
@@ -3882,7 +3883,7 @@ Common codes:
 | `RELATIONS_OVERRIDE_UNKNOWN_FACTION` | `[[relations.overrides]]` references a faction id that does not exist |
 | `RELATIONS_KIND_RULE_EMPTY` | `[[relations.kind_rules]]` row has empty `a` or `b` kind |
 | `REGIONS_COUNT_ZERO` | `regions.enabled = true` but `count = 0` |
-| `REGIONS_COUNT_OVERFLOW` | `regions.count` exceeds half the grid cells |
+| `REGIONS_COUNT_OVERFLOW` | `regions.count` exceeds half the grid cells (one region is always allowed) |
 | `REGIONS_MEAN_SIZE_ZERO` | `regions.mean_size = 0` |
 | `REGIONS_CONDITION_BAD_WEIGHT` | A `regions.conditions[].weight` is non-finite or negative |
 | `ECONOMY_TECH_MULTIPLIER_BAD` / `ECONOMY_POP_MULTIPLIER_BAD` | Multiplier is non-finite or negative |

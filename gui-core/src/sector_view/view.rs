@@ -994,9 +994,10 @@ impl<'a> SectorView<'a> {
                     if anchor.x < cull.left() + 2.0 {
                         anchor.x = pos.x + 14.0;
                     }
-                    anchor.y = anchor
-                        .y
-                        .clamp(cull.top() + 2.0, cull.bottom() - size.y - 2.0);
+                    let min_y = cull.top() + 2.0;
+                    let max_y = cull.bottom() - size.y - 2.0;
+                    // Without the inner `max`, `clamp` panics on a map shorter than the label.
+                    anchor.y = anchor.y.clamp(min_y, max_y.max(min_y));
                     let bg = egui::Rect::from_min_size(anchor, size);
                     painter.rect_filled(bg, 2.0, theme.bg);
                     painter.rect_stroke(bg, 2.0, Stroke::new(1.0, theme.hex_outline));
@@ -1124,5 +1125,47 @@ impl<'a> SectorView<'a> {
             }
         }
         click
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On the shortest of these maps there is no spot where the whole label fits.
+    #[test]
+    fn hover_label_survives_a_very_short_map() {
+        let sector = GeneratedSector::empty("t", "T", "seed", 2, 2);
+        let first_hex = SectorGeom::new(40.0, Pos2::ZERO).hex_center(0, 0);
+        for height in [1.0, 12.0, 20.0, 40.0] {
+            let pointer = Pos2::new(100.0, height / 2.0);
+            let ctx = egui::Context::default();
+            let frame = || {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, height))),
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                };
+                ctx.run(input, |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::none())
+                        .show(ctx, |ui| {
+                            SectorView {
+                                origin: (pointer - first_hex).to_pos2(),
+                                show_hover_coord: true,
+                                ..SectorView::new(&sector)
+                            }
+                            .show(ui);
+                        });
+                })
+            };
+            // egui finds what is under the pointer from the previous frame.
+            let _ = frame();
+            let label_shown = frame()
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "00,00"));
+            assert!(label_shown, "no label on a map {height} px tall");
+        }
     }
 }
