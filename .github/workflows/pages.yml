@@ -31,7 +31,7 @@ jobs:
             printf '\n=== %s %s %s\n' "$name" "$version" "$licence"
             cat ~/.cargo/registry/src/*/"$name-${version#v}"/{LICEN[CS]E,COPYING,NOTICE}* 2>/dev/null || true
           done > web/site/dist/licences.txt
-          sed 's/<[^>]*>//g' "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" >> web/site/dist/licences.txt
+          python3 -c 'import html, re, sys; print(html.unescape(re.sub("<[^>]*>", "", sys.stdin.read())))' < "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" >> web/site/dist/licences.txt
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/site
