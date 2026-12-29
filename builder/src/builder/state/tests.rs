@@ -2802,6 +2802,10 @@ mod iterative_gen_session {
         state.set_grid_dim(&ctx, 0);
         let g = &state.iterative_gen.as_ref().unwrap().config.generation;
         assert_eq!((g.sector_width, g.sector_height), (1, 1));
+        // "New seed" on the Size step rolls a whole config at that size.
+        state.reroll_step(&ctx, GenStep::Size);
+        let g = &state.iterative_gen.as_ref().unwrap().config.generation;
+        assert_eq!((g.sector_width, g.system_count), (1, 1));
     }
 
     #[test]

@@ -266,7 +266,7 @@ pub fn build_regions_reroll(
     if total_cells == 0 {
         return Vec::new();
     }
-    let target = (cfg.count as usize).min(total_cells / 2);
+    let target = (cfg.count as usize).min((total_cells / 2).max(1));
     let mean_size = cfg.mean_size.max(1) as usize;
 
     let mut rng = stage_rng(seed, "regions", &format!("sector{reroll_suffix}"));
