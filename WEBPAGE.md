@@ -27,8 +27,8 @@ simpler option and a bigger one.
 
 ## 2. Before you start
 
-- **Rust 1.88 or newer.** `rustc --version` shows yours and `rustup update stable` updates
-  it. The locked `image` library no longer builds with 1.87.
+- **Rust 1.94 or newer.** `rustc --version` shows yours and `rustup update stable` updates
+  it.
 - **Node.js 22.7 or newer**, for the check in section 5.
 - **Python**, or any other program that can serve a folder over HTTP.
 - **No unsaved work in the project:** `git status` says there is nothing to commit.
