@@ -23,6 +23,9 @@ old
 #.idea/
 *.DS_Store*
 *.png
+# Compiled in or compared by a test, so a clean checkout needs them.
+!gui-core/assets/app_icon.png
+!gui-core/tests/goldens/map/*.png
 # Example sector outputs — regenerable, large
 examples/*/out/
 dist

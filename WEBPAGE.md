@@ -114,10 +114,6 @@ before you repeat the last two commands.
   Unix-style paths: `read_relative_rejects_escaping_paths`,
   `save_list_load_round_trip_under_examples` and
   `project_with_no_sector_errors_and_lists_paths`.
-- A fresh clone lacks the pictures that git ignores. Without `sectorpic.png` the desktop
-  apps do not build, and without the five in `gui-core/tests/goldens/map` the test
-  `map_snapshots_match_goldens` fails. Copy them in, or use
-  `-p sectorforge -p sectorforge-web` instead of `--workspace`.
 
 Then try the page itself:
 
