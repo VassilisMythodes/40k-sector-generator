@@ -1547,8 +1547,9 @@ own env var — `UPDATE_GOLDEN_HEATMAP`, `UPDATE_GOLDEN_HEATMAP_PNG`,
 `UPDATE_GOLDEN_SEGMENTUM` — then review `git diff tests/goldens/`.
 
 The HTML pin only shows that the bytes did not change, so the same file also runs
-the exported map script in Node and checks that a system without a star is drawn.
-Where Node is not installed, that test passes without checking anything.
+the exported map script in Node. It checks that a system without a star is drawn, and
+that the map follows the window, a sideways swipe and the zoom limits. Where Node is not
+installed, these tests pass without checking anything.
 
 Two further determinism nets: an exhaustive `apply ∘ revert == identity` test
 over **every** `BuilderCommand` variant
@@ -2485,7 +2486,7 @@ Several `s*` aliases are registered in [.cargo/config.toml](.cargo/config.toml):
 - `cargo sba` — pre-build every runnable bin so the three aliases above launch
   with no recompile. Deliberately uses `--bins`, not `--all-targets`:
   tests/benches drag dev-deps (proptest, criterion, tempfile) into the graph and
-  widen shared-dep features under resolver v2, which diverges from the plain
+  widen shared-dep features, which diverges from the plain
   `cargo run` feature set and forces a full rebuild on first launch.
 
 ```bash

@@ -21,7 +21,8 @@ simpler option and a bigger one.
 - **Rust 1.94 or newer.** `rustc --version` shows yours and `rustup update stable` updates
   it.
 - **Node.js 22.7 or newer**, for the check in section 5.
-- **Python**, or any other program that can serve a folder over HTTP.
+- **Python**, or any other program that serves a folder over HTTP and sends `.wasm` files
+  as `application/wasm`.
 - **No unsaved work in the project:** `git status` says there is nothing to commit.
 
 ## 4. Build it and try it
@@ -60,12 +61,11 @@ node web/parity.mjs m42-classic 16 ci target/parity/out/sector.json
 The last command must print `web and desktop agree`. Delete the folder `target/parity`
 before you repeat the last two commands.
 
-- With Rust 1.101 the `clippy` command fails with or without these changes, because newer
-  versions of Rust warn about more things. Run it again without `-- -D warnings`, and check
-  that no warning is about a file in `web/`.
-- On Windows three tests fail with or without these changes, because they expect
-  Unix-style paths: `read_relative_rejects_escaping_paths`,
-  `save_list_load_round_trip_under_examples` and
+- With Rust 1.101 the `clippy` command fails, because newer versions of Rust warn about
+  more things. Run it again without `-- -D warnings`, and check that no warning is about a
+  file in `web/`.
+- On Windows three tests fail, because they expect Unix-style paths:
+  `read_relative_rejects_escaping_paths`, `save_list_load_round_trip_under_examples` and
   `project_with_no_sector_errors_and_lists_paths`.
 
 Then try the page itself:
@@ -85,8 +85,6 @@ Then try the page itself:
   fan sites and for generative AI. Keep the "unofficial" line at the bottom of the page.
 - **Licences.** The libraries inside the page ask for their licence texts to be passed on.
   The workflow collects them into `licences.txt`, which the page links to.
-- **Project notes.** Add `web/` to the crate lists in `README.md` and `CLAUDE.md`, and the
-  `u64` rule from section 7 to the determinism rules in `CLAUDE.md`.
 
 ## 7. Publish
 
@@ -106,9 +104,8 @@ Then try the page itself:
 4. Open the address shown in **Settings → Pages**, and repeat the page checks from
    section 5 there and on a phone.
 
-The `pages` workflow does not depend on the other checks in `ci.yml`. When this was written
-those already failed on `main`, so a red cross beside your commit does not mean that
-publishing failed. Look at the `pages` run.
+The `pages` workflow does not depend on the other checks in `ci.yml`, so a red cross beside
+your commit does not always mean that publishing failed. Look at the `pages` run.
 
 To take the page down, open **Settings → Pages**, click the three dots beside the site's
 address and choose **Unpublish site**. Then open the **Actions** tab, click `pages` on the

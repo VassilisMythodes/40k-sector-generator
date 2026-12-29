@@ -4,7 +4,7 @@ sbuild = "run --profile quick -p sectorforge-builder --"
 # `sba` pre-builds every runnable bin (sectorforge CLI, viewer, builder) so the
 # `srun`/`sview`/`sbuild` aliases launch instantly. `--bins` (not `--all-targets`)
 # is deliberate: pulling in tests/benches drags dev-deps (proptest, criterion,
-# tempfile) into the graph, widening shared-dep features under resolver v2 — that
+# tempfile) into the graph, widening shared-dep features — that
 # diverges from the plain `cargo run` feature set and forces a full rebuild on
 # first launch. `--bins` keeps the resolution identical to the run aliases.
 # `--profile quick` (see [profile.quick] in Cargo.toml): release-speed runtime,
