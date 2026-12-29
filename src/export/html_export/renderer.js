@@ -107,11 +107,12 @@ const sectorWidth = 56 + state.hexSize * Math.sqrt(3) * (SECTOR.width + 0.5);
 const sectorHeight = 56 + state.hexSize * (1.5 * (SECTOR.height - 1) + 2);
 // The window's last size and the scale that fits the whole sector into it. It starts as
 // a window of the sector's own size, so the first resize() shows the whole sector.
-let shown = {width: sectorWidth, height: sectorHeight, fit: 1};
+let shown = {width: sectorWidth, height: sectorHeight, fit: 1}, retry;
 function resize(){
+  window.cancelAnimationFrame(retry);
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.parentElement.getBoundingClientRect();
-  if (!rect.width || !rect.height) return requestAnimationFrame(resize); // a new frame can get its size later
+  if (!rect.width || !rect.height) { retry = window.requestAnimationFrame(resize); return; } // a new frame can get its size later
   // Keep the middle of the view in the middle, and the zoom relative to the fit.
   const fit = Math.min(rect.width / sectorWidth, rect.height / sectorHeight) * 0.92;
   const by = fit / shown.fit;
@@ -798,7 +799,8 @@ function span(){
 function zoomAt(x, y, factor){
   const rect = canvas.getBoundingClientRect();
   const mx = x - rect.left, my = y - rect.top;
-  const newScale = Math.max(0.05, Math.min(6, state.scale * factor));
+  // A changed window can leave the scale beyond the limits. It must not jump back to them.
+  const newScale = Math.max(Math.min(0.05, state.scale), Math.min(Math.max(6, state.scale), state.scale * factor));
   state.tx = mx - (mx - state.tx) * (newScale / state.scale);
   state.ty = my - (my - state.ty) * (newScale / state.scale);
   state.scale = newScale;

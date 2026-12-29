@@ -161,7 +161,7 @@ eval(require("fs").readFileSync(process.argv[1], "utf8").split(/<\/?script>/)[1]
 #[test]
 fn html_map_follows_the_window_and_sideways_swipes() {
     const PAGE: &str = r#"
-const { deepEqual } = require("assert"), on = {};
+const { deepEqual } = require("assert"), on = {}, retries = new Set();
 let size, fill, x, y, by;
 const known = {
   addEventListener: (type, run) => { on[type] = run; },
@@ -169,6 +169,8 @@ const known = {
   fillRect: (...area) => { fill = area; },
   translate: (...to) => { [x, y] = to; },
   scale: to => { by = to; },
+  requestAnimationFrame: () => { const id = {}; retries.add(id); return id; },
+  cancelAnimationFrame: id => { retries.delete(id); },
   [Symbol.toPrimitive]: () => 1,
 };
 const page = new Proxy(() => {}, { get: (_, key) => known[key] ?? page, apply: () => page, set: () => true });
@@ -181,6 +183,7 @@ const middle = () => round([(size.width / 2 - x) / by, (size.height / 2 - y) / b
 
 window_is(400, 800); eval(script);
 const whole_sector = round([x, y, by]);
+deepEqual(round([x, ...middle()]), [16, 129.324972, 112.5], "the first view shows the whole sector");
 window_is(1000, 500); eval(script);
 window_is(400, 800); on.resize();
 deepEqual(round([x, y, by]), whole_sector, "a turned phone still shows the whole sector");
@@ -194,6 +197,15 @@ deepEqual(middle(), zoomed, "a zoomed map keeps its middle");
 const swiped = round([x - 30, y, by]);
 wheel(30, -1);
 deepEqual(round([x, y, by]), swiped, "a sideways swipe moves the map and does not zoom");
+
+for (let i = 0; i < 30; i++) wheel(0, -1);
+window_is(1600, 600); on.resize();
+const largest = by;
+wheel(0, -1);
+deepEqual(by, largest, "zooming in after the window grew does not shrink the map");
+
+window_is(1600, 0); on.resize(); on.resize();
+deepEqual(retries.size, 1, "a window without room for the map waits with one redraw");
 "#;
     let sector = sectorforge::sector_model::empty_sector("s", "S", "seed", 4, 4);
     run_html_map(&sector, PAGE);
