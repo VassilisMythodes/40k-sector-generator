@@ -58,10 +58,10 @@
     };
     try {
       // Loaded here and not by the worker, so that a second press does not start the download again.
-      // After two minutes a stuck download counts as failed, so that the next press can start a new one.
-      engine ??= WebAssembly.compileStreaming(fetch('dist/sectorforge_web_bg.wasm', { signal: AbortSignal.timeout?.(120000) }));
+      // After five minutes it counts as failed, so that the next press can replace a stuck download.
+      engine ??= WebAssembly.compileStreaming(fetch('dist/sectorforge_web_bg.wasm', { signal: AbortSignal.timeout?.(300000) }));
       mine.postMessage({ ...job, engine: await engine });
-    } catch (e) { failed(`${lost} (${e.message})`); }
+    } catch (e) { if (mine === worker) failed(`${lost} (${e.message})`); } // an old press must not replace a newer result
   }
   form.onsubmit = e => { e.preventDefault(); run(); };
   document.getElementById('roll').onclick = () => { roll(); run(); };
