@@ -9,6 +9,7 @@ const TEMPORARY = /^\/(Downloads|tmp)(\/|$)/; // leaves as a download, or was ne
 const OFFLINE = 'Check your connection, then reload the page.';
 
 let program, engine, glue; // the program, its compiled code, and the address of its JavaScript
+let helper; // the address of `worker.js`
 let included = {}; // presets and examples: path to text
 const kept = new Set(); // paths that this browser stores
 const unsent = new Map(); // changes that could not be stored yet
@@ -37,9 +38,11 @@ export async function load(name) {
   };
   const site = await (await get('dist/files.json', { cache: 'no-cache' })).json();
   // The version keeps a new program from running with an old file that the browser still has.
-  const address = file => new URL(`dist/${name}${file}?v=${site.version}`, document.baseURI).href;
-  glue = address('.js');
-  [program, engine] = await Promise.all([import(glue), WebAssembly.compileStreaming(get(address('_bg.wasm')))]);
+  const address = file => `dist/${name}${file}?v=${site.version}`;
+  // Jobs start later, maybe without a connection or after a new version was published.
+  const own = async path => URL.createObjectURL(await (await get(path)).blob());
+  [helper, glue, engine] = await Promise.all([own('worker.js'), own(address('.js')), WebAssembly.compileStreaming(get(address('_bg.wasm')))]);
+  program = await import(glue);
   await program.default({ module_or_path: engine });
   included = site.files;
   writeOriginals('');
@@ -213,7 +216,7 @@ function linkTo({ path, dir }) {
  * the end `{output, changes}` or `{error}`. Returns a function that stops the work.
  */
 export function work(call, args, hear) {
-  const worker = new Worker('worker.js', { type: 'module' });
+  const worker = new Worker(helper, { type: 'module' });
   const stop = () => { worker.onmessage = worker.onerror = null; worker.terminate(); };
   worker.onmessage = ({ data }) => {
     if (data.changes || data.error) stop();
@@ -221,7 +224,7 @@ export function work(call, args, hear) {
     hear(data);
     if (data.changes) keep();
   };
-  worker.onerror = e => { stop(); hear({ error: e.message || `A part of the program could not be loaded. ${OFFLINE}` }); };
+  worker.onerror = e => { stop(); hear({ error: e.message || 'This work could not start.' }); };
   // shortcut: every job gets a copy of all files. Send only what it needs when visitors keep
   // hundreds of megabytes.
   const files = program.disk_records();

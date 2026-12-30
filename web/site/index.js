@@ -41,7 +41,6 @@ const READY = {
     'New project from a preset': 'new --preset m42-classic --seed my-seed --out /Projects/my-sector',
     'New random project': 'random --size medium --out /Projects/my-random-sector',
     'New segmentum': 'compose --segmentum examples/segmentum_example.toml --out /Projects/my-segmentum',
-    'All examples': 'generate-all --dir examples',
     'Presets': 'list-presets',
     'Help': '--help',
   },
@@ -61,7 +60,7 @@ function run(args) {
     end = work('run', [args], message => {
       for (const [error, chunk] of message.text ?? []) text[error] += chunk;
       const last = text.true.trimEnd().split('\n').pop();
-      if (message.text && last) status(last.replace('[sectorforge] ', ''));
+      if (message.text && last.startsWith('[sectorforge] ')) status(last.slice(14));
       if (!message.error && !message.changes) return;
       $('busy').hidden = true;
       const log = text.true + (message.error ?? '');
@@ -190,7 +189,8 @@ let pointer = false;
 commands.ready.onpointerdown = () => { pointer = true; };
 commands.ready.onkeydown = () => { pointer = false; };
 commands.ready.onchange = () => {
-  commands.line.value = commands.ready.value;
+  // A second click must not write over what the visitor made of the first.
+  commands.line.value = commands.ready.value.replace(/\/Projects\/\S+/, path => free(path));
   if (pointer && commands.line.value) runLine();
 };
 
