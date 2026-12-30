@@ -7,7 +7,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
 
 /* The programs with a window need the whole page and a dark frame. */
 .program { color-scheme: dark; background: #111; color: #ddd; font-size: .85rem; overflow: hidden; }
-canvas { display: block; width: 100%; height: 100%; min-width: 1100px; min-height: 480px; touch-action: none; outline: none; }
+canvas { display: block; width: 100%; height: 100%; min-width: 1100px; min-height: 480px; touch-action: none; }
 
 dialog { max-width: min(60rem, 90vw); max-height: 85vh; }
 dialog ul { padding: 0; }
@@ -24,7 +24,7 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 article { padding: 1px 1rem 2rem; line-height: 1.5; }
 article h1 { font-size: 1.6rem; }
 article h2 { font-size: 1.3rem; }
-article h3, article h4 { font-size: 1.1rem; }
+article h3 { font-size: 1.1rem; }
 article p, article li { max-width: 80ch; }
 article pre { overflow-x: auto; white-space: pre-wrap; }
 article img { max-width: 100%; }

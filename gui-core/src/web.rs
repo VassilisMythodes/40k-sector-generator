@@ -22,7 +22,7 @@ extern "C" {
     fn stop_job(key: u32);
     /// Called inside a worker. The page passes it on to [`job_progress`].
     #[wasm_bindgen(js_namespace = page)]
-    fn report_progress(fraction: f32, status: Option<String>);
+    pub(crate) fn report_progress(fraction: f32, status: Option<String>);
 }
 
 thread_local! {
@@ -102,10 +102,6 @@ pub(crate) fn stop(key: u32) {
         stop_job(key);
         repaint();
     }
-}
-
-pub(crate) fn report(fraction: f32, status: Option<String>) {
-    report_progress(fraction, status);
 }
 
 #[wasm_bindgen]

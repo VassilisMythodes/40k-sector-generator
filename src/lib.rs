@@ -387,8 +387,14 @@ pub fn load_segmentum_json(
 ) -> Result<segmentum::Segmentum, SectorError> {
     let p = path.as_ref();
     let text = fs::read_to_string(p).map_err(|e| SectorError::io(p.as_str(), e))?;
-    serde_json::from_str(&text)
-        .map_err(|e| SectorError::config_parse(p.as_str(), format!("invalid segmentum json: {e}")))
+    let segmentum: segmentum::Segmentum = serde_json::from_str(&text).map_err(|e| {
+        SectorError::config_parse(p.as_str(), format!("invalid segmentum json: {e}"))
+    })?;
+    // Each id is the name of a folder that programs read and save in.
+    for child in &segmentum.children {
+        input::check_inside(&child.id)?;
+    }
+    Ok(segmentum)
 }
 
 /// Spec §15: deterministic writers for the generated sector / standalone system.

@@ -74,7 +74,6 @@ function run(args) {
 const words = line => (line.match(/(?:"[^"]*"|'[^']*'|\S)+/g) ?? []).map(word => word.replace(/"([^"]*)"|'([^']*)'/g, '$1$2'));
 
 async function runLine() {
-  if (!program) return; // still loading
   commands.ready.value = ''; // so that the same report can be chosen again
   if (!project && commands.line.value.includes('$SECTOR')) return status('Generate a sector first.');
   const args = words(commands.line.value.replaceAll('$SECTOR', project));
@@ -151,6 +150,7 @@ async function generate(kept) {
   frame.replaceWith(frame = Object.assign(frame.cloneNode(), { srcdoc: html }));
   show(frame);
   await new Promise(done => { frame.onload = done; }); // the map of a big sector takes seconds
+  if (project !== place) return; // the visitor started the next one
   typing(true);
   $('result').hidden = false;
   status('Done.');
@@ -166,12 +166,9 @@ async function keepCopy() {
   return keep();
 }
 
-async function openIn(page, flag) {
-  if (await keepCopy()) location.href = `${page}.html#${new URLSearchParams({ [flag]: copy })}`;
-}
-
-$('builder').onclick = () => openIn('builder', 'project');
-$('viewer').onclick = () => openIn('viewer', 'project');
+for (const page of ['builder', 'viewer']) $(page).onclick = async () => {
+  if (await keepCopy()) location.href = `${page}.html#${new URLSearchParams({ project: copy })}`;
+};
 $('copy').onclick = async () => { if (await keepCopy()) status(`Kept as ${copy}.`); };
 $('all').onclick = async () => {
   status('Drawing the pictures…');

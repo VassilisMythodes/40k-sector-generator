@@ -6,10 +6,8 @@ use wasm_bindgen::prelude::*;
 
 use super::memory;
 
-type Records = Vec<(String, Option<Vec<u8>>)>;
-
 /// Path to record, in order, ready to be stored or sent to a worker as it is.
-fn to_map(records: Records) -> Map {
+fn to_map(records: impl Iterator<Item = (String, Option<Vec<u8>>)>) -> Map {
     let map = Map::new();
     for (path, record) in records {
         let record = record.map_or(JsValue::NULL, |r| Uint8Array::from(&r[..]).into());
@@ -21,8 +19,7 @@ fn to_map(records: Records) -> Map {
 /// Everything on the disk.
 #[wasm_bindgen]
 pub fn disk_records() -> Map {
-    let all = memory::records().into_iter();
-    to_map(all.map(|(path, record)| (path, Some(record))).collect())
+    to_map(memory::records())
 }
 
 /// What changed since the last call, with `null` for what is gone.

@@ -137,26 +137,13 @@ pub struct File {
 
 impl File {
     pub fn create(path: impl AsRef<Path>) -> io::Result<Self> {
-        let mut file = Self {
-            key: key(path.as_ref())?,
+        let key = key(path.as_ref())?;
+        // Reports a bad path here, as `std::fs` does, and not silently in `drop`.
+        disk().insert(&key, Some(pack(b"")?))?;
+        Ok(Self {
+            key,
             crc: Crc::new(),
             out: DeflateEncoder::new(Vec::new(), Compression::fast()),
-        };
-        // Reports a bad path here, as `std::fs` does, and not silently in `drop`.
-        let empty = file.pack()?;
-        disk().insert(&file.key, Some(empty))?;
-        Ok(file)
-    }
-
-    fn pack(&mut self) -> io::Result<Packed> {
-        let done = std::mem::replace(
-            &mut self.out,
-            DeflateEncoder::new(Vec::new(), Compression::fast()),
-        );
-        Ok(Packed {
-            len: done.total_in(),
-            crc: self.crc.sum(),
-            data: done.finish()?.into(),
         })
     }
 }
@@ -175,14 +162,19 @@ impl Write for File {
 
 impl Drop for File {
     fn drop(&mut self) {
-        if let Ok(packed) = self.pack() {
+        if self.out.try_finish().is_ok() {
+            let packed = Packed {
+                len: self.out.total_in(),
+                crc: self.crc.sum(),
+                data: self.out.get_ref()[..].into(),
+            };
             let _ = disk().insert(&self.key, Some(packed));
         }
     }
 }
 
 pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
-    File::create(path)?.write_all(bytes.as_ref())
+    disk().insert(&key(path.as_ref())?, Some(pack(bytes.as_ref())?))
 }
 
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
@@ -214,12 +206,10 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     let (from, to) = (key(from.as_ref())?, key(to.as_ref())?);
     let mut disk = disk();
     disk.get(&from)?;
-    if from != to {
-        let tree = disk.tree(&from);
-        disk.remove(&from);
-        for (k, entry) in tree {
-            disk.insert(&format!("{to}{}", &k[from.len()..]), entry.file)?;
-        }
+    let tree = disk.tree(&from);
+    disk.remove(&from);
+    for (k, entry) in tree {
+        disk.insert(&format!("{to}{}", &k[from.len()..]), entry.file)?;
     }
     Ok(())
 }
@@ -297,10 +287,6 @@ impl DirEntry {
     }
 
     pub fn file_type(&self) -> io::Result<Metadata> {
-        self.metadata()
-    }
-
-    pub fn metadata(&self) -> io::Result<Metadata> {
         Ok(Metadata::of(&self.entry))
     }
 }
@@ -362,19 +348,23 @@ pub fn list() -> Vec<(String, Metadata)> {
     all.map(|(k, e)| (k.clone(), Metadata::of(e))).collect()
 }
 
+// Both make one record at a time, because the memory of a page never shrinks again.
+
 /// Everything on the disk.
-pub fn records() -> Vec<(String, Vec<u8>)> {
-    let disk = disk();
-    let all = disk.entries.iter();
-    all.map(|(k, e)| (k.clone(), to_record(e))).collect()
+pub fn records() -> impl Iterator<Item = (String, Option<Vec<u8>>)> {
+    let all = disk().entries.clone();
+    all.into_iter().map(|(k, e)| (k, Some(to_record(&e))))
 }
 
 /// What changed since the last call. `None` marks an entry that is gone.
-pub fn take_changes() -> Vec<(String, Option<Vec<u8>>)> {
+pub fn take_changes() -> impl Iterator<Item = (String, Option<Vec<u8>>)> {
     let mut disk = disk();
-    let changed = std::mem::take(&mut disk.changed);
-    let record = |k: &String| disk.entries.get(k).map(to_record);
-    changed.iter().map(|k| (k.clone(), record(k))).collect()
+    let changed = std::mem::take(&mut disk.changed).into_iter();
+    let entries = changed.map(|k| (disk.entries.get(&k).cloned(), k));
+    let entries: Vec<_> = entries.collect();
+    entries
+        .into_iter()
+        .map(|(e, k)| (k, e.as_ref().map(to_record)))
 }
 
 /// Puts back what [`records`] or [`take_changes`] returned. The change is reported by
@@ -397,6 +387,8 @@ pub fn put_record(path: &str, record: Option<&[u8]>, report: bool) {
 const LOCAL: u32 = 0x0403_4b50;
 const CENTRAL: u32 = 0x0201_4b50;
 const END: u32 = 0x0605_4b50;
+const LOCAL_HEAD: usize = 30;
+const CENTRAL_HEAD: usize = 46;
 
 fn bad_zip(why: &str) -> Error {
     Error::new(ErrorKind::InvalidData, why)
@@ -406,8 +398,15 @@ fn bad_zip(why: &str) -> Error {
 pub fn zip(path: &str) -> io::Result<Vec<u8>> {
     let folder = key(Path::new(path))?;
     let above = folder.rfind('/').map_or(0, |at| at + 1);
-    let (mut out, mut central, mut count) = (Vec::new(), Vec::new(), 0u16);
-    for (k, entry) in disk().tree(&folder) {
+    let tree = disk().tree(&folder);
+    // Growing step by step would take three times the memory.
+    let size = |(k, e): &(String, Entry)| {
+        let data = e.file.as_ref().map_or(2, |f| f.data.len());
+        LOCAL_HEAD + CENTRAL_HEAD + 2 * k.len() + data
+    };
+    let mut out = Vec::with_capacity(tree.iter().map(size).sum());
+    let (mut central, mut count) = (Vec::new(), 0u16);
+    for (k, entry) in tree {
         let name = &k[above..];
         let (name, file) = match entry.file {
             Some(file) => (name.to_string(), file),
@@ -496,8 +495,8 @@ pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
         let (packed_len, len) = (u32_at(at + 20)?, u32_at(at + 24)?);
         let (name_len, start) = (u16_at(at + 28)?, u32_at(at + 42)?);
         // Some Windows programs write the wrong kind of slash.
-        let name = String::from_utf8_lossy(part(at + 46, name_len)?).replace('\\', "/");
-        at += 46 + name_len + u16_at(at + 30)? + u16_at(at + 32)?;
+        let name = String::from_utf8_lossy(part(at + CENTRAL_HEAD, name_len)?).replace('\\', "/");
+        at += CENTRAL_HEAD + name_len + u16_at(at + 30)? + u16_at(at + 32)?;
         if name.starts_with("__MACOSX/") {
             continue;
         }
@@ -508,7 +507,7 @@ pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
             files.push((name, None));
             continue;
         }
-        let start = start + 30 + u16_at(start + 26)? + u16_at(start + 28)?;
+        let start = start + LOCAL_HEAD + u16_at(start + 26)? + u16_at(start + 28)?;
         let data = part(start, packed_len)?;
         let packed = match method {
             0 => pack(data)?,
@@ -597,8 +596,8 @@ mod tests {
         write("/rec/one.txt", "one").unwrap();
         write("/rec/gone.txt", "").unwrap();
         remove_file("/rec/gone.txt").unwrap();
-        let mut changes = take_changes();
-        changes.retain(|(path, _)| path.starts_with("/rec"));
+        let changes = take_changes().filter(|(path, _)| path.starts_with("/rec"));
+        let changes: Vec<_> = changes.collect();
         let paths: Vec<_> = changes
             .iter()
             .map(|(p, r)| (p.as_str(), r.is_some()))
@@ -633,10 +632,8 @@ mod tests {
         let bytes = zip("/zip/alpha").unwrap();
         assert!(bytes.len() < 1000);
         unzip(&bytes, "/zip/copy").unwrap();
-        assert_eq!(
-            read("/zip/copy/data/ü.toml").unwrap(),
-            read("/zip/alpha/data/ü.toml").unwrap()
-        );
+        let whole = read("/zip/alpha/data/ü.toml").unwrap();
+        assert_eq!(read("/zip/copy/data/ü.toml").unwrap(), whole);
         assert!(metadata("/zip/copy/empty").unwrap().is_dir());
 
         // Cut short or damaged at any byte, it must report an error or still be right.
@@ -644,7 +641,13 @@ mod tests {
             assert!(unzip(&bytes[..at], "/zip/cut").is_err());
             let mut bad = bytes.clone();
             bad[at] ^= 0x55;
-            let _ = unzip(&bad, "/zip/bad");
+            if unzip(&bad, "/zip/bad").is_ok() {
+                for (path, meta) in list() {
+                    if path.starts_with("/zip/bad/") && meta.len() > 0 {
+                        assert_eq!(read(path).unwrap(), whole, "byte {at}");
+                    }
+                }
+            }
         }
         assert!(metadata("/zip/cut").is_err());
     }

@@ -50,7 +50,10 @@ fn init_logging() {
     let mut log = env_logger::Builder::from_env(env);
     log.format(|buf, record| writeln!(buf, "{}", record.args()));
     #[cfg(target_arch = "wasm32")]
-    log.target(env_logger::Target::Pipe(Box::new(page::Stderr)));
+    log.format(|_, record| {
+        eprintln!("{}", record.args());
+        Ok(())
+    });
     // Fails only if a page runs a second command in the same worker.
     let _ = log.try_init();
 }

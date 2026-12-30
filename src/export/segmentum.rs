@@ -545,6 +545,7 @@ fn validate_config(file: &SegmentumFile) -> Result<(), SectorError> {
     let mut ids: BTreeSet<&str> = BTreeSet::new();
     let mut slots: BTreeSet<(u32, u32)> = BTreeSet::new();
     for child in &file.children {
+        crate::input::check_inside(&child.id)?;
         if !ids.insert(child.id.as_str()) {
             return Err(SectorError::InvalidConfig(format!(
                 "duplicate child id '{}' in segmentum config",

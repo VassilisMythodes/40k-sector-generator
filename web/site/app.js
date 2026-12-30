@@ -257,7 +257,7 @@ const page = {
     jobs.get(key)?.();
     jobs.delete(key);
   },
-  ask_path: (question, suggested) => prompt(question, suggested) ?? undefined,
+  ask_path: (question, suggested) => prompt(question, suggested),
   confirm: question => confirm(question),
   choose: (title, extension) => openFiles({ title, extension }),
 };
@@ -312,7 +312,7 @@ const dialog = make('dialog', { id: 'files' }, heading,
 dialog.setAttribute('aria-labelledby', heading.id);
 document.body.append(dialog);
 // The programs with a window listen on the whole page and would take these from the dialog.
-for (const event of ['copy', 'cut', 'paste', 'keydown', 'keyup']) dialog.addEventListener(event, e => e.stopPropagation());
+for (const event of ['copy', 'cut', 'paste']) dialog.addEventListener(event, e => e.stopPropagation());
 openButton.onclick = () => openFiles({});
 
 function openFiles(question) {
@@ -418,7 +418,7 @@ async function bringIn(files) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (zip) program.disk_unzip(bytes, place);
       else program.disk_write([place, ...rest].join('/'), bytes);
-      if (!exists(place)) throw Error('it is empty');
+      if (zip && !exists(place)) throw Error('it is empty');
     } catch (e) {
       if (zip && exists(place)) program.disk_remove(place); // what was unpacked before the error
       failed.push(`${file.name}: ${e.message ?? e}`);

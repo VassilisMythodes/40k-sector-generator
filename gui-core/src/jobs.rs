@@ -138,9 +138,9 @@ impl<T> JobHandle<T> {
     }
 }
 
-/// Runs `f` on a thread. The programs use [`start_job`], which also works on a web page.
+/// Runs `f` on a thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn spawn_job<T, F>(
+fn spawn_job<T, F>(
     id: &str,
     revision: u64,
     description: &str,
@@ -238,7 +238,7 @@ impl JobContext {
         #[cfg(target_arch = "wasm32")]
         {
             let fraction = f32::from_bits(self.progress.load(Ordering::Relaxed));
-            crate::web::report(fraction, self.status.lock().unwrap().clone());
+            crate::web::report_progress(fraction, self.status.lock().unwrap().clone());
         }
         self.ui_ctx.request_repaint();
     }

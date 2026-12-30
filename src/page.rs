@@ -1,7 +1,6 @@
 //! The command line in a web page. `web/site/worker.js` calls [`run`] with what the
 //! visitor typed and receives the text that a terminal would show.
 
-use std::io;
 use std::process::ExitCode;
 
 use clap::Parser as _;
@@ -24,19 +23,6 @@ macro_rules! println {
 }
 macro_rules! eprintln {
     ($($arg:tt)*) => { crate::page::stderr(&(format!($($arg)*) + "\n")) };
-}
-
-pub struct Stderr;
-
-impl io::Write for Stderr {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        stderr(&String::from_utf8_lossy(bytes));
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 /// Runs one command and returns its exit code. `args` does not include the program name.
