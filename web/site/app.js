@@ -13,6 +13,7 @@ let included = {}; // presets and examples: path to text
 const kept = new Set(); // paths that this browser stores
 const unsent = new Map(); // changes that could not be stored yet
 let persistent = false; // whether the browser was asked not to delete the files by itself
+let failing = false; // whether the page says that the last changes are not stored
 let exported = false; // something in `/Downloads` waits to leave
 
 export const make = (tag, props, ...inside) => {
@@ -21,6 +22,7 @@ export const make = (tag, props, ...inside) => {
   return element;
 };
 const note = (...inside) => document.getElementById('note').replaceChildren(...inside);
+const openButton = document.getElementById('open-files');
 
 // ── Starting ────────────────────────────────────────────────────────────────
 
@@ -46,6 +48,7 @@ export async function load(name) {
   note();
   for (const changes of [await stored(), ...early]) receive(changes);
   others.onmessage = ({ data }) => receive(data);
+  openButton.disabled = false;
   return program;
 }
 
@@ -129,8 +132,11 @@ export async function store() {
     for (const [path, record] of batch) files.put(record, path); // `null` marks a deleted file
     await finished(change);
     for (const [path, record] of batch) if (unsent.get(path) === record) unsent.delete(path);
+    if (failing) note();
+    failing = false;
     return true;
   } catch (e) {
+    failing = true;
     note(`Your last changes are not stored (${e.message}). Download your work with Files before you close this page.`);
     return false;
   }
@@ -246,7 +252,7 @@ window.addEventListener('beforeunload', e => { if (unsaved || unsent.size) { e.p
 window.addEventListener('hashchange', () => { if (!down) location.reload(); }); // a link to something else to open
 // Keys that the programs use and the browser wants too.
 window.addEventListener('keydown', e => {
-  if (document.querySelector('canvas') && !document.querySelector('dialog[open]') && (e.ctrlKey || e.metaKey) && /^[kyz]$/i.test(e.key)) e.preventDefault();
+  if (document.querySelector('canvas') && !document.querySelector('dialog[open]') && (e.ctrlKey || e.metaKey) && /^[akyz]$/i.test(e.key)) e.preventDefault();
 }, true);
 
 // ── The list of files ───────────────────────────────────────────────────────
@@ -264,7 +270,7 @@ const dialog = make('dialog', { id: 'files' }, heading,
 document.body.append(dialog);
 // The programs with a window listen on the whole page and would take these from the dialog.
 for (const event of ['copy', 'cut', 'paste', 'keydown', 'keyup']) dialog.addEventListener(event, e => e.stopPropagation());
-document.getElementById('open-files').onclick = () => openFiles({});
+openButton.onclick = () => openFiles({});
 
 function openFiles(question) {
   asked = question;

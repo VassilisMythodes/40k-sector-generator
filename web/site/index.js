@@ -78,6 +78,7 @@ function run(args) {
 const words = line => (line.match(/(?:[^\s"']|"[^"]*"|'[^']*')+/g) ?? []).map(word => word.replace(/["']/g, ''));
 
 async function runLine() {
+  if (!program) return; // still loading
   const args = words(commands.line.value);
   if (args[0] === 'sectorforge') args.shift();
   status('Running…');
@@ -116,6 +117,7 @@ function show(part) {
 const roll = () => { settings.seed.value = Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(36)).join('-'); };
 
 async function generate() {
+  if (!program) return; // still loading, and this runs again at the end of that
   const { preset, size = 0, seed } = Object.fromEntries(new FormData(settings));
   history.replaceState(null, '', '#' + new URLSearchParams({ preset, size, seed }));
   stop();
