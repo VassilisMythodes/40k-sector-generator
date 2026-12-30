@@ -415,7 +415,9 @@ async function bringIn(files) {
   for (const file of files) {
     const [first, ...rest] = (file.webkitRelativePath || file.name).split('/');
     const zip = !rest.length && /\.zip$/i.test(first);
-    if (zip || !places.has(first)) places.set(first, free(`/Projects/${zip ? first.slice(0, -4) : first}`));
+    // Files does not list names that begin with a dot, and `..` is another folder.
+    const name = (zip ? first.slice(0, -4) : first).replace(/^[.\s]+/, '') || 'files';
+    if (zip || !places.has(first)) places.set(first, free(`/Projects/${name}`));
     const place = places.get(first);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
