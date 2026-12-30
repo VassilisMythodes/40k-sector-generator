@@ -459,4 +459,25 @@ mod tests {
         assert_eq!(app.synced_revision, app.editor.revision);
         assert_eq!(app.sector.as_ref().unwrap().systems.len(), 1);
     }
+
+    /// EDIT-MAP can open another sector without the top bar. SAVE used to write that sector over
+    /// the file that the top bar had opened.
+    #[test]
+    fn save_writes_to_the_file_of_the_open_sector() {
+        use sectorforge::sector_model::empty_sector;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name| dir.path().join(name).to_string_lossy().to_string();
+        let (first, second) = (file("first.json"), file("second.json"));
+        std::fs::write(&first, "first").unwrap();
+        let mut app = App::new(empty_sector("t", "T", "s", 8, 8));
+        app.set_loaded_sector(empty_sector("one", "One", "s", 8, 8), Some(first.clone()));
+        let two = empty_sector("two", "Two", "s", 8, 8);
+        app.editor.set_sector(two, Some(second.clone()));
+
+        app.save_sector_to_source();
+
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "first");
+        assert!(std::fs::read_to_string(second).unwrap().contains("two"));
+    }
 }

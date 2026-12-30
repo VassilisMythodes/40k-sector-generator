@@ -2,7 +2,7 @@
 
 `sectorforge` is a deterministic Warhammer 40,000 star-sector generator. It reads a project directory of typed TOML configuration files and turns it into a complete, reproducible sector — stars and worlds, the factions contesting them, the warp lanes between systems, the warp-storm regions painted across the map, an inter-faction diplomacy matrix, a trade-and-tithe economy, and a dated in-universe chronicle — then exports that sector as JSON, Markdown, a PNG hex map, an SVG map, and a self-contained interactive HTML page. Generation is a **pure function of the project input**: the same seed and configuration produce byte-identical output on every run, on every machine. Every random draw is keyed through a stage-keyed `blake3`-seeded `ChaCha8Rng`, every output writer is byte-stable, and the guarantees are locked down by committed golden tests.
 
-The repository is a Rust workspace with five crates: the `sectorforge` generation engine and CLI (library + binary), a full-construction egui editor (`sectorforge-builder`), an egui viewer with limited in-place editing (`sectorforge-viewer`), a shared egui widget library (`sectorforge-gui-core`), and a web page that runs the generator in a browser (`sectorforge-web`).
+The repository is a Rust workspace with four crates: the `sectorforge` generation engine and CLI (library + binary), a full-construction egui editor (`sectorforge-builder`), an egui viewer with limited in-place editing (`sectorforge-viewer`), and a shared egui widget library (`sectorforge-gui-core`). The three programs also run in a browser, with nothing to install: **<https://vassilismythodes.github.io/40k-sector-generator/>** ([WEBPAGE.md](WEBPAGE.md)).
 
 ## Table of contents
 
@@ -30,6 +30,7 @@ The repository is a Rust workspace with five crates: the `sectorforge` generatio
 - **Five export formats** from one engine: canonical JSON, a Markdown report, a PNG hex map, an SVG hex map, and a single-file interactive HTML page (inlined JSON + CSS + vanilla-JS renderer, no external assets).
 - **A rich CLI**: validate, generate, generate a single system, generate every project in a tree, fully-random synthesis from nothing but a size, deterministic constraint-directed seed search, multi-sector segmentum composition, and a family of read-only derivations (analysis, history, personae, hooks, prose, relations, regions, economy, interestingness, briefing, missions, sites, diff).
 - **Two desktop apps**: a full-construction builder with a command bus + undo/redo, and a viewer for inspecting, analyzing, and lightly editing an already-built sector.
+- **The same programs on a web page**: the CLI, the builder and the viewer are compiled from the same code for browsers and write the same bytes. Everything stays on the visitor's computer.
 - **Square-sector invariant** enforced everywhere (`sector_width == sector_height`), so the grid geometry can never diverge by hand-edit, by loaded sector, or by any UI path.
 - **Golden-test-locked byte stability** for every writer (JSON, PNG, SVG, HTML, heatmap, system map, segmentum), with self-blessing `blake3` pins that fail the build on any drift.
 
@@ -121,6 +122,8 @@ cargo run -p sectorforge-viewer -- --project examples/m42_project
 ```
 
 ## The three apps
+
+All three also run [on a web page](https://vassilismythodes.github.io/40k-sector-generator/). [WEBPAGE.md](WEBPAGE.md) lists the few differences.
 
 ### CLI — `sectorforge`
 
@@ -721,7 +724,7 @@ Determinism is the central design constraint, not an afterthought.
 
 ## Workspace layout
 
-All five crates share one version (0.1.0), edition (2021), and MSRV (1.94) via `[workspace.package]`.
+All four crates share one version (0.1.0), edition (2021), and MSRV (1.94) via `[workspace.package]`.
 
 | Crate | Path | Purpose |
 |---|---|---|
@@ -729,7 +732,8 @@ All five crates share one version (0.1.0), edition (2021), and MSRV (1.94) via `
 | `sectorforge-builder` | `builder/` | Egui desktop editor (eframe) for full sector construction with write access. Depends on `sectorforge` + `sectorforge-gui-core`. |
 | `sectorforge-viewer` | `viewer/` | Egui viewer (eframe) with limited in-place editing (map/faction/world edits, `worlds.toml` data editor, save/save-as). Depends on `sectorforge` + `sectorforge-gui-core`. |
 | `sectorforge-gui-core` | `gui-core/` | Shared egui widget library (`SectorView`, palette, `info_panel`, and the rest of the GUI chrome) used by both the builder and viewer. Owns the raw paint primitives; `#![forbid(unsafe_code)]`. |
-| `sectorforge-web` | `web/` | The generator on a web page: the engine compiled for browsers with the presets built in, plus the page itself (`web/site/`). Depends on `sectorforge`. See [WEBPAGE.md](WEBPAGE.md). |
+
+`web/` is not a crate. It holds the web page (`web/site/`), the script that compiles the three programs for it (`web/build.mjs`) and its checks. See [WEBPAGE.md](WEBPAGE.md).
 
 The builder and viewer both ship the bundled fonts that `gui-core` always embeds (no feature flag). Integration tests live as a single-binary suite under `tests/it/`.
 
@@ -744,6 +748,7 @@ cargo test --test it -- golden               # byte-stable golden output tests (
 cargo fmt --all                              # format all crates (tree is kept rustfmt-clean)
 cargo check --workspace --all-targets        # fast type-check, no binaries
 cargo clippy --workspace --all-targets -- -D warnings   # lint, warnings as errors
+node web/build.mjs quick                     # build the web page (WEBPAGE.md has the set-up)
 ```
 
 **Test layout.** Integration tests are a single binary at `tests/it.rs` that compiles the per-feature modules under `tests/it/` (so they are modules of one binary — hence `--test it`). Golden output tests (deterministic byte-stable PNG/SVG/HTML/JSON snapshots) run via the `golden` filter and gate all rendering changes. Property-based tests (proptest) cover invariants and route monotonicity, among others. A slow segmentum composition test is gated behind `#[ignore]`:
@@ -758,5 +763,6 @@ Several criterion benchmarks (`generation`, `briefing`, `seed_search`, `influenc
 
 - **[GUIDE.md](GUIDE.md)** — the full user guide (prerequisites, quick start, config reference, workflows).
 - **[BUILDER.md](BUILDER.md)** — a procedural, step-by-step walkthrough of the builder UI, from launching the app to a small saved sector.
+- **[WEBPAGE.md](WEBPAGE.md)** — the web page: what it offers, how it differs from the desktop, and how to build, check and publish it.
 - **[docs/MAP.md](docs/MAP.md)** — the detailed file-by-file map of the codebase.
 - **[CLAUDE.md](CLAUDE.md)** — repository working conventions, determinism/geometry invariants, and the subagent routing guide.

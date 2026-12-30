@@ -79,3 +79,41 @@ pub fn handle(ctx: &egui::Context, state: &mut BuilderState) {
         state.nav_forward();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builder::BuilderCommand;
+    use sectorforge::sector_model::HexCoord;
+
+    #[test]
+    fn an_extra_shift_turns_undo_into_redo() {
+        let mut state = BuilderState::new_blank("t", "T", "s", 8, 8);
+        state
+            .run(BuilderCommand::AddSystem {
+                coord: HexCoord { q: 0, r: 0 },
+                name: "One".into(),
+                result_id: None,
+            })
+            .unwrap();
+        let mut press_z = |modifiers| {
+            let key = egui::Event::Key {
+                key: egui::Key::Z,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            let input = egui::RawInput {
+                events: vec![key],
+                modifiers,
+                ..Default::default()
+            };
+            let _ = egui::Context::default().run(input, |ctx| handle(ctx, &mut state));
+            state.sector.systems.len()
+        };
+        assert_eq!(press_z(egui::Modifiers::COMMAND), 0);
+        let with_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        assert_eq!(press_z(with_shift), 1);
+    }
+}

@@ -1104,4 +1104,38 @@ mod tests {
             Ok(_) => panic!("expected open_project to fail on bad TOML"),
         }
     }
+
+    #[test]
+    fn every_outside_change_gets_its_own_question() {
+        let dir = td();
+        let dest = Utf8PathBuf::from_path_buf(dir.path().join("proj")).unwrap();
+        let mut state = new_project(NewProjectOptions {
+            dest: dest.clone(),
+            id: "s".into(),
+            title: "S".into(),
+            seed: "seed".into(),
+            width: 4,
+            height: 4,
+            preset: None,
+        })
+        .unwrap();
+        state.dirty = true;
+        // An old baseline makes both files look changed.
+        let changed = ["data/history.toml", "data/worlds/economy.toml"];
+        let old = |file: &&str| (file.to_string(), std::time::UNIX_EPOCH);
+        let baseline = changed.iter().map(old).collect();
+        state.file_watcher = Some(super::super::file_watcher::FileWatcher::new(dest, baseline));
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // one look a second
+
+        for file in changed {
+            drain_watcher_events(&mut state);
+            drain_watcher_events(&mut state); // an open question is not replaced
+            match state.feedback.modal.take() {
+                Some(super::super::ModalKind::ConflictResolver { rel_path }) => {
+                    assert_eq!(rel_path, file);
+                }
+                other => panic!("no question about {file}: {other:?}"),
+            }
+        }
+    }
 }

@@ -12,6 +12,7 @@ You are a Rust codebase navigator for the sectorforge workspace:
 - Viewer: `viewer/src/` (crate `sectorforge-viewer`)
 - Shared GUI: `gui-core/src/` (crate `sectorforge-gui-core`)
 - Tests: `tests/it/`
+- Web page: `web/` (JavaScript; the Rust half is `src/fs/`, `src/page.rs`, `gui-core/src/web.rs`, `builder/src/page.rs`, `viewer/src/page.rs`)
 
 ## What to return
 

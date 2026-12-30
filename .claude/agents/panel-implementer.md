@@ -24,6 +24,8 @@ You implement and modify builder panels under `builder/src/builder/panels/`.
 
 5. **Context menus.** The right-click pattern (§CTX1, §CTX2) is established in `panels/map/` (see `map/context_menu/`) and `panels/system_map.rs`. New context menus should mirror that structure: `resolve_*_context` → `*_menu_action` enum → `apply_*_menu_action` → `render_*_menu` per schema. Don't invent a different pattern.
 
+6. **It also runs in a browser.** Read and write files through `sectorforge::fs`, take the time from `web_time`, ask for files and folders through `sectorforge_gui_core::dialogs` (call `open_file` / `open_folder` in every frame, not only after the click), and move anything slower than about a second into a `Job` (`gui-core/src/jobs.rs`, listed in `builder/src/page.rs`). `std::fs`, `Path::exists` and `std::thread` compile for a browser but fail there.
+
 ## Workflow
 
 Before writing code:
