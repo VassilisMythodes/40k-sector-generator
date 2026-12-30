@@ -202,6 +202,12 @@ pub fn draw_route_line(
     let Some(geom) = RouteGeom::new(a, b, thickness) else {
         return;
     };
+    // A damaged file can put a system millions of hexes away, and a pattern has a shape every few points.
+    let pattern = if (b - a).length() > 1e6 {
+        RoutePattern::Solid
+    } else {
+        pattern
+    };
     match pattern {
         RoutePattern::Solid => {
             painter.line_segment([a, b], Stroke::new(thickness, color));
@@ -1045,6 +1051,23 @@ mod tests {
         let mut r = s.routes.into_iter().next().unwrap();
         r.controls = controls;
         r
+    }
+
+    #[test]
+    fn a_route_to_a_system_far_away_is_one_line() {
+        let output = egui::Context::default().run(Default::default(), |ctx| {
+            let (from, to) = (Pos2::ZERO, Pos2::new(1e7, 0.0));
+            let painter = ctx.debug_painter();
+            draw_route_line(
+                &painter,
+                from,
+                to,
+                2.0,
+                Color32::WHITE,
+                RoutePattern::Dotted,
+            );
+        });
+        assert!(output.shapes.len() < 10, "{}", output.shapes.len());
     }
 
     // ── Gap 1: top_route_control ──────────────────────────────────────────────

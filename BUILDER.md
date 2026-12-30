@@ -806,8 +806,8 @@ fall into 1 or 2 subsectors. The controls are:
   and is flagged `yes` in the *Moved* column.
 - **Capital (§SUB4)** — pick a manual capital per subsector
   from the dropdown.
-- **Colour (§SUB5)** — open the colour picker to override the
-  per-subsector tint that shows on the MAP.
+- **Colour (§SUB5)** — open the colour picker to give a subsector a
+  colour of its own in this tab. The MAP does not show it.
 
 A **🗑 Clear all overrides** button sits in the recluster bar. Because it drops
 every manual move, capital, and colour override at once and is not undoable, it
@@ -818,7 +818,8 @@ Pick one cluster and:
 1. Pick **Velikan** as the capital from the §SUB4 dropdown.
 2. Open the §SUB5 colour picker and pick a noticeable colour.
 
-The MAP picks up the colour override immediately.
+> **Note.** Moves, capitals and colours last until the builder closes. They
+> are not saved with the project, and Ctrl+Z does not take them back.
 
 > **Note.** Subsector *labels* and *names* are derived from the
 > clustering pass — the builder does not expose a per-subsector label

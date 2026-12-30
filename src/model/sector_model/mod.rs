@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::ids::{FactionId, RouteId, SystemId, WorldId};
+use crate::validation::MAX_SECTOR_DIM;
 use crate::worlds::{
     Atmosphere, Biosphere, Government, NotableFeature, Population, StarColour, TechLevel,
     Temperature, WorldType,
@@ -44,7 +45,9 @@ pub struct GeneratedSector {
     pub seed: Arc<str>,
     pub generator_name: Arc<str>,
     pub generator_version: Arc<str>,
+    #[serde(deserialize_with = "side_length")]
     pub width: u32,
+    #[serde(deserialize_with = "side_length")]
     pub height: u32,
     pub systems: Vec<GeneratedSystem>,
     pub routes: Vec<GeneratedRoute>,
@@ -78,6 +81,16 @@ pub struct GeneratedSector {
     /// §15.2: Mapping of old IDs to new IDs (tombstone table for "compat" mode).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub id_history: BTreeMap<String, String>,
+}
+
+/// Refuses the size in a damaged file, because the programs go through every hex of the map.
+fn side_length<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
+    let side = u32::deserialize(input)?;
+    if side > MAX_SECTOR_DIM {
+        let message = format!("a sector side of {side} exceeds the maximum of {MAX_SECTOR_DIM}");
+        return Err(serde::de::Error::custom(message));
+    }
+    Ok(side)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1359,6 +1372,16 @@ mod tests {
             intel: Default::default(),
             archetype: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_file_with_an_impossible_size_is_refused() {
+        let read = |side| {
+            let sector = GeneratedSector::empty("a", "a", "a", side, side);
+            serde_json::from_str::<GeneratedSector>(&serde_json::to_string(&sector).unwrap())
+        };
+        assert!(read(MAX_SECTOR_DIM).is_ok());
+        assert!(read(MAX_SECTOR_DIM + 1).is_err());
     }
 
     #[test]
