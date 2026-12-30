@@ -31,7 +31,7 @@ pub fn export_folder_button(
     title: &str,
 ) {
     if cfg!(target_arch = "wasm32") {
-        dir.get_or_insert_with(|| web_dir.into());
+        *dir = Some(web_dir.into());
     } else if ui.button(label).on_hover_text(hint).clicked() {
         if let Some(folder) = export_folder(title) {
             *dir = Some(folder);

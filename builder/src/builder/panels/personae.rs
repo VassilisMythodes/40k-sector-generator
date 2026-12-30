@@ -369,7 +369,7 @@ fn show_persona_detail(ui: &mut Ui, state: &mut BuilderState) {
             ui.end_row();
         });
     if ui
-        .button("✎  Copy to hand-written persona")
+        .button("✏  Copy to hand-written persona")
         .on_hover_text("Open this persona below as an editable manual entry")
         .clicked()
     {

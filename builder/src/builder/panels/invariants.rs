@@ -115,11 +115,11 @@ fn set_selected_key(ui: &egui::Ui, key: String) {
 fn render_summary(ui: &mut egui::Ui, report: &InvariantReport) {
     ui.horizontal(|ui| {
         if report.ok {
-            ui.colored_label(palette::success(), "✓ Sector is sound");
+            ui.colored_label(palette::success(), "✔ Sector is sound");
         } else {
             ui.colored_label(
                 palette::danger(),
-                format!("✗ {} problem(s) found", report.violations.len()),
+                format!("✖ {} problem(s) found", report.violations.len()),
             );
         }
     });

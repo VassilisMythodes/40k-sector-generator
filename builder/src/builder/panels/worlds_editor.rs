@@ -127,12 +127,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     let validation = validate(state.data_catalogs.worlds.as_ref().unwrap());
     match &validation {
         Ok(()) => {
-            ui.colored_label(palette::success(), "✓ valid world data");
+            ui.colored_label(palette::success(), "✔ valid world data");
         }
         Err(msg) => {
             ui.colored_label(
                 palette::danger(),
-                RichText::new(format!("✗ {msg}")).monospace(),
+                RichText::new(format!("✖ {msg}")).monospace(),
             );
         }
     }
@@ -296,14 +296,14 @@ fn edit_rows(
                         }
 
                         if ui
-                            .small_button("＋")
+                            .small_button("➕")
                             .on_hover_text("Insert a new blank row above this one")
                             .clicked()
                         {
                             insert_above = Some(idx);
                         }
                         if ui
-                            .small_button("✕")
+                            .small_button("✖")
                             .on_hover_text("Delete this row")
                             .clicked()
                         {

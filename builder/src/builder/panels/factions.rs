@@ -195,7 +195,7 @@ fn show_summary(ui: &mut Ui, state: &mut BuilderState) {
         }
         if let Some(id) = state.selection.faction_id.clone() {
             if ui
-                .button("⧉  Duplicate")
+                .button("🗐  Duplicate")
                 .on_hover_text("Copy the selected faction with a new id")
                 .clicked()
             {

@@ -112,9 +112,9 @@ fn render_health(ui: &mut egui::Ui, state: &BuilderState) {
     // warn tier is an orange clear of the brass accent and the clean tier is a
     // measured green rather than the harsh `Color32::GREEN`/`RED` primaries.
     let (colour, glyph) = match level {
-        HealthLevel::Green => (palette::success(), "✓"),
+        HealthLevel::Green => (palette::success(), "✔"),
         HealthLevel::Yellow => (palette::warning(), "!"),
-        HealthLevel::Red => (palette::danger(), "✗"),
+        HealthLevel::Red => (palette::danger(), "✖"),
     };
     let v_errors = state
         .validation_report

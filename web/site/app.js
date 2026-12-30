@@ -116,7 +116,8 @@ export function keep() {
   return store();
 }
 
-async function store() {
+/** Stores all changes that are not stored yet. False if that failed. */
+export async function store() {
   const batch = [...unsent];
   try {
     if (!database) throw Error('storage is switched off');
@@ -232,7 +233,8 @@ function crashed(why, heading = 'The program stopped') {
   unsaved = false;
   const help = /WebGL/.test(why) ? 'Turn on hardware acceleration in the settings of your browser, or use another browser.' : 'Files that you saved are safe.';
   const start = (label, hash) => make('button', { type: 'button', onclick: () => { location.hash = hash; location.reload(); } }, label);
-  const box = make('dialog', { oncancel: e => e.preventDefault() }, make('h2', {}, heading), make('p', {}, String(why)), make('p', {}, help),
+  // Escape cannot be switched off, so the window comes back.
+  const box = make('dialog', { onclose: () => box.showModal() }, make('h2', {}, heading), make('p', {}, String(why)), make('p', {}, help),
     start('Start again', location.hash), ' ', ...(location.hash ? [start('Start with nothing open', '')] : []));
   document.body.append(box);
   box.showModal();

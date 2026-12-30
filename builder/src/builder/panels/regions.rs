@@ -309,14 +309,14 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui
-                .button("🧹  Clear hexes")
+                .button("🗑  Clear hexes")
                 .on_hover_text("Empty this region's painted cells (keeps the region)")
                 .clicked()
             {
                 let _ = state.update_region(&id, |r| r.hexes.clear());
             }
             if ui
-                .button("🖌  Paint on map  →")
+                .button("✏  Paint on map  →")
                 .on_hover_text("Switch to the map's region brush to paint this region's cells")
                 .clicked()
             {
@@ -530,7 +530,7 @@ fn show_paint_hint(ui: &mut Ui, state: &mut BuilderState) {
         ui.horizontal_wrapped(|ui| {
             let active = state.map_view.tool == MapTool::RegionPaint;
             if ui
-                .selectable_label(active, "🖌  Region brush")
+                .selectable_label(active, "✏  Region brush")
                 .on_hover_text("Turn on the map's region brush and jump to the map")
                 .clicked()
             {

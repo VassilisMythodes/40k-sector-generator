@@ -187,8 +187,8 @@ fn editor_body(ui: &mut egui::Ui, state: &mut BuilderState) {
             do_revert = true;
         }
         match &error_msg {
-            None => ui.colored_label(palette::success(), "✓ valid TOML"),
-            Some(_) => ui.colored_label(palette::danger(), "✗ parse error"),
+            None => ui.colored_label(palette::success(), "✔ valid TOML"),
+            Some(_) => ui.colored_label(palette::danger(), "✖ parse error"),
         };
     });
     if let Some(msg) = &error_msg {

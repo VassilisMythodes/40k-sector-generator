@@ -1058,7 +1058,7 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                 for (fid, _name) in &suggested {
                     let active = w.selected_factions.contains(fid);
                     let label = if active {
-                        format!("✓ {fid}")
+                        format!("✔ {fid}")
                     } else {
                         format!("+ {fid}")
                     };

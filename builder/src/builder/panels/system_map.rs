@@ -536,7 +536,7 @@ fn render_star_menu(ui: &mut egui::Ui, state: &mut BuilderState, system: SystemI
     }
 
     if has_star {
-        if ui.selectable_label(false, "✕ REMOVE STAR").clicked() {
+        if ui.selectable_label(false, "✖ REMOVE STAR").clicked() {
             close |= apply_system_menu_action(state, SystemMenuAction::RemoveStar { system });
         }
     } else if ui.selectable_label(false, "ADD STAR").clicked() {
@@ -616,7 +616,7 @@ fn render_world_menu(
             },
         );
     }
-    if ui.selectable_label(false, "✕ REMOVE WORLD").clicked() {
+    if ui.selectable_label(false, "✖ REMOVE WORLD").clicked() {
         close |= apply_system_menu_action(
             state,
             SystemMenuAction::RemoveWorld {

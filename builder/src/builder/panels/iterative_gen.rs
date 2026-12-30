@@ -14,7 +14,7 @@
 //! - a central **live preview** via the shared [`SectorView`] widget, fed from
 //!   `session.preview` (the partial [`GeneratedSector`] produced by
 //!   [`sectorforge::generate_prefix`]); and
-//! - a bottom **action bar**: 🎲 re-roll · ◀ back · ▶ next · ✓ commit · ✕ cancel.
+//! - a bottom **action bar**: 🎲 re-roll · ◀ back · ▶ next · ✔ commit · ✖ cancel.
 //!
 //! # Where the randomness comes from (invariant #1)
 //!
@@ -177,7 +177,7 @@ fn show_step_rail(ui: &mut Ui, state: &mut BuilderState) {
         let mark = if is_current {
             "▶"
         } else if is_done {
-            "✓"
+            "✔"
         } else {
             "○"
         };
@@ -709,7 +709,7 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
             picker.open = !picker.open;
         }
         if ui
-            .button("✎  Custom faction")
+            .button("✏  Custom faction")
             .on_hover_text("Add a blank faction and fill in its fields yourself")
             .clicked()
         {
@@ -769,7 +769,7 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
                             if ui
-                                .button("⧉  Duplicate")
+                                .button("🗐  Duplicate")
                                 .on_hover_text("Copy this faction with a new id")
                                 .clicked()
                             {
@@ -1005,7 +1005,7 @@ fn faction_palette_picker(
                     .hint_text("filter by name / id / type…")
                     .desired_width(180.0),
             );
-            if !picker.search.is_empty() && ui.button("✕").on_hover_text("Clear filter").clicked()
+            if !picker.search.is_empty() && ui.button("✖").on_hover_text("Clear filter").clicked()
             {
                 picker.search.clear();
             }
@@ -1068,7 +1068,7 @@ fn faction_palette_picker(
                                         |ui| {
                                             for &i in rows {
                                                 if ui
-                                                    .button(format!("＋ {}", palette[i].name))
+                                                    .button(format!("➕ {}", palette[i].name))
                                                     .on_hover_text(format!(
                                                         "id: {} · type: {}",
                                                         palette[i].id, palette[i].kind
@@ -1097,7 +1097,7 @@ fn faction_palette_picker(
                         shown += 1;
                         if ui
                             .button(format!(
-                                "＋ {} › {} › {}",
+                                "➕ {} › {} › {}",
                                 f.top_faction_name(),
                                 f.subfaction_name(),
                                 f.name
@@ -1441,7 +1441,7 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
 
             ui.separator();
 
-            // ✓ Commit — Phase C1 new-project commit: runs the full sector,
+            // ✔ Commit — Phase C1 new-project commit: runs the full sector,
             // writes a new project, and reopens it (a session boundary).
             let commit_hint = if has_dest {
                 "Run the full sector and save it as a new project"
@@ -1449,7 +1449,7 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
                 "Choose a destination folder, run the full sector, and save it as a new project"
             };
             if ui
-                .add_enabled(!running, egui::Button::new("✓  Commit…"))
+                .add_enabled(!running, egui::Button::new("✔  Commit…"))
                 .on_hover_text(commit_hint)
                 .clicked()
             {
@@ -1457,7 +1457,7 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
             }
 
             if ui
-                .button("✕  Cancel")
+                .button("✖  Cancel")
                 .on_hover_text("Discard the in-progress wizard")
                 .clicked()
             {
@@ -1484,7 +1484,7 @@ fn cancel(state: &mut BuilderState) {
     state.feedback.last_command_error = None;
 }
 
-/// ✓ Commit — **Phase C1 new-project commit.**
+/// ✔ Commit — **Phase C1 new-project commit.**
 ///
 /// On commit the wizard materialises a brand-new project:
 /// 1. ensure a destination folder is chosen (rfd picker, mirroring the random

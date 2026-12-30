@@ -429,7 +429,7 @@ fn show_save_load_row(ui: &mut Ui, state: &mut BuilderState) {
         }
     });
     if let Some(msg) = &state.theme_panel.status {
-        let col = if msg.starts_with('✓') {
+        let col = if msg.starts_with('✔') {
             Color32::from_rgb(120, 200, 130)
         } else {
             Color32::from_rgb(230, 110, 110)
@@ -453,21 +453,21 @@ fn save_theme_to_disk(state: &mut BuilderState) {
     let text = match toml::to_string_pretty(&file) {
         Ok(t) => t,
         Err(e) => {
-            state.theme_panel.status = Some(format!("✗ Could not serialise theme: {e}"));
+            state.theme_panel.status = Some(format!("✖ Could not serialise theme: {e}"));
             return;
         }
     };
     let dir = root.join("data").join("map_themes");
     if let Err(e) = sectorforge::fs::create_dir_all(&dir) {
-        state.theme_panel.status = Some(format!("✗ Could not create folder: {e}"));
+        state.theme_panel.status = Some(format!("✖ Could not create folder: {e}"));
         return;
     }
     let path = dir.join(format!("{name}.toml"));
     match crate::builder::project_io::atomic_write(&path, text.as_bytes()) {
         Ok(()) => {
-            state.theme_panel.status = Some(format!("✓ Saved data/map_themes/{name}.toml"));
+            state.theme_panel.status = Some(format!("✔ Saved data/map_themes/{name}.toml"));
         }
-        Err(e) => state.theme_panel.status = Some(format!("✗ Could not write file: {e}")),
+        Err(e) => state.theme_panel.status = Some(format!("✖ Could not write file: {e}")),
     }
 }
 
@@ -483,7 +483,7 @@ fn load_theme_from_disk(state: &mut BuilderState) {
     let text = match sectorforge::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => {
-            state.theme_panel.status = Some(format!("✗ Could not read file: {e}"));
+            state.theme_panel.status = Some(format!("✖ Could not read file: {e}"));
             return;
         }
     };
@@ -491,9 +491,9 @@ fn load_theme_from_disk(state: &mut BuilderState) {
         Ok(cfg) => {
             state.config.outputs.bitmap.theme = cfg;
             mark_theme_dirty(state);
-            state.theme_panel.status = Some(format!("✓ Loaded data/map_themes/{name}.toml"));
+            state.theme_panel.status = Some(format!("✔ Loaded data/map_themes/{name}.toml"));
         }
-        Err(e) => state.theme_panel.status = Some(format!("✗ Could not parse theme: {e}")),
+        Err(e) => state.theme_panel.status = Some(format!("✖ Could not parse theme: {e}")),
     }
 }
 

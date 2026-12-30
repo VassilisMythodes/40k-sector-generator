@@ -118,7 +118,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             // project's config as its baseline and rolls fresh generation knobs
             // from a freshly-minted seed at the default Medium (square) size.
             if ui
-                .button("🧭  Iterative sector…")
+                .button("🗺  Iterative sector…")
                 .on_hover_text(
                     "Build a random sector one step at a time — tune and re-roll each stage \
                      (size, placement, regions, contents, factions, routes), then commit",

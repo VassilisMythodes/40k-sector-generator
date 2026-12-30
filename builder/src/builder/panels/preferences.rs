@@ -35,7 +35,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
                     if ui.button(path.as_str()).clicked() {
                         open_path = Some(path.clone());
                     }
-                    if ui.small_button("✕").clicked() {
+                    if ui.small_button("✖").clicked() {
                         remove_idx = Some(idx);
                     }
                 });

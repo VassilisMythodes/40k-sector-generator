@@ -258,7 +258,7 @@ fn show_native(ui: &mut egui::Ui, editor: &mut DataEditor) {
                             any_change = true;
                         }
 
-                        if ui.button("✕").on_hover_text("delete row").clicked() {
+                        if ui.button("✖").on_hover_text("delete row").clicked() {
                             delete_row = Some(idx);
                         }
                         ui.end_row();

@@ -526,9 +526,9 @@ fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
                 ui.separator();
                 for c in &cand.constraints {
                     let (mark, col) = if c.passed {
-                        ("✓", palette::success())
+                        ("✔", palette::success())
                     } else {
-                        ("✗", palette::danger())
+                        ("✖", palette::danger())
                     };
                     ui.label(
                         RichText::new(format!(

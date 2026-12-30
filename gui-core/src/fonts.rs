@@ -48,12 +48,11 @@ pub fn install(ctx: &egui::Context) {
         FontData::from_static(include_bytes!("../assets/fonts/mono.ttf")),
     );
 
-    // Body face = primary proportional (egui defaults remain as fallbacks).
-    fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "sf-body".to_owned());
+    // Body face = primary proportional (egui defaults remain as fallbacks). egui's monospace
+    // face comes last: only it has arrows and some of the other symbols on buttons.
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    proportional.insert(0, "sf-body".to_owned());
+    proportional.push("Hack".to_owned());
     // Mono face = primary monospace.
     fonts
         .families
@@ -68,4 +67,33 @@ pub fn install(ctx: &egui::Context) {
     );
 
     ctx.set_fonts(fonts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A symbol that no bundled font has is drawn as an empty box.
+    #[test]
+    fn every_symbol_in_the_programs_can_be_drawn() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let body = egui::FontId::proportional(15.0);
+        let mut todo: Vec<_> = ["src", "../builder/src", "../viewer/src"]
+            .map(std::path::PathBuf::from)
+            .into();
+        while let Some(path) = todo.pop() {
+            if path.is_dir() {
+                todo.extend(path.read_dir().unwrap().map(|entry| entry.unwrap().path()));
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let code = text.lines().filter(|l| !l.trim_start().starts_with("//"));
+            for c in code.flat_map(str::chars).filter(|c| *c >= '\u{2190}') {
+                let known = ctx.fonts(|fonts| fonts.has_glyph(&body, c));
+                assert!(known, "no font has {c} ({})", path.display());
+            }
+        }
+    }
 }

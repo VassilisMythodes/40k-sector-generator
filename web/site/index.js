@@ -1,5 +1,5 @@
 // The Generator page: the command-line program with a form for what most visitors want.
-import { download, exists, free, keep, load, make, work } from './app.js';
+import { download, exists, free, keep, load, make, store, work } from './app.js';
 import { markdown } from './markdown.js';
 
 const $ = id => document.getElementById(id);
@@ -147,7 +147,7 @@ async function generate() {
 
 /** Copies the sector from `/tmp` to where this browser keeps files. */
 async function keepCopy() {
-  if (copy) return true;
+  if (copy) return store(); // the first try may have failed
   const to = free(project.replace('/tmp/', '/Projects/'));
   for (const [path, record] of program.disk_records()) if (path === project || path.startsWith(project + '/')) program.disk_put(to + path.slice(project.length), record, true);
   copy = to;

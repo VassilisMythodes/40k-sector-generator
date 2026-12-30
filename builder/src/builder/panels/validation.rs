@@ -102,12 +102,12 @@ fn render_summary(ui: &mut egui::Ui, report: &ValidationReport, strict: bool) {
     let strict_fail = strict && !report.warnings.is_empty();
     ui.horizontal_wrapped(|ui| {
         if report.ok && !strict_fail {
-            ui.colored_label(palette::success(), "✓  All clear");
+            ui.colored_label(palette::success(), "✔  All clear");
         } else {
             let txt = if strict_fail && report.errors.is_empty() {
-                "✗  Warnings block (strict mode)"
+                "✖  Warnings block (strict mode)"
             } else {
-                "✗  Problems found"
+                "✖  Problems found"
             };
             ui.colored_label(palette::danger(), txt);
         }
