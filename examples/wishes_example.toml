@@ -1,0 +1,11 @@
+# What a seed search looks for. Use it with any project:
+#   sectorforge search --project examples/m42_project --wishes examples/wishes_example.toml
+
+[search]
+budget = 20
+report_top = 3
+
+[[constraints]]
+kind = "faction_share_min"
+faction_id = "imperial"
+min = 0.6

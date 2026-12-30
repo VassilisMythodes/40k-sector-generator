@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Sectorforge Viewer</title>
+<link rel="icon" href="dist/icon.png">
+<link rel="stylesheet" href="style.css">
+<body class="program">
+<header>
+  <nav><a href="./">Generator</a> <a href="builder.html">Builder</a> <a href="viewer.html">Viewer</a></nav>
+  <button type="button" id="open-files">Files</button>
+  <output id="note">Loading the viewer…</output>
+  <small>Unofficial fan project, not affiliated with or endorsed by Games Workshop. <a href="dist/licences.txt">Licences</a></small>
+</header>
+<main><canvas tabindex="0" aria-label="The viewer. Screen readers cannot read it. The Generator page has the same reports as text."></canvas></main>
+<noscript>This page needs JavaScript.</noscript>
+<script type="module">
+  import { startApp } from './app.js';
+  startApp('viewer');
+</script>
+</body>
+</html>
