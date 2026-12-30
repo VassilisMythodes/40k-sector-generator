@@ -147,11 +147,13 @@ fn duplicate_child_slot_is_rejected() {
 
 #[test]
 fn a_child_id_cannot_leave_the_folder() {
-    let mut file = base_file("seg-test", "Test Segmentum", "stitch-test");
-    file.children[0].id = "../../other/out".into();
-    let (_tmp, out) = tempdir_utf8();
-    let err = sectorforge::compose_segmentum(&file, &Utf8PathBuf::from("."), &out).unwrap_err();
-    assert!(err.to_string().contains("escapes"), "{err}");
+    for id in ["../../other/out", "/other/out", "..\\..\\other\\out"] {
+        let mut file = base_file("seg-test", "Test Segmentum", "stitch-test");
+        file.children[0].id = id.into();
+        let (_tmp, out) = tempdir_utf8();
+        let err = sectorforge::compose_segmentum(&file, &Utf8PathBuf::from("."), &out).unwrap_err();
+        assert!(err.to_string().contains("escapes"), "{id}: {err}");
+    }
 }
 
 #[test]

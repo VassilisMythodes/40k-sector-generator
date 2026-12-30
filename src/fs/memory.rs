@@ -48,7 +48,8 @@ fn disk() -> MutexGuard<'static, Disk> {
 fn key(path: &Path) -> io::Result<String> {
     let text = path.to_str().ok_or(ErrorKind::InvalidInput)?;
     let mut parts = Vec::new();
-    for part in text.split('/') {
+    // Projects and commands from Windows also use `\`.
+    for part in text.split(['/', '\\']) {
         match part {
             "" | "." => {}
             ".." => drop(parts.pop()),
@@ -390,6 +391,11 @@ const END: u32 = 0x0605_4b50;
 const LOCAL_HEAD: usize = 30;
 const CENTRAL_HEAD: usize = 46;
 
+/// What the bytes from 128 up mean in names that are not UTF-8 (code page 437).
+const OLD_LETTERS: &str = "\
+    ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐\
+    └┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}";
+
 fn bad_zip(why: &str) -> Error {
     Error::new(ErrorKind::InvalidData, why)
 }
@@ -483,7 +489,11 @@ pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
         .ok_or_else(broken)?;
     let into = key(Path::new(into))?;
     let (count, mut at) = (u16_at(end + 10)?, u32_at(end + 16)?);
-    let mut files = Vec::new();
+    let letters: Vec<char> = (0..128)
+        .map(char::from)
+        .chain(OLD_LETTERS.chars())
+        .collect();
+    let (mut files, mut total) = (Vec::new(), 0usize);
     for _ in 0..count {
         if u32_at(at)? != CENTRAL as usize {
             return Err(broken()); // also a .zip above 4 GB, which has a different layout
@@ -494,8 +504,18 @@ pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
         let (method, crc) = (u16_at(at + 10)?, u32_at(at + 16)? as u32);
         let (packed_len, len) = (u32_at(at + 20)?, u32_at(at + 24)?);
         let (name_len, start) = (u16_at(at + 28)?, u32_at(at + 42)?);
+        // Without this, a small file that names the same data many times takes hours.
+        total = total.saturating_add(packed_len);
+        if total > bytes.len() {
+            return Err(broken());
+        }
+        let name = part(at + CENTRAL_HEAD, name_len)?;
+        let name = match std::str::from_utf8(name) {
+            Ok(name) => name.to_string(),
+            Err(_) => name.iter().map(|b| letters[usize::from(*b)]).collect(),
+        };
         // Some Windows programs write the wrong kind of slash.
-        let name = String::from_utf8_lossy(part(at + CENTRAL_HEAD, name_len)?).replace('\\', "/");
+        let name = name.replace('\\', "/");
         at += CENTRAL_HEAD + name_len + u16_at(at + 30)? + u16_at(at + 32)?;
         if name.starts_with("__MACOSX/") {
             continue;
@@ -554,6 +574,7 @@ mod tests {
         assert_eq!(read("/std/none").unwrap_err().kind(), ErrorKind::NotFound);
         write("/std/a/./b/../one.txt", "one").unwrap();
         assert_eq!(read_to_string("std/a/one.txt").unwrap(), "one");
+        assert_eq!(read_to_string("std\\a\\one.txt").unwrap(), "one");
         assert!(metadata("/std/a").unwrap().is_dir());
         assert_eq!(metadata("/std/a/one.txt").unwrap().len(), 3);
         create_dir_all("/std/a/empty").unwrap();
@@ -661,5 +682,38 @@ mod tests {
         }
         assert!(unzip(&bytes, "/escape/in").is_err());
         assert!(metadata("/escape/evil.txt").is_err());
+    }
+
+    #[test]
+    fn old_names_in_a_zip_stay_different() {
+        write("/old/a/1.txt", "one").unwrap();
+        write("/old/a/2.txt", "two").unwrap();
+        let mut bytes = zip("/old/a").unwrap();
+        for (digit, letter) in [(b"/1", 0x8e), (b"/2", 0x99)] {
+            while let Some(at) = bytes.windows(2).position(|w| w == digit) {
+                bytes[at + 1] = letter;
+            }
+        }
+        unzip(&bytes, "/old/b").unwrap();
+        assert_eq!(read_to_string("/old/b/Ä.txt").unwrap(), "one");
+        assert_eq!(read_to_string("/old/b/Ö.txt").unwrap(), "two");
+        assert_eq!(OLD_LETTERS.chars().count(), 128);
+    }
+
+    #[test]
+    fn a_zip_cannot_name_the_same_data_many_times() {
+        let text: String = (0..2000).map(|n| n.to_string()).collect();
+        write("/many/a.txt", text).unwrap();
+        let bytes = zip("/many").unwrap();
+        let at = bytes
+            .windows(4)
+            .position(|w| w == CENTRAL.to_le_bytes())
+            .unwrap();
+        let (data, rest) = bytes.split_at(at);
+        let (names, end) = rest.split_at(rest.len() - 22);
+        let mut end = end.to_vec();
+        end[10] *= 3;
+        let bad = [data, names, names, names, &end].concat();
+        assert!(unzip(&bad, "/many2").is_err());
     }
 }

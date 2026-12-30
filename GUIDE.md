@@ -4503,7 +4503,11 @@ versions of the page. Three folders have a meaning:
 
 **Jobs.** A worker shares no memory with its page. It gets the compiled program, a copy
 of all files and the job as JSON. It sends back its progress and at the end the result
-and the files that changed. Cancelling ends the worker at once.
+and the files that changed. Cancelling ends the worker at once. The page loads the
+scripts of the worker once, when it opens, so that jobs still run without a connection
+and after a new version was published. Each `.wasm` carries its own script (section
+`glue`, see [web/build.mjs](web/build.mjs)), because for some minutes after an update
+GitHub can answer with files of two versions.
 
 ### 15.2 Rules that keep the page working
 
@@ -4517,7 +4521,8 @@ runs it.
   `fs::is_file` instead of the methods of `Path`.
 - **Pass an id through `export::file_stem` before it becomes a file name**, and through
   `export::sanitize_dir_name` before it becomes a folder. Visitors open projects that
-  strangers made, and an id such as `../other` must not reach another project.
+  strangers made, and an id such as `../other` must not reach another project. The file
+  tree takes `\` for `/`, so that projects from Windows open.
 - **Measure lengths for exported files with `render_core::geom::length`**, not with
   `f32::hypot`, which each platform rounds in its own way.
 - **Use `web_time` instead of `std::time`** for the clock.

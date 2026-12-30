@@ -15,7 +15,14 @@ const run = (command, ...args) => execFileSync(command, args, { encoding: 'utf8'
 
 run('cargo', 'build', '--profile', profile, '--bins', ...forPage);
 fs.mkdirSync(dist, { recursive: true });
-for (const name of programs) run('wasm-bindgen', '--target', 'web', '--no-typescript', '--out-dir', dist, `${target}/wasm32-unknown-unknown/${profile}/${name}.wasm`);
+const leb = n => n < 128 ? [n] : [n & 127 | 128, ...leb(n >>> 7)]; // how a .wasm writes a length
+for (const name of programs) {
+  run('wasm-bindgen', '--target', 'web', '--no-typescript', '--out-dir', dist, `${target}/wasm32-unknown-unknown/${profile}/${name}.wasm`);
+  // Each program carries its script, because for some minutes after an update GitHub can answer with
+  // files of two versions, and those do not work together.
+  const glue = Buffer.concat([Buffer.from('\x04glue'), fs.readFileSync(`${dist}/${name}.js`)]);
+  fs.appendFileSync(`${dist}/${name}_bg.wasm`, Buffer.concat([Buffer.from([0, ...leb(glue.length)]), glue]));
+}
 fs.copyFileSync('gui-core/assets/app_icon.png', `${dist}/icon.png`);
 
 // The presets and examples are the disk that every visitor starts with. Only files that git knows
@@ -42,6 +49,7 @@ for (const line of [...new Set(packages.split('\n'))].sort()) {
 }
 const std = path.join(run('rustc', '--print', 'sysroot').trim(), 'share/doc/rust/COPYRIGHT-library.html');
 const plain = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&amp;': '&' };
-licences.push('=== Fonts', ...texts('gui-core/assets/fonts'), '=== Rust standard library',
+licences.push('=== egui, eframe, epaint, ecolor, emath and egui_glow', ...texts('gui-core/assets'),
+  '=== Fonts', ...texts('gui-core/assets/fonts'), '=== Rust standard library',
   fs.readFileSync(std, 'utf8').replace(/<[^>]*>/g, '').replace(/&(lt|gt|quot|#39|amp);/g, mark => plain[mark]));
 fs.writeFileSync(`${dist}/licences.txt`, licences.join('\n\n'));

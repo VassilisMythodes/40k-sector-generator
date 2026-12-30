@@ -392,7 +392,7 @@ pub fn load_segmentum_json(
     })?;
     // Each id is the name of a folder that programs read and save in.
     for child in &segmentum.children {
-        input::check_inside(&child.id)?;
+        input::check_inside(p.as_str(), &child.id)?;
     }
     Ok(segmentum)
 }

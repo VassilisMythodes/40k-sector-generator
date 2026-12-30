@@ -1,6 +1,7 @@
 // node web/parity.mjs <desktop program>
 // Runs the same commands in the desktop program and in the page's build of it (web/build.mjs), and
 // fails unless both print the same text, end with the same exit code and write the same files.
+// A command that has to fail begins with `!`.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,7 +25,7 @@ random --size large --baseline embattled-frontier --seed parity --out large --li
 generate --project small --allow-warnings --formats png --theme print_mono --heatmap threat --out pictures
 generate --project small --allow-warnings --no-faction-fill --exclude png --out plain
 generate --project examples/big_sparse_test --allow-warnings
-generate --project small --constraints examples/wishes_example.toml --allow-warnings --light --out found
+generate --project examples/m42_project --constraints examples/wishes_example.toml --allow-warnings --light --out found
 generate-system --project small --seed one --index 7 --coord-q=-2 --coord-r=3 --markdown
 validate-sector --sector small/out/sector.json
 render-markdown --sector small/out/sector.json
@@ -32,6 +33,7 @@ render-markdown --sector small/out/sector.json --out small.md
 analyze --project small
 analyze --sector small/out/sector.json --out reports
 search --project small --wishes examples/wishes_example.toml --out reports
+search --project small --wishes examples/wishes_example.toml --base-seed 7 --budget 5 --json
 history --project small --out reports
 personae --project small --out reports
 hooks --project small --player --out reports
@@ -41,15 +43,17 @@ regions --project small --out reports
 economy --project small --out reports
 interestingness --project small --profile grim --out reports
 briefing --project small --preset public --out reports
+briefing --sector small/out/sector.json --preset public --observer imperial --min-confidence 40 --out seen
 missions --project small --out reports
 sites --project small --json
 diff --project small --ticks 5 --out reports
 diff --before small/out/sector.json --after sixteen/out/sector.json
+diff --before small/out/sector.json --after sixteen/out/sector.json --json --skip-worlds --skip-routes
 compose --segmentum examples/segmentum_example.toml --out segmentum
-random --width 81 --out too-large
-generate --project nowhere
-generate --project small --formats gif
-no-such-command
+!random --width 81 --out too-large
+!generate --project nowhere
+!generate --project small --formats gif
+!no-such-command
 `;
 
 const program = path.resolve(process.argv[2]);
@@ -79,9 +83,10 @@ const onDesktop = args => new Promise(done => {
 
 let differences = 0, files = 0;
 for (const line of COMMANDS.trim().split('\n')) {
-  const args = line.split(' '), waiting = onDesktop(args);
+  const fails = line.startsWith('!'), args = line.slice(+fails).split(' '), waiting = onDesktop(args);
   text = { out: '', log: '' };
   const code = web.run(args), desktop = await waiting, wrong = [];
+  if (!!code !== fails) wrong.push(`exit code ${code}`);
   if (code !== desktop.code) wrong.push(`exit code ${code}, on the desktop ${desktop.code}`);
   if (text.out !== alike(desktop.out)) wrong.push('the text is different');
   if (withoutTimes(text.log) !== withoutTimes(desktop.log)) wrong.push(`the log is different:\n${text.log}\n--- desktop\n${desktop.log}`);
@@ -98,6 +103,8 @@ for (const line of COMMANDS.trim().split('\n')) {
 }
 const paths = new Set(JSON.parse(web.disk_list()).map(entry => entry.path));
 for (const file of fs.readdirSync(disk, { recursive: true })) if (!paths.has('/' + file.replaceAll('\\', '/'))) { differences++; console.log(`only on the desktop: ${file}`); }
+web.disk_unzip(web.disk_zip('/small'), '/again');
+for (const path of paths) if (path.startsWith('/small/') && fs.statSync(disk + path).isFile() && !fs.readFileSync(disk + path).equals(Buffer.from(web.disk_read(path.replace('small', 'again'))))) { differences++; console.log(`changed by the .zip: ${path}`); }
 fs.rmSync(disk, { recursive: true });
 console.log(differences ? `${differences} differences` : `Web and desktop agree: ${files} files compared.`);
 process.exit(differences ? 1 : 0);

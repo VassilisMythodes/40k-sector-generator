@@ -41,7 +41,8 @@ export async function load(name) {
   const address = file => `dist/${name}${file}?v=${site.version}`;
   // Jobs start later, maybe without a connection or after a new version was published.
   const own = async path => URL.createObjectURL(await (await get(path, { cache: 'no-cache' })).blob());
-  [helper, glue, engine] = await Promise.all([own('worker.js'), own(address('.js')), WebAssembly.compileStreaming(get(address('_bg.wasm')))]);
+  [helper, engine] = await Promise.all([own('worker.js'), WebAssembly.compileStreaming(get(address('_bg.wasm')))]);
+  glue = URL.createObjectURL(new Blob(WebAssembly.Module.customSections(engine, 'glue'), { type: 'text/javascript' })); // see build.mjs
   program = await import(glue);
   await program.default({ module_or_path: engine });
   included = site.files;
@@ -54,7 +55,7 @@ export async function load(name) {
     // The programs look for changed data files, but not for a changed sector.
     if (!shown || ![...data.keys()].some(path => path.endsWith('.json') && (path === shown || path.startsWith(shown + '/')))) return;
     const outdated = shown;
-    warned = path => path.startsWith(outdated);
+    warned = path => shown !== outdated || path.startsWith(outdated);
     note('Another tab changed or deleted the sector that is open here. Reload this page to see that, or save to keep the sector that you see.');
   };
   openButton.disabled = false;
@@ -96,7 +97,7 @@ export async function startApp(name) {
 
 let others = { postMessage() {} };
 try { others = new BroadcastChannel(STORE); } catch {} // Firefox, when the visitor blocks all site data
-let database;
+let database; // `undefined` when it could not be read, `null` after the browser closed it
 
 const finished = work => new Promise((done, failed) => {
   work.onsuccess = work.oncomplete = () => done(work.result);
@@ -111,7 +112,7 @@ async function connect() {
   database = await finished(open);
   // Some browsers do this to a page in the background, and all when the visitor clears the storage.
   database.onclose = () => {
-    database = undefined;
+    database = null;
     for (const [path, record] of program.disk_records()) if (kept.has(path) && !unsent.has(path)) unsent.set(path, record);
   };
 }
@@ -123,6 +124,7 @@ async function stored() {
     const [paths, records] = await Promise.all([finished(files.getAllKeys()), finished(files.getAll())]);
     return paths.map((path, i) => [path, records[i]]);
   } catch (e) {
+    database = undefined;
     note(`This browser does not let the page keep files (${reason(e)}). Download your work before you leave.`);
     return [];
   }
@@ -169,7 +171,8 @@ const workAtRisk = () => [...unsent.keys()].some(path => !path.includes('/.'));
 export async function store() {
   const batch = [...unsent];
   try {
-    if (!database) await connect();
+    if (database === null) await connect();
+    if (!database) throw Error('storage is switched off'); // writing could replace files that this page has not seen
     if (!persistent && batch.some(([path]) => path.startsWith('/Projects/'))) {
       persistent = true; // only once, because some browsers ask the visitor
       navigator.storage?.persist?.().catch(() => {});
@@ -286,6 +289,7 @@ globalThis.page = Object.fromEntries(Object.entries(page).map(([name, call]) => 
 let down = false;
 function crashed(why, heading = 'The program stopped') {
   if (down) return;
+  console.error(why); // web/check.mjs looks for it
   down = true;
   unsaved = false;
   const files = workAtRisk() ? [' ', make('button', { type: 'button', onclick: () => openFiles({}) }, 'Files')] : [];
@@ -341,6 +345,7 @@ function openFiles(question) {
   asked = question;
   filter.value = '';
   showFiles();
+  dialog.close(); // it may be open below the window of `crashed`
   dialog.showModal();
 }
 
@@ -432,7 +437,8 @@ function pick(props) {
 async function bringIn(files) {
   const places = new Map(), failed = []; // first part of the name to where it goes
   for (const file of files) {
-    const [first, ...rest] = (file.webkitRelativePath || file.name).split('/');
+    // The disk takes `\` for `/`, and outside Windows a stranger's file can have it in its name.
+    const [first, ...rest] = (file.webkitRelativePath || file.name).replaceAll('\\', '_').split('/');
     const zip = !rest.length && /\.zip$/i.test(first);
     // Files does not list names that begin with a dot, and `..` is another folder.
     const name = (zip ? first.slice(0, -4) : first).replace(/^[.\s]+/, '') || 'files';

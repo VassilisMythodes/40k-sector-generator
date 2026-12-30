@@ -72,8 +72,8 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
 
     // On a web page all projects lie side by side, and some come from strangers.
     if cfg!(target_arch = "wasm32") {
-        check_inside(&config.inputs.world_data_dir)?;
-        check_inside(&config.outputs.directory)?;
+        check_inside("sectorforge.toml", &config.inputs.world_data_dir)?;
+        check_inside("sectorforge.toml", &config.outputs.directory)?;
     }
 
     let mut digests: BTreeMap<String, String> = BTreeMap::new();
@@ -243,16 +243,20 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
     })
 }
 
-/// Refuses a path that leaves the folder of its project.
-pub(crate) fn check_inside(rel: &str) -> Result<(), SectorError> {
+/// Refuses a path in `file` that leaves the folder of its project.
+pub(crate) fn check_inside(file: &str, rel: &str) -> Result<(), SectorError> {
     use camino::Utf8Component::{CurDir, Normal};
     // Not `is_absolute`: it is false for `/x` on Windows and in a browser.
     let inside = |c| matches!(c, Normal(_) | CurDir);
-    if Utf8Path::new(rel).components().all(inside) {
+    // A web page takes `\` for `/`, but `components` there does not.
+    if Utf8Path::new(&rel.replace('\\', "/"))
+        .components()
+        .all(inside)
+    {
         return Ok(());
     }
     Err(SectorError::config_parse(
-        "input.rel",
+        file,
         format!("path escapes project root: {rel}"),
     ))
 }
@@ -262,7 +266,7 @@ fn read_relative(
     rel: &str,
     digests: &mut BTreeMap<String, String>,
 ) -> Result<String, SectorError> {
-    check_inside(rel)?;
+    check_inside("sectorforge.toml", rel)?;
     let abs = root.join(rel);
     let text = fs::read_to_string(&abs).map_err(|e| SectorError::io(abs.as_str(), e))?;
     digests.insert(rel.to_string(), blake3_of(&text));
