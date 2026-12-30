@@ -1,5 +1,7 @@
 //! Small egui helpers shared across editor panels.
 
+use std::ops::RangeInclusive;
+
 use egui::{Response, RichText, Ui};
 use sectorforge::ids::{SystemId, WorldId};
 
@@ -66,8 +68,48 @@ pub(crate) fn combo_kv(
     changed
 }
 
+/// Draws `window` and presses its `n`th button, counted with the Tab key.
+#[cfg(test)]
+pub(crate) fn press(n: usize, mut window: impl FnMut(&egui::Context)) {
+    let ctx = egui::Context::default();
+    for frame in 0..=n {
+        let tab = frame < n;
+        let event = egui::Event::Key {
+            key: if tab {
+                egui::Key::Tab
+            } else {
+                egui::Key::Space
+            },
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let input = egui::RawInput {
+            events: vec![event],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, &mut window);
+    }
+}
+
 pub(crate) fn text_field(ui: &mut Ui, value: &mut String, hint: &str) -> Response {
     ui.add(egui::TextEdit::singleline(value).hint_text(hint))
+}
+
+/// Returns true if the user changed `value`. Only then it is pulled into `range`.
+pub(crate) fn number_field<N: egui::emath::Numeric + Ord>(
+    ui: &mut Ui,
+    value: &mut N,
+    range: RangeInclusive<N>,
+) -> bool {
+    let (min, max) = range.into_inner();
+    let field = egui::DragValue::new(value).range(min..=max);
+    let changed = ui.add(field.clamp_existing_to_range(false)).changed();
+    if changed {
+        *value = (*value).clamp(min, max);
+    }
+    changed
 }
 
 /// Text-edit + dropdown helpers that operate on the strongly-typed ID

@@ -433,6 +433,51 @@ mod tests {
         );
     }
 
+    /// The first edit after an undo or a redo counts from what that left, so
+    /// one undo takes back this edit and nothing else.
+    #[test]
+    fn an_edit_after_undo_or_redo_starts_from_there() {
+        fn edit(state: &mut BuilderState, change: fn(&mut EconomyConfig)) {
+            state.begin_catalog_session();
+            change(state.data_catalogs.economy.as_mut().unwrap());
+            state.note_catalog_edit();
+        }
+        fn settle(state: &mut BuilderState) {
+            state.begin_catalog_session();
+            state.begin_catalog_session();
+        }
+        fn flags(state: &BuilderState) -> (bool, bool) {
+            let c = state.data_catalogs.economy.as_ref().unwrap();
+            (c.enabled, c.feed_stability)
+        }
+        let mut state = blank();
+        state.data_catalogs.economy = Some(EconomyConfig::default());
+        assert_eq!(flags(&state), (false, false));
+
+        edit(&mut state, |c| c.enabled = true);
+        settle(&mut state);
+        state.undo().unwrap();
+        edit(&mut state, |c| c.feed_stability = true);
+        settle(&mut state);
+        state.undo().unwrap();
+        assert_eq!(flags(&state), (false, false), "edit after an undo");
+
+        edit(&mut state, |c| c.enabled = true);
+        settle(&mut state);
+        state.undo().unwrap();
+        state.begin_catalog_session(); // the panel draws once in between
+        state.redo().unwrap();
+        edit(&mut state, |c| c.feed_stability = true);
+        settle(&mut state);
+        state.undo().unwrap();
+        assert_eq!(flags(&state), (true, false), "edit after a redo");
+
+        // An edit that has not settled yet is the one that undo takes back.
+        edit(&mut state, |c| c.feed_stability = true);
+        state.undo().unwrap();
+        assert_eq!(flags(&state), (true, false), "edit in progress");
+    }
+
     /// A no-op edit (closure changes nothing) pushes **no** undo entry, so the
     /// stack is never polluted by `ensure_*`-style idempotent passes.
     #[test]

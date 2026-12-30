@@ -6,7 +6,7 @@ use sectorforge::sector_model::{RouteStability, RouteType};
 
 use super::enums::{ROUTE_STABILITIES, ROUTE_TYPES};
 use super::state::{EditorState, RouteEndpoint};
-use super::ui_helpers::{combo_kv, combo_kv_id, dim, label, section};
+use super::ui_helpers::{combo_kv, combo_kv_id, dim, label, number_field, section};
 use sectorforge::ids::SystemId;
 
 pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
@@ -89,11 +89,7 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
                 }
             }
             label(ui, "DIST");
-            let mut d = route.distance as i32;
-            if ui.add(egui::DragValue::new(&mut d).range(0..=99)).changed() {
-                route.distance = d.max(0) as u32;
-                dirty = true;
-            }
+            dirty |= number_field(ui, &mut route.distance, 0..=99);
             if ui.small_button(RichText::new("x")).clicked() {
                 remove_idx = Some(i);
             }

@@ -23,7 +23,7 @@ use sectorforge::random_sector::{self, SectorSize, MAX_CUSTOM_DIM};
 use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
-use crate::builder::project_io::open_project;
+use crate::builder::project_io::{free_folder, open_project};
 use crate::builder::random_run::RandomJobResult;
 use crate::builder::{BuilderState, ModalKind};
 
@@ -209,7 +209,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     ui.horizontal(|ui| {
         if ui
             .button(dialogs::CREATE_LABEL)
-            .on_hover_text("Pick a parent folder, then roll and save the new sector there")
+            .on_hover_text("Roll the sector, save it in a new folder and open it")
             .clicked()
         {
             if let Some(parent) = dialogs::new_project_parent("Random sector parent folder") {
@@ -218,7 +218,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
                 } else {
                     seed.trim().to_string()
                 };
-                let dest = parent.join(format!("random-{}", random_sector::dir_slug(&seed_val)));
+                let name = format!("random-{}", random_sector::dir_slug(&seed_val));
+                let dest = free_folder(&parent, &name);
                 let sector_size = resolve_size(&size, custom_w, custom_h);
                 // Off-thread: the popup animates while the worker runs; the
                 // host reopens `dest` once the job lands (RANDOM.md §7.4).

@@ -710,6 +710,39 @@ fn ld2_snapshot_revert_invalidates_all_derived() {
     );
 }
 
+/// A revert leaves the lookup index and the overlays that `sector.json` stores
+/// up to date, as undo and redo do.
+#[test]
+fn snapshot_revert_refreshes_index_and_stored_overlays() {
+    let mut s = seeded();
+    s.recompute_economy();
+    s.recompute_relations();
+    s.recompute_chronicle();
+    s.snapshot("base");
+    let (first, second) = (
+        s.sector.systems[0].id.clone(),
+        s.sector.systems[1].id.clone(),
+    );
+    s.run(BuilderCommand::RemoveSystem {
+        id: first,
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(s.index.systems[&second], 0);
+
+    assert!(s.revert_to_snapshot("base"));
+
+    assert_eq!(s.index.systems[&second], 1);
+    for kind in [
+        DerivationKind::Economy,
+        DerivationKind::Relations,
+        DerivationKind::History,
+    ] {
+        assert!(!s.derivations.is_stale(kind), "{kind:?}");
+    }
+}
+
 // ── §E-S3: edit_world / edit_system clone-mutate-dispatch helpers ─────────
 
 /// The helper clones the target, runs the closure, and commits one
@@ -1486,6 +1519,26 @@ fn recompute_chronicle_undoable_is_one_command_and_preserves_manual() {
             .any(|e| e.id == "manual-1" && e.manual),
         "redo re-applies, manual event present again"
     );
+}
+
+/// An edited event replaces the generated one with the same id.
+#[test]
+fn regenerating_keeps_one_event_per_id() {
+    let mut s = seeded();
+    s.recompute_chronicle();
+    let ids = |s: &BuilderState| -> Vec<_> {
+        let events = &s.sector.chronicle.events;
+        events.iter().map(|e| e.id.clone()).collect()
+    };
+    let before = ids(&s);
+    let edited = &mut s.sector.chronicle.events[0];
+    edited.manual = true;
+    edited.summary = "mine".into();
+
+    s.recompute_chronicle_undoable().unwrap();
+
+    assert_eq!(ids(&s), before);
+    assert_eq!(s.sector.chronicle.events[0].summary, "mine");
 }
 
 /// Gap 209 (M) — `revalidate_now` D10 skip reason. Without a worlds catalog the
@@ -2497,6 +2550,41 @@ mod iterative_gen_session {
             !dest.as_std_path().exists(),
             "no project tree on a failed commit"
         );
+    }
+
+    #[test]
+    fn the_commit_popup_finishes_on_every_tab() {
+        let example =
+            camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/m42_project");
+        let mut state = crate::builder::open_project(&example).unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+        std::fs::write(root.join("file"), "").unwrap();
+        state.iterative_gen = Some(new_session(8));
+        let ctx = egui::Context::default();
+        let commit_to = |state: &mut BuilderState, dest: &str| {
+            state.iterative_gen.as_mut().unwrap().dest = Some(root.join(dest));
+            state.commit_new_project(&ctx).unwrap();
+            assert!(state.feedback.modal.is_some());
+            state.active_tab = BuilderTab::Map;
+            while state.feedback.modal.is_some() {
+                std::thread::sleep(Duration::from_millis(5));
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        crate::builder::panels::iterative_gen::show_committing(ui, state);
+                    });
+                });
+            }
+        };
+
+        // Nothing can be written below a file: the wizard stays, with its folder.
+        commit_to(&mut state, "file/project");
+        assert!(state.feedback.last_command_error.is_some());
+        let session = state.iterative_gen.as_ref().unwrap();
+        assert_eq!(session.dest, Some(root.join("file/project")));
+
+        commit_to(&mut state, "project");
+        assert_eq!(state.project_path, Some(root.join("project")));
     }
 
     #[test]

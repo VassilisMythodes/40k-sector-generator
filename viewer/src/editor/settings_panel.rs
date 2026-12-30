@@ -2,8 +2,10 @@
 
 use egui::Ui;
 
+use sectorforge::random_sector::MAX_CUSTOM_DIM;
+
 use super::state::EditorState;
-use super::ui_helpers::{dim, label, section, text_field};
+use super::ui_helpers::{dim, label, number_field, section, text_field};
 
 pub(crate) fn show_settings(ui: &mut Ui, state: &mut EditorState) {
     let Some(sector) = state.sector.as_mut() else {
@@ -40,16 +42,16 @@ pub(crate) fn show_settings(ui: &mut Ui, state: &mut EditorState) {
     });
     ui.horizontal(|ui| {
         label(ui, "WIDTH");
-        let w_res = ui.add(egui::DragValue::new(&mut sector.width).range(1..=64));
+        let width_changed = number_field(ui, &mut sector.width, 1..=MAX_CUSTOM_DIM);
         label(ui, "HEIGHT");
-        let h_res = ui.add(egui::DragValue::new(&mut sector.height).range(1..=64));
+        let height_changed = number_field(ui, &mut sector.height, 1..=MAX_CUSTOM_DIM);
 
         // Geometry invariant: sectors must be square. Mirror width <-> height
         // unconditionally so the viewer cannot construct a non-square sector.
-        if w_res.changed() {
+        if width_changed {
             sector.height = sector.width;
             dirty = true;
-        } else if h_res.changed() {
+        } else if height_changed {
             sector.width = sector.height;
             dirty = true;
         }
@@ -108,5 +110,46 @@ pub(crate) fn show_settings(ui: &mut Ui, state: &mut EditorState) {
 
     if dirty {
         state.mark_dirty();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::state::Selection;
+    use super::*;
+    use sectorforge::sector_model::{empty_route, empty_sector, empty_world, HexCoord, SystemKind};
+
+    #[test]
+    fn showing_the_panels_changes_nothing() {
+        let mut sector = empty_sector("huge", "Huge", "s", 80, 80);
+        let corner = HexCoord { q: 79, r: 79 };
+        let system = sector.add_system_full(corner, "Far", SystemKind::Star, None);
+        let system_id = system.unwrap();
+        let mut world = empty_world(1, 1, "World".into());
+        world.orbit = 120;
+        sector.systems[0].worlds.push(world);
+        let mut route = empty_route(system_id.clone(), system_id.clone());
+        route.distance = 150;
+        sector.routes.push(route);
+        let before = serde_json::to_string(&sector).unwrap();
+
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        egui::__run_test_ctx(|ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                show_settings(ui, &mut state);
+                super::super::show_routes(ui, &mut state);
+                state.selection = Selection::System(system_id.clone());
+                super::super::show_system_inspector(ui, &mut state);
+                state.selection = Selection::World {
+                    system_id: system_id.clone(),
+                    world_index: 1,
+                };
+                super::super::show_world_inspector(ui, &mut state);
+            });
+        });
+
+        assert!(!state.dirty);
+        assert!(serde_json::to_string(&state.sector).unwrap() == before);
     }
 }

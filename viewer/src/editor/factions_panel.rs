@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use egui::{RichText, Ui};
 
-use sectorforge::sector_model::empty_faction;
+use sectorforge::sector_model::{empty_faction, GeneratedSector};
 
 use super::state::{EditorState, FactionSort};
 use super::ui_helpers::{
@@ -259,7 +259,7 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
 
     if let Some(i) = remove {
         let id = sector.factions[i].id.clone();
-        sector.factions.remove(i);
+        remove_faction(sector, i);
         state.faction_pinned.remove(&id);
         dirty = true;
     }
@@ -279,6 +279,43 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
 
     if dirty {
         state.mark_dirty();
+    }
+}
+
+/// Removes a faction and what the systems and worlds say about it.
+fn remove_faction(sector: &mut GeneratedSector, index: usize) {
+    let id = sector.factions.remove(index).id;
+    if sector.factions.iter().any(|f| f.id == id) {
+        return; // another faction was given the same id
+    }
+    for sys in &mut sector.systems {
+        sys.primary_factions.retain(|f| *f != id);
+        let control = &mut sys.control;
+        control.top_factions.retain(|f| f.faction_id != id);
+        for role in [
+            &mut control.dominant,
+            &mut control.sovereign,
+            &mut control.orbital_controller,
+            &mut control.economic_hegemon,
+            &mut control.hidden_master,
+        ] {
+            role.take_if(|f| *f == id);
+        }
+        for world in &mut sys.worlds {
+            world.factions.retain(|f| f.faction_id != id);
+            world.claims.retain(|c| c.faction_id != id);
+            let control = &mut world.control;
+            for role in [
+                &mut control.dominant,
+                &mut control.sovereign,
+                &mut control.occupier,
+                &mut control.economic_hegemon,
+                &mut control.popular_authority,
+                &mut control.hidden_master,
+            ] {
+                role.take_if(|f| *f == id);
+            }
+        }
     }
 }
 
@@ -303,4 +340,21 @@ fn filter_combo<'a, I: IntoIterator<Item = &'a String>>(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_faction_leaves_a_valid_sector() {
+        let project = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/m42_project");
+        let input = sectorforge::load_project(project).unwrap();
+        let mut sector = sectorforge::generate_sector(input).unwrap();
+        while !sector.factions.is_empty() {
+            remove_faction(&mut sector, 0);
+            let report = sectorforge::validate_sector(&sector);
+            assert!(report.ok, "{:?}", report.violations);
+        }
+    }
 }

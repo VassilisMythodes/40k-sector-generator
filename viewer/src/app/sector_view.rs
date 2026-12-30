@@ -3,9 +3,9 @@ use egui::{RichText, ScrollArea, SidePanel, TopBottomPanel, Ui};
 use sectorforge::ids::SystemId;
 use sectorforge::sector_model::{GeneratedSector, GeneratedSystem};
 
-use super::{info_panel, palette, App, PendingExport, View};
+use super::{info_panel, palette, App, PendingExport, View, MAX_HEX_SIZE, MIN_HEX_SIZE};
 use crate::editor::state::SectorEditTool;
-use crate::sector_view::{SectorClick, SectorView};
+use crate::sector_view::{SectorClick, SectorGeom, SectorView};
 
 use crate::system_view::SystemSelection;
 
@@ -219,9 +219,8 @@ impl App {
                     }
                     ui.separator();
                     ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
-                    ui.add(
-                        egui::Slider::new(&mut self.sector_hex_size, 5.0..=250.0).show_value(false),
-                    );
+                    let sizes = MIN_HEX_SIZE..=MAX_HEX_SIZE;
+                    ui.add(egui::Slider::new(&mut self.sector_hex_size, sizes).show_value(false));
                     ui.separator();
                     ui.label(RichText::new("HEATMAP").color(palette::chrome_text_dim()));
                     crate::ui_kit::combo(
@@ -312,6 +311,17 @@ impl App {
         let heatmap = self.heatmap_cache.get_or_compute(sector, self.heatmap_mode);
 
         let (rect, response) = ui.allocate_at_least(ui.available_size(), egui::Sense::drag());
+
+        // Again until the area stays: the bars around it get their real size after a frame or two.
+        let fitting = self.fitted_area.take();
+        if fitting.is_some_and(|area| area != rect.size()) {
+            let map = SectorGeom::new(1.0, rect.min).map_size_px(sector.width, sector.height);
+            let fit = (rect.size() / map).min_elem();
+            self.sector_hex_size = fit.clamp(MIN_HEX_SIZE, MAX_HEX_SIZE);
+            self.sector_pan = egui::Vec2::ZERO;
+            self.fitted_area = Some(rect.size());
+            ui.ctx().request_repaint();
+        }
 
         super::update_map_navigation(
             ui,
@@ -614,6 +624,39 @@ mod tests {
         f.world_presence.push(world_id(1, 1));
         sector.factions.push(f);
         app
+    }
+
+    #[test]
+    fn zoom_to_fit_shows_the_whole_map() {
+        use crate::app::layout::{draw_main_view, draw_top_bar};
+        use egui::{panel::PanelState, Id, Pos2, Rect};
+
+        // In the narrow window the bar below the map gets a second line after the first frame.
+        let windows = [
+            (16, [1400.0, 812.0]),
+            (16, [900.0, 500.0]),
+            (80, [1366.0, 605.0]),
+        ];
+        for (side, window) in windows {
+            let mut app = App::new(empty_sector("t", "T", "s", side, side));
+            let ctx = egui::Context::default();
+            for _ in 0..5 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, window.into())),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    draw_top_bar(&mut app, ctx);
+                    draw_main_view(&mut app, ctx);
+                });
+            }
+            let bar = |id: &str| PanelState::load(&ctx, Id::new(id)).unwrap().rect;
+            let (top, right) = (bar("top_bar").bottom(), bar("info").left());
+            let area = egui::vec2(right, bar("sector_controls").top() - top);
+            let map = SectorGeom::new(app.sector_hex_size, Pos2::ZERO).map_size_px(side, side);
+            let filled = (map / area).max_elem();
+            assert!(filled > 0.99 && filled < 1.001, "{map} in {area}");
+        }
     }
 
     // ── Gap 218: remove_selected_system ─────────────────────────────────────

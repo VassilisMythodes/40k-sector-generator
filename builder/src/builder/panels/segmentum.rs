@@ -18,6 +18,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 use egui::{Color32, RichText, Ui};
 
+use sectorforge::export::sanitize_dir_name;
 use sectorforge::ids::SystemId;
 use sectorforge::sector_model::{RouteStability, RouteType};
 use sectorforge::segmentum::{BorderOrientation, ChildEntry, FactionMode, InterSectorLink};
@@ -106,6 +107,7 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) {
             state.segmentum.file = Some(SegmentumState::blank_file(&id, &title, &seed));
             state.segmentum.file_path = None;
             state.segmentum.composed = None;
+            state.segmentum.written = None;
             state.segmentum.error = None;
         }
 
@@ -159,6 +161,7 @@ fn load_toml(state: &mut BuilderState, path: Utf8PathBuf) {
         Ok(file) => {
             state.segmentum.file = Some(file);
             state.segmentum.composed = None;
+            state.segmentum.written = None;
             state.segmentum.error = Some(format!("loaded {path}"));
             state.segmentum.file_path = Some(path);
         }
@@ -170,10 +173,23 @@ fn load_composed_json(state: &mut BuilderState, path: &Utf8Path) {
     match sectorforge::load_segmentum_json(path) {
         Ok(seg) => {
             state.segmentum.composed = Some(seg);
+            state.segmentum.written = None;
             state.segmentum.error = Some(format!("loaded composed {path}"));
         }
         Err(e) => state.segmentum.error = Some(format!("load failed: {e}")),
     }
+}
+
+/// On a web page nobody picks the folder, so ask before another segmentum is replaced.
+fn may_write_to(state: &mut BuilderState, dir: &Utf8Path) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if state.segmentum.would_replace(dir)
+        && !dialogs::confirm(&format!("{dir} already exists. Overwrite it?"))
+    {
+        return false;
+    }
+    state.segmentum.written = Some(dir.into());
+    true
 }
 
 fn save_toml(state: &mut BuilderState) {
@@ -313,7 +329,11 @@ fn sg_stitch_policy_section(ui: &mut Ui, file: &mut sectorforge::segmentum::Segm
             "Max links per pair",
             "Most warp links to create between any two neighbouring child sectors (schema: max_links_per_pair).",
             |ui| {
-                ui.add(egui::DragValue::new(&mut file.stitch.max_links_per_pair).range(0..=16));
+                ui.add(
+                    egui::DragValue::new(&mut file.stitch.max_links_per_pair)
+                        .range(0..=16)
+                        .clamp_existing_to_range(false),
+                );
             },
         );
             labeled(
@@ -321,7 +341,11 @@ fn sg_stitch_policy_section(ui: &mut Ui, file: &mut sectorforge::segmentum::Segm
             "Border depth",
             "How far in from the shared edge a system can sit and still be linked (schema: border_depth). Larger = more candidate systems.",
             |ui| {
-                ui.add(egui::DragValue::new(&mut file.stitch.border_depth).range(1..=16));
+                ui.add(
+                    egui::DragValue::new(&mut file.stitch.border_depth)
+                        .range(1..=16)
+                        .clamp_existing_to_range(false),
+                );
             },
         );
             labeled(
@@ -526,7 +550,7 @@ fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
 
     if let Some(file) = &state.segmentum.file {
         // Not `/Downloads`: the viewer opens the segmentum from here.
-        let web_dir = format!("/Projects/{}", file.segmentum.id);
+        let web_dir = format!("/Projects/{}", sanitize_dir_name(&file.segmentum.id));
         dialogs::export_folder_button(
             ui,
             &mut state.segmentum.output_dir,
@@ -605,6 +629,9 @@ fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
             state.segmentum.file.clone(),
             state.segmentum.output_dir.clone(),
         ) {
+            if !may_write_to(state, &output_dir) {
+                return;
+            }
             let project_parent = state
                 .project_path
                 .as_ref()
@@ -968,10 +995,13 @@ fn reexport_controls(ui: &mut Ui, state: &mut BuilderState) {
         )
         .clicked()
     {
-        if let (Some(seg), Some(dir)) = (
-            state.segmentum.composed.as_ref(),
-            state.segmentum.output_dir.clone(),
-        ) {
+        let Some(dir) = state.segmentum.output_dir.clone() else {
+            return;
+        };
+        if !may_write_to(state, &dir) {
+            return;
+        }
+        if let Some(seg) = state.segmentum.composed.as_ref() {
             match sectorforge::write_segmentum(&dir, seg) {
                 Ok(()) => state.segmentum.error = Some(format!("saved reports to {dir}")),
                 Err(e) => state.segmentum.error = Some(format!("export failed: {e}")),

@@ -306,7 +306,7 @@ fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
     if report.system_entries.is_empty() {
         ui_kit::placeholder(
             ui,
-            "This sector has no systems yet — add some before writing prose.",
+            "No per-system entries. They need systems in the sector and “Per-system entries” switched on.",
         );
         return;
     }

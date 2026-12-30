@@ -27,6 +27,8 @@ pub enum ModalKind {
         seed: String,
         width: u32,
         height: u32,
+        /// Why the last try created nothing.
+        error: Option<String>,
     },
     OpenProject {
         path: Option<Utf8PathBuf>,
@@ -63,6 +65,9 @@ pub enum ModalKind {
         seed: String,
         commit: bool,
     },
+    /// The iterative wizard generates its whole sector and writes it as a new project. The
+    /// popup keeps the user from editing until then.
+    CommitIterative,
     /// §P5: an external file change was detected and the in-memory buffer is
     /// dirty. The user must decide whether to reload from disk (losing the
     /// in-memory edits) or keep the in-memory buffer (potentially overwriting
@@ -80,10 +85,10 @@ pub enum ModalKind {
         id: FactionId,
         name: String,
     },
-    /// Confirm a destructive, non-undoable catalogue/config edit (transform #7 of
+    /// Confirm a destructive catalogue/config edit (transform #7 of
     /// `docs/FRIENDLY_PANEL_PASS.md`). Rendered by [`crate::app`] as a Yes/Cancel
     /// window; on confirm it dispatches `action` to the owning panel's
-    /// `pub(crate)` delete fn. Used for edits that bypass the undo command bus so a
+    /// `pub(crate)` delete fn. Used so that a
     /// single misclick can't silently drop authored content. `title` / `body` are
     /// the window title and a one-line description of what is removed. Keyed by a
     /// stable id where one exists; index-keyed actions assume the target list is
@@ -104,7 +109,7 @@ pub enum ModalKind {
     },
 }
 
-/// Payload for [`ModalKind::ConfirmDestructive`]: the specific non-undoable edit
+/// Payload for [`ModalKind::ConfirmDestructive`]: the specific edit
 /// to perform once the user confirms. Each variant maps to one `pub(crate)`
 /// delete/clear fn on the owning panel module (dispatched in [`crate::app`]).
 /// Data-only so [`ModalKind`] stays `Clone + Debug`.
@@ -138,6 +143,8 @@ pub enum ConfirmAction {
     DeleteRelationKindRule(usize),
     /// RELATIONS: delete the disposition rule at this index.
     DeleteRelationDispositionRule(usize),
+    /// Close the active workspace, which has unsaved changes.
+    CloseWorkspace,
 }
 
 impl ConfirmAction {
@@ -147,8 +154,24 @@ impl ConfirmAction {
     pub fn confirm_label(&self) -> &'static str {
         match self {
             Self::RevertToSnapshot(_) => "↩  Revert",
+            Self::CloseWorkspace => "✖  Close",
             _ => "🗑  Delete",
         }
+    }
+
+    /// Whether Ctrl+Z brings the item back.
+    pub fn is_undoable(&self) -> bool {
+        matches!(
+            self,
+            Self::DeleteWorldGenRow(_)
+                | Self::DeleteManualHook(_)
+                | Self::DeleteManualMission(_)
+                | Self::DeleteManualPersona(_)
+                | Self::DeleteManualSite(_)
+                | Self::DeleteRelationPair(_)
+                | Self::DeleteRelationKindRule(_)
+                | Self::DeleteRelationDispositionRule(_)
+        )
     }
 }
 

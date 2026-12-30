@@ -3,10 +3,11 @@
 
 use egui::{Context, RichText};
 
-use sectorforge::sector_model::SystemKind;
+use sectorforge::random_sector::MAX_CUSTOM_DIM;
+use sectorforge::sector_model::{GeneratedSector, SystemKind};
 
 use super::state::{Dialog, EditorState};
-use super::ui_helpers::{combo_str, label, section, text_field};
+use super::ui_helpers::{combo_str, label, number_field, section, text_field};
 
 const SYSTEM_KINDS: &[SystemKind] = &[
     SystemKind::Star,
@@ -16,7 +17,12 @@ const SYSTEM_KINDS: &[SystemKind] = &[
     SystemKind::SpaceStation,
 ];
 
-pub(crate) fn draw_dialog(ctx: &Context, state: &mut EditorState) {
+/// Returns the sector that the user opened or created, and the file it came from.
+pub(crate) fn draw_dialog(
+    ctx: &Context,
+    state: &mut EditorState,
+) -> Option<(GeneratedSector, Option<String>)> {
+    let mut opened = None;
     // §BEAUTY §6.7: dim + inert the page behind any open dialog. Called every
     // frame so the scrim animates out on close.
     let _ = sectorforge_gui_core::modal::scrim(ctx, !matches!(state.dialog, Dialog::None));
@@ -85,7 +91,7 @@ pub(crate) fn draw_dialog(ctx: &Context, state: &mut EditorState) {
                 });
             if let Some(name) = load {
                 match super::file_ops::load_project_sector(&name) {
-                    Ok((sec, path)) => state.set_sector(sec, Some(path)),
+                    Ok((sec, path)) => opened = Some((sec, Some(path))),
                     Err(e) => state.dialog = Dialog::Message(e.to_string()),
                 }
                 keep = false;
@@ -123,16 +129,16 @@ pub(crate) fn draw_dialog(ctx: &Context, state: &mut EditorState) {
 
                     ui.horizontal(|ui| {
                         label(ui, "WIDTH");
-                        let w_res = ui.add(egui::DragValue::new(&mut width).range(1..=64));
+                        let width_changed = number_field(ui, &mut width, 1..=MAX_CUSTOM_DIM);
                         label(ui, "HEIGHT");
-                        let h_res = ui.add(egui::DragValue::new(&mut height).range(1..=64));
+                        let height_changed = number_field(ui, &mut height, 1..=MAX_CUSTOM_DIM);
 
                         // Geometry invariant: sectors must be square. Mirror
                         // width <-> height unconditionally so the viewer cannot
                         // construct a non-square sector.
-                        if w_res.changed() {
+                        if width_changed {
                             height = width;
-                        } else if h_res.changed() {
+                        } else if height_changed {
                             width = height;
                         }
                     });
@@ -165,8 +171,7 @@ pub(crate) fn draw_dialog(ctx: &Context, state: &mut EditorState) {
                     width,
                     height,
                 );
-                state.set_sector(sector, None);
-                state.mark_dirty();
+                opened = Some((sector, None));
             } else if !cancel {
                 state.dialog = Dialog::NewSector {
                     name,
@@ -208,11 +213,11 @@ pub(crate) fn draw_dialog(ctx: &Context, state: &mut EditorState) {
                     });
                 });
             if save {
-                if let Some(sector) = state.sector.as_mut() {
-                    refresh_manifest_counts(sector, name.trim());
-                    let sec_snapshot = sector.clone();
-                    match super::file_ops::save_project_sector(name.trim(), &sec_snapshot) {
+                if let Some(mut renamed) = state.sector.clone() {
+                    refresh_manifest_counts(&mut renamed, name.trim());
+                    match super::file_ops::save_project_sector(name.trim(), &renamed) {
                         Ok(path) => {
+                            state.sector = Some(renamed);
                             state.loaded_from = Some(path);
                             state.dirty = false;
                             state.dialog = Dialog::Message(format!("saved {}", name.trim()));
@@ -318,6 +323,7 @@ pub(crate) fn draw_dialog(ctx: &Context, state: &mut EditorState) {
             }
         }
     }
+    opened
 }
 
 fn refresh_manifest_counts(sector: &mut sectorforge::sector_model::GeneratedSector, name: &str) {
@@ -330,11 +336,30 @@ fn refresh_manifest_counts(sector: &mut sectorforge::sector_model::GeneratedSect
 
 #[cfg(test)]
 mod tests {
+    use super::super::ui_helpers::press;
     use super::*;
     use sectorforge::ids::system_id;
     use sectorforge::sector_model::{
         empty_route, empty_sector, empty_system, empty_world, HexCoord, SystemKind,
     };
+
+    #[test]
+    fn a_refused_name_does_not_rename_the_sector() {
+        let refused = (1..9).find_map(|n| {
+            let mut state = EditorState::default();
+            state.set_sector(empty_sector("old", "Old", "s", 8, 8), None);
+            state.dialog = Dialog::SaveAs {
+                name: "a/b".into(),
+                error: None,
+            };
+            press(n, |ctx| {
+                draw_dialog(ctx, &mut state);
+            });
+            let refused = matches!(state.dialog, Dialog::SaveAs { error: Some(_), .. });
+            state.sector.filter(|_| refused)
+        });
+        assert_eq!(&*refused.unwrap().id, "old");
+    }
 
     // Gap 221: the SAVE-AS rename rewrites `sector.id` + `manifest.project_id` and
     // recounts systems/worlds/routes from the live vecs. (Distinct from

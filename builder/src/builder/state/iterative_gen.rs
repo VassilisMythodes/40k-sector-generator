@@ -61,7 +61,7 @@ use sectorforge_gui_core::jobs::{start_job, FromJobPanic, Job, JobContext, JobHa
 
 use crate::builder::data_catalogs::DataCatalogs;
 
-use super::BuilderState;
+use super::{BuilderState, ModalKind};
 
 /// The seven user-facing steps of the iterative wizard (ITERATIVE_GENERATION.md
 /// §2.3). Declaration order is presentation order; the rail walks
@@ -787,7 +787,9 @@ impl BuilderState {
             return Err("Choose a destination folder before committing.".to_string());
         }
         self.dispatch_prefix(ctx, Stage::LAST, true)
-            .map_err(|e| format!("Cannot commit: {e}"))
+            .map_err(|e| format!("Cannot commit: {e}"))?;
+        self.feedback.modal = Some(ModalKind::CommitIterative);
+        Ok(())
     }
 
     /// Steps 2 and 3 of [`Self::commit_new_project`].

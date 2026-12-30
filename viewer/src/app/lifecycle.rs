@@ -8,6 +8,7 @@ use sectorforge::subsectors::{build_subsectors, SubsectorConfig};
 use sectorforge_gui_core::dialogs;
 
 use super::App;
+use crate::data_editor::DataEditor;
 
 impl App {
     /// TF-E-2: build the display subsectors for a sector, surfacing any
@@ -44,11 +45,32 @@ impl App {
         }
     }
 
+    /// Opens another sector and drops what belongs to the one before it.
     pub(super) fn set_loaded_sector(
         &mut self,
         sector: GeneratedSector,
         source_path: Option<String>,
     ) {
+        self.export_status.clear();
+        self.history_snapshots.clear();
+
+        // The project of a sector in an "out/" folder
+        let folder = source_path.as_deref().map(Utf8Path::new);
+        let out = folder.and_then(Utf8Path::parent);
+        let project = out.filter(|dir| dir.file_name() == Some("out"));
+        self.project_dir = project.and_then(Utf8Path::parent).map(Into::into);
+        self.data_editor = DataEditor::default();
+        if let Some(dir) = &self.project_dir {
+            if let Err(e) = self.data_editor.load_from_project(dir) {
+                self.data_editor.status = format!("data load failed: {e}");
+            }
+        }
+
+        self.replace_sector(sector, source_path);
+    }
+
+    /// Shows `sector` in place of the open one.
+    pub(super) fn replace_sector(&mut self, sector: GeneratedSector, source_path: Option<String>) {
         let (subs, sub_err) = Self::build_display_subsectors(&sector);
         self.subsectors = subs;
         if let Some(e) = sub_err {
@@ -70,14 +92,6 @@ impl App {
         self.heatmap_cache.invalidate();
         self.sector_overview_cache.invalidate();
 
-        // Auto-detect project dir if we're loading a sector from an "out/" folder
-        let folder = source_path.as_deref().map(Utf8Path::new);
-        if let Some(parent) = folder.and_then(Utf8Path::parent) {
-            if parent.file_name() == Some("out") {
-                self.project_dir = parent.parent().map(Into::into);
-            }
-        }
-
         // Always set the sector in the editor and clear dirty flag when explicitly loading
         self.editor.set_sector(sector, source_path);
         self.editor.dirty = false;
@@ -88,23 +102,15 @@ impl App {
         self.zoom_to_fit();
     }
 
+    pub(super) fn revert_to_snapshot(&mut self, index: usize) {
+        let (_, sector) = self.history_snapshots[index].clone();
+        self.replace_sector(sector, self.editor.loaded_from.clone());
+        self.editor.mark_dirty();
+    }
+
+    /// Shows the whole map as soon as it is drawn, because only then its area is known.
     pub(super) fn zoom_to_fit(&mut self) {
-        let Some(sector) = self.sector.as_ref() else {
-            return;
-        };
-
-        // Standard hex metrics used in SectorView
-        let horiz_step = 3f32.sqrt();
-        let vert_step = 1.5;
-
-        // Approximate map dimensions for unit hex size (1.0)
-        let w_units = sector.width as f32 * horiz_step;
-        let h_units = sector.height as f32 * vert_step;
-
-        // Target: fit into a reasonable area (e.g. 1000x1000) or use current ui if we had it.
-        // Since we don't have UI size here, we use a heuristic or just center it.
-        self.sector_hex_size = (800.0 / w_units.max(h_units).max(1.0)).clamp(5.0, 250.0);
-        self.sector_pan = egui::Vec2::ZERO; // Reset pan
+        self.fitted_area = Some(egui::Vec2::ZERO);
     }
 
     pub(super) fn save_sector_to_source(&mut self) {
@@ -128,9 +134,6 @@ impl App {
     }
 
     pub(super) fn load_project_path(&mut self, path: Utf8PathBuf) {
-        let std_path = path.clone().into_std_path_buf();
-        self.project_dir = Some(std_path.clone());
-
         // Try load project input
         match sectorforge::input::load_project(&path) {
             Ok(input) => {
@@ -147,30 +150,15 @@ impl App {
                     }
                 } else {
                     // Try to generate it
-                    match sectorforge::generate_sector(input.clone()) {
+                    match sectorforge::generate_sector(input) {
                         Ok(sector) => {
-                            // Ensure out dir exists. Surface the mkdir error
-                            // (a doomed write would otherwise mask its cause)
-                            // and skip the write, but still load in-memory.
-                            let out_dir = path.join("out");
-                            if let Err(e) = fs::create_dir_all(&out_dir) {
-                                self.export_status = format!("failed to create {out_dir}: {e}");
-                            } else if let Err(e) =
-                                sectorforge::write_sector_json(&sector_path, &sector)
-                            {
-                                self.export_status =
-                                    format!("failed to save generated sector: {e}");
-                            }
                             self.set_loaded_sector(sector, Some(sector_path.to_string()));
+                            self.write_sector_to_path(&sector_path);
                         }
                         Err(e) => {
                             self.export_status = format!("generation failed: {e}");
                         }
                     }
-                }
-
-                if let Err(e) = self.data_editor.load_from_project(&std_path) {
-                    self.data_editor.status = format!("data load failed: {e}");
                 }
             }
             Err(e) => {
@@ -214,6 +202,7 @@ impl App {
                 self.editor.dirty = false;
                 self.editor.loaded_from = Some(path.to_string());
                 self.export_status = format!("saved {path}");
+                self.update_segmentum_child();
             }
             Err(e) => {
                 self.export_status = format!("save failed: write {path}: {e}");

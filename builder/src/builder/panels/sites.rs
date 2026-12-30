@@ -269,7 +269,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most sites the generator will place on any single world (schema: max_per_world). Higher means busier worlds.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_per_world).range(0..=32))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_per_world)
+                        .range(0..=32)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -898,7 +902,7 @@ fn faction_combo(
     let current = slot.as_ref().map(|f| f.to_string());
     let label = current.clone().unwrap_or_else(|| "(none)".to_owned());
     ui.horizontal(|ui| {
-        ui_kit::combo(salt, label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(salt, label).show_ui(ui, |ui| {
             if ui.selectable_label(slot.is_none(), "(none)").clicked() {
                 *slot = None;
                 changed = true;
@@ -913,14 +917,12 @@ fn faction_combo(
             ui.separator();
             ui.label(RichText::new("custom…").small().color(Color32::DARK_GRAY));
             let mut buf = current.clone().unwrap_or_default();
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut buf)
-                        .hint_text("faction id not in sector")
-                        .desired_width(160.0),
-                )
-                .changed()
-            {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut buf)
+                    .hint_text("faction id not in sector")
+                    .desired_width(160.0),
+            );
+            if field.changed() {
                 let trimmed = buf.trim();
                 *slot = if trimmed.is_empty() {
                     None
@@ -929,7 +931,9 @@ fn faction_combo(
                 };
                 changed = true;
             }
+            field
         });
+        super::keep_list_open(ui, list.inner);
         if slot.is_some() && ui.small_button("×").on_hover_text("clear").clicked() {
             *slot = None;
             changed = true;

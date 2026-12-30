@@ -219,7 +219,12 @@ fn show_recluster_bar(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector])
         let mut value = state.subsector_target_systems.max(1);
         let old = value;
         let response = ui
-            .add(egui::DragValue::new(&mut value).range(1..=max).speed(0.25))
+            .add(
+                egui::DragValue::new(&mut value)
+                    .range(1..=max)
+                    .clamp_existing_to_range(false)
+                    .speed(0.25),
+            )
             .on_hover_text("Roughly how many systems each subsector should contain.");
         if response.changed() && value != old {
             state.subsector_target_systems = value;

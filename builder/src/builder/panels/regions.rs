@@ -653,7 +653,11 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
             "Number of regions to place when generating (schema: count).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut cfg.count).range(0..=2_000u32))
+                    .add(
+                        egui::DragValue::new(&mut cfg.count)
+                            .range(0..=2_000u32)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );
@@ -663,7 +667,11 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
             "Average hex count per generated region (schema: mean_size).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut cfg.mean_size).range(1..=2_000u32))
+                    .add(
+                        egui::DragValue::new(&mut cfg.mean_size)
+                            .range(1..=2_000u32)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );
@@ -699,6 +707,7 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
                     .add(
                         egui::DragValue::new(&mut entry.weight)
                             .range(0.0..=100.0)
+                            .clamp_existing_to_range(false)
                             .speed(0.1),
                     )
                     .changed();

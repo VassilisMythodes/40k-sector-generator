@@ -191,7 +191,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Cap on suggested missions for any one world, system, or route (schema: max_per_anchor). Higher means more variety per place.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_per_anchor).range(0..=32))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_per_anchor)
+                        .range(0..=32)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -201,7 +205,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "How many top missions appear in the exported Markdown digest (schema: top_n_digest). Does not change the list here.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.top_n_digest).range(0..=200))
+                .add(
+                    egui::DragValue::new(&mut cfg.top_n_digest)
+                        .range(0..=200)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -274,23 +282,34 @@ fn show_mission_list(ui: &mut Ui, state: &mut BuilderState) {
         // selectable_label; the trailing 📍 highlights the mission's location.
         let (resp, focus_clicked) =
             card::selectable_plate(ui, ("mission_row", &m.id), is_selected, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(title).strong());
-                    ui.label(
-                        RichText::new(format!("{} · {}", kind_label(m.kind), scale_label(m.scale)))
-                            .color(palette::chrome_text_dim())
-                            .small(),
-                    );
-                });
-                if show_hidden && m.gm_only {
-                    ui.colored_label(palette::warning(), "GM")
-                        .on_hover_text("GM-only — hidden under Player edition.");
-                }
-                let rem = ui.available_width();
-                ui.add_space((rem - 22.0).max(0.0));
-                ui.small_button("📍")
-                    .on_hover_text("Select this mission and show its location on the map.")
-                    .clicked()
+                card::text_and_end(
+                    ui,
+                    |ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(title).strong());
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {}",
+                                    kind_label(m.kind),
+                                    scale_label(m.scale)
+                                ))
+                                .color(palette::chrome_text_dim())
+                                .small(),
+                            );
+                        });
+                    },
+                    |ui| {
+                        let focus = ui
+                            .small_button("📍")
+                            .on_hover_text("Select this mission and show its location on the map.")
+                            .clicked();
+                        if show_hidden && m.gm_only {
+                            ui.colored_label(palette::warning(), "GM")
+                                .on_hover_text("GM-only — hidden under Player edition.");
+                        }
+                        focus
+                    },
+                )
             });
         if focus_clicked {
             select_mission(state, m);
@@ -549,7 +568,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
                 changed |= manual_mission_editor(ui, idx, m, &existing);
                 if ui
                     .button(RichText::new("🗑  Delete mission").color(palette::danger()))
-                    .on_hover_text("Remove this hand-written mission. This cannot be undone.")
+                    .on_hover_text("Remove this hand-written mission")
                     .clicked()
                 {
                     remove_idx = Some(idx);
@@ -793,7 +812,11 @@ fn manual_mission_editor(
         "Ranking priority — higher sorts nearer the top (schema: weight).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut m.weight).range(0..=1000))
+                .add(
+                    egui::DragValue::new(&mut m.weight)
+                        .range(0..=1000)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );

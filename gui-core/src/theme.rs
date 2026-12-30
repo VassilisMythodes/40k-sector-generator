@@ -96,6 +96,8 @@ impl Theme {
         };
         tune_spacing(&mut style);
         tune_typography(&mut style);
+        // Else egui shows its own look as soon as the system switches.
+        ctx.set_theme(egui::Theme::from_dark_mode(p.dark));
         ctx.set_style(style);
     }
 
@@ -434,6 +436,25 @@ mod tests {
                 "{}: warning must differ from accent (D7)",
                 theme.label()
             );
+        }
+    }
+
+    #[test]
+    fn a_switch_of_the_system_keeps_the_chosen_theme() {
+        let _guard = CHROME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let system = |theme| egui::RawInput {
+            system_theme: Some(theme),
+            ..Default::default()
+        };
+        for (before, after) in [
+            (egui::Theme::Dark, egui::Theme::Light),
+            (egui::Theme::Light, egui::Theme::Dark),
+        ] {
+            let ctx = egui::Context::default();
+            let _ = ctx.run(system(before), |ctx| Theme::Nord.apply(ctx));
+            let chosen = ctx.style();
+            let _ = ctx.run(system(after), |_| {});
+            assert_eq!(ctx.style(), chosen);
         }
     }
 

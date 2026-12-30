@@ -41,7 +41,8 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
-                ui.add(egui::Slider::new(&mut app.planner_hex_size, 5.0..=250.0).show_value(false));
+                let sizes = super::MIN_HEX_SIZE..=super::MAX_HEX_SIZE;
+                ui.add(egui::Slider::new(&mut app.planner_hex_size, sizes).show_value(false));
                 ui.separator();
                 if ui.button(RichText::new("RESET VIEW")).clicked() {
                     app.planner_hex_size = 40.0;

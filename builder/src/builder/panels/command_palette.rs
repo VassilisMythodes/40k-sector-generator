@@ -332,6 +332,7 @@ pub fn show(ctx: &egui::Context, state: &mut BuilderState) {
 
             egui::ScrollArea::vertical()
                 .max_height(360.0)
+                .min_scrolled_height(360.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if filtered.is_empty() {

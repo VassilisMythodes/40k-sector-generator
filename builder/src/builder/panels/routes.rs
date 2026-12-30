@@ -848,7 +848,8 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .add(
                             egui::DragValue::new(&mut rules.default_weight)
                                 .speed(0.1)
-                                .range(0.01..=1000.0),
+                                .range(0.01..=1000.0)
+                                .clamp_existing_to_range(false),
                         )
                         .changed();
                 },
@@ -859,7 +860,11 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                 "Longest route the generator will draw, in hexes (schema: max_distance).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut rules.max_distance).range(1..=64))
+                        .add(
+                            egui::DragValue::new(&mut rules.max_distance)
+                                .range(1..=64)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -983,7 +988,8 @@ fn show_route_modifiers(ui: &mut Ui, rules: &mut RouteRules) -> bool {
                     .add(
                         egui::DragValue::new(&mut modifier.multiplier)
                             .speed(0.05)
-                            .range(0.01..=100.0),
+                            .range(0.01..=100.0)
+                            .clamp_existing_to_range(false),
                     )
                     .changed();
                 if ui.small_button("×").on_hover_text("Remove this modifier").clicked() {

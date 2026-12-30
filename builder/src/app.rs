@@ -1,7 +1,8 @@
 use crate::builder::panels::{
-    conflict_resolver, generate_random, generation, nav, new_project, open_project, search,
-    shortcuts, status,
+    conflict_resolver, generate_random, generation, iterative_gen, nav, new_project, open_project,
+    search, shortcuts, status,
 };
+use crate::builder::state::ConfirmAction;
 use crate::builder::{project_io, BuilderState, BuilderWorkspace, ModalKind};
 
 use sectorforge_gui_core::palette;
@@ -211,6 +212,19 @@ impl BuilderApp {
             self.workspace.switch_to(idx);
         }
         if close_active {
+            self.close_active();
+        }
+    }
+
+    fn close_active(&mut self) {
+        let state = self.workspace.active_mut();
+        if state.has_unsaved_changes() {
+            state.feedback.modal = Some(ModalKind::ConfirmDestructive {
+                title: "Close workspace?".into(),
+                body: format!("“{}” has unsaved changes.", state.sector.title),
+                action: ConfirmAction::CloseWorkspace,
+            });
+        } else {
             let _ = self.workspace.close_active();
         }
     }
@@ -236,8 +250,9 @@ impl BuilderApp {
             ModalKind::Message(_) => "Message".into(),
             ModalKind::ConflictResolver { .. } => "External change".into(),
             ModalKind::ApplySeed { .. } => "Found seed".into(),
+            ModalKind::CommitIterative => "Iterative sector".into(),
             ModalKind::ConfirmDeleteFaction { .. } => "Delete faction?".into(),
-            // §FRIENDLY_PANEL_PASS transform #7: generic confirm for non-undoable
+            // §FRIENDLY_PANEL_PASS transform #7: generic confirm for
             // catalogue/config deletes — the window title is carried on the modal.
             ModalKind::ConfirmDestructive { title, .. } => title.clone(),
             _ => return,
@@ -275,6 +290,9 @@ impl BuilderApp {
                 ModalKind::ApplySeed { seed, commit } => {
                     search::show_applying(ui, self.workspace.active_mut(), &seed, commit);
                 }
+                ModalKind::CommitIterative => {
+                    iterative_gen::show_committing(ui, self.workspace.active_mut());
+                }
                 ModalKind::Message(message) => {
                     ui.label(message);
                     if ui.button("OK").clicked() {
@@ -302,12 +320,16 @@ impl BuilderApp {
                     });
                 }
                 // §FRIENDLY_PANEL_PASS transform #7: generic confirm window for
-                // destructive, non-undoable catalogue/config edits. The panel only
-                // *opens* this modal; the irreversible mutation runs once, on Yes,
+                // destructive catalogue/config edits. The panel only
+                // *opens* this modal; the mutation runs once, on Yes,
                 // via `apply_confirm_action`.
                 ModalKind::ConfirmDestructive { body, action, .. } => {
                     ui.label(body);
-                    ui.colored_label(palette::danger(), "This can't be undone.");
+                    if action.is_undoable() {
+                        ui.label("You can undo this (Ctrl+Z).");
+                    } else {
+                        ui.colored_label(palette::danger(), "This can't be undone.");
+                    }
                     ui.add_space(6.0);
                     // §U4: the confirm button verb adapts to the action — a snapshot
                     // revert reads "Revert", everything else reads "Delete" — so the
@@ -318,9 +340,8 @@ impl BuilderApp {
                             self.workspace.active_mut().feedback.modal = None;
                         }
                         if widgets::danger_button(ui, confirm_label).clicked() {
-                            let state = self.workspace.active_mut();
-                            apply_confirm_action(state, action);
-                            state.feedback.modal = None;
+                            self.workspace.active_mut().feedback.modal = None;
+                            apply_confirm_action(&mut self.workspace, action);
                         }
                     });
                 }
@@ -331,11 +352,12 @@ impl BuilderApp {
 
 /// Dispatch a confirmed [`ModalKind::ConfirmDestructive`] (§FRIENDLY_PANEL_PASS
 /// transform #7) to the owning panel's `pub(crate)` delete/clear fn. Centralising
-/// dispatch here keeps the irreversible mutation off the panels' hot render path:
+/// dispatch here keeps the mutation off the panels' hot render path:
 /// a panel only *opens* the confirm modal, and the edit runs once, on Yes.
-fn apply_confirm_action(state: &mut BuilderState, action: crate::builder::state::ConfirmAction) {
+fn apply_confirm_action(workspace: &mut BuilderWorkspace, action: ConfirmAction) {
     use crate::builder::panels;
-    use crate::builder::state::ConfirmAction as A;
+    use ConfirmAction as A;
+    let state = workspace.active_mut();
     match action {
         A::DeleteSnapshot(name) => panels::project::delete_snapshot(state, &name),
         A::RevertToSnapshot(name) => panels::project::revert_snapshot(state, &name),
@@ -350,5 +372,31 @@ fn apply_confirm_action(state: &mut BuilderState, action: crate::builder::state:
         A::DeleteRelationPair(i) => panels::relations::delete_pair_override(state, i),
         A::DeleteRelationKindRule(i) => panels::relations::delete_kind_rule(state, i),
         A::DeleteRelationDispositionRule(i) => panels::relations::delete_disposition_rule(state, i),
+        A::CloseWorkspace => {
+            let _ = workspace.close_active();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_workspace_closes_only_after_a_question() {
+        let mut app = BuilderApp::new();
+        app.workspace
+            .push(BuilderState::new_blank("b", "B", "seed", 8, 8));
+        app.workspace.active_mut().dirty = true;
+
+        app.close_active();
+
+        assert_eq!(app.workspace.len(), 2);
+        let asked = app.workspace.active_mut().feedback.modal.take();
+        let Some(ModalKind::ConfirmDestructive { action, .. }) = asked else {
+            panic!("no question: {asked:?}");
+        };
+        apply_confirm_action(&mut app.workspace, action);
+        assert_eq!(app.workspace.len(), 1);
     }
 }

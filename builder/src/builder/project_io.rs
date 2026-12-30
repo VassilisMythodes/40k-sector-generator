@@ -68,6 +68,17 @@ pub struct NewProjectOptions {
     pub preset: Option<String>,
 }
 
+/// `name` in `parent`, or the first of `name-2`, `name-3` … when that exists.
+pub fn free_folder(parent: &Utf8Path, name: &str) -> Utf8PathBuf {
+    let mut folder = parent.join(name);
+    let mut n = 2;
+    while fs::exists(&folder) {
+        folder = parent.join(format!("{name}-{n}"));
+        n += 1;
+    }
+    folder
+}
+
 /// §P1: scaffold a new project on disk, then load it into a [`BuilderState`].
 ///
 /// When `preset` is `Some`, delegates to
@@ -81,10 +92,7 @@ pub struct NewProjectOptions {
 pub fn new_project(opts: NewProjectOptions) -> Result<BuilderState, BuilderError> {
     let dest = opts.dest.clone();
     if fs::exists(&dest) {
-        return Err(BuilderError::ParseFailed {
-            file: dest.to_string(),
-            message: "destination already exists; choose a fresh path".to_string(),
-        });
+        return Err(BuilderError::FolderTaken(dest));
     }
 
     if let Some(preset_id) = opts.preset.as_deref() {
@@ -717,7 +725,10 @@ fn write_and_digest(
     if let Some(parent) = target.parent() {
         fs::create_dir_all(Path::new(parent.as_str()))?;
     }
-    atomic_write(&target, bytes)?;
+    // A new file time would make other windows look at the file.
+    if fs::read(&target).ok().as_deref() != Some(bytes) {
+        atomic_write(&target, bytes)?;
+    }
     digests.insert(
         rel.to_string(),
         format!("blake3:{}", sectorforge::rng::digest_bytes(bytes)),
@@ -776,7 +787,8 @@ fn push_recent_silent(root: &Utf8Path) {
 }
 
 /// §P5: drain pending file changes from the active watcher and merge them
-/// into `state`. When the in-memory buffer is clean (`!state.dirty`) the
+/// into `state`. A file that says what `state` already holds is skipped.
+/// When the in-memory buffer is clean (`!state.dirty`) the
 /// affected catalog is silently reloaded; otherwise the first dirty
 /// collision raises [`ModalKind::ConflictResolver`] and remaining events
 /// stay queued until the user has answered it.
@@ -790,6 +802,13 @@ pub fn drain_watcher_events(state: &mut BuilderState) {
         };
         // Update the recorded mtime so the next tick doesn't refire.
         state.file_mtimes.insert(ev.rel_path.clone(), ev.mtime);
+        let root = state.project_path.as_ref();
+        let text = root.and_then(|root| fs::read_to_string(root.join(&ev.rel_path)).ok());
+        if let Some(text) = &text {
+            if reload_changes_nothing(state, &ev.rel_path, text) {
+                continue;
+            }
+        }
         if state.dirty || state.dirty_files.contains(&ev.rel_path) {
             // User has unsaved changes — defer to the resolver dialog.
             state.feedback.modal = Some(super::ModalKind::ConflictResolver {
@@ -798,13 +817,8 @@ pub fn drain_watcher_events(state: &mut BuilderState) {
             return;
         }
         // Clean buffer: silently re-read the catalog from disk.
-        let Some(root) = state.project_path.clone() else {
-            continue;
-        };
-        let abs = root.join(&ev.rel_path);
-        if let Ok(text) = fs::read_to_string(Path::new(abs.as_str())) {
-            let rel = ev.rel_path.clone();
-            match reload_catalog(state, &rel, &text) {
+        if let Some(text) = text {
+            match reload_catalog(state, &ev.rel_path, &text) {
                 Ok(()) => {
                     state.feedback.last_catalog_error = None;
                 }
@@ -814,6 +828,14 @@ pub fn drain_watcher_events(state: &mut BuilderState) {
             }
         }
     }
+}
+
+fn reload_changes_nothing(state: &BuilderState, rel: &str, text: &str) -> bool {
+    let mut after = BuilderState::new_blank("", "", "", 1, 1);
+    after.config = state.config.clone();
+    after.data_catalogs = state.data_catalogs.clone();
+    let json = |s: &BuilderState| serde_json::to_vec(&(&s.config, &s.data_catalogs)).ok();
+    reload_catalog(&mut after, rel, text).is_ok() && json(&after) == json(state)
 }
 
 /// Error returned by [`reload_catalog`] when an on-disk catalog edit
@@ -852,6 +874,8 @@ pub fn reload_catalog(
     rel: &str,
     text: &str,
 ) -> Result<(), CatalogReloadError> {
+    // Or the next undo would take the reload back too.
+    let _ = state.flush_catalog_session();
     if rel == "sectorforge.toml" {
         state.config =
             toml::from_str::<AppConfig>(text).map_err(|e| reload_err("AppConfig", rel, e))?;
@@ -983,6 +1007,17 @@ mod tests {
 
     fn td() -> tempfile::TempDir {
         tempfile::TempDir::new().expect("tempdir")
+    }
+
+    #[test]
+    fn a_taken_folder_gets_a_number() {
+        let dir = td();
+        let parent = Utf8Path::from_path(dir.path()).unwrap();
+        for wanted in ["iterative-x", "iterative-x-2", "iterative-x-3"] {
+            let folder = free_folder(parent, "iterative-x");
+            assert_eq!(folder, parent.join(wanted));
+            fs::create_dir_all(folder).unwrap();
+        }
     }
 
     #[test]
@@ -1120,10 +1155,20 @@ mod tests {
         })
         .unwrap();
         state.dirty = true;
-        // An old baseline makes both files look changed.
         let changed = ["data/history.toml", "data/worlds/economy.toml"];
+        fs::write(dest.join(changed[0]), "[history]\nepoch_start = 7\n").unwrap();
+        fs::write(dest.join(changed[1]), "[economy]\nenabled = true\n").unwrap();
+        // Saved in another window: another time, the same content.
+        let same = dest.join("sectorforge.toml");
+        fs::write(
+            &same,
+            format!("# x\n{}", fs::read_to_string(&same).unwrap()),
+        )
+        .unwrap();
+        // An old baseline makes all three files look changed.
         let old = |file: &&str| (file.to_string(), std::time::UNIX_EPOCH);
-        let baseline = changed.iter().map(old).collect();
+        let baseline = changed.iter().chain(&["sectorforge.toml"]);
+        let baseline = baseline.map(old).collect();
         state.file_watcher = Some(super::super::file_watcher::FileWatcher::new(dest, baseline));
         std::thread::sleep(std::time::Duration::from_millis(1100)); // one look a second
 
@@ -1137,5 +1182,34 @@ mod tests {
                 other => panic!("no question about {file}: {other:?}"),
             }
         }
+        drain_watcher_events(&mut state);
+        assert!(state.feedback.modal.is_none());
+    }
+
+    #[test]
+    fn a_save_leaves_files_alone_that_did_not_change() {
+        let dir = td();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        save_project_as(&mut state, &root).unwrap();
+        let before = state.file_mtimes.clone();
+        assert!(!before.is_empty());
+        save_project_as(&mut state, &root).unwrap();
+        assert_eq!(state.file_mtimes, before);
+    }
+
+    #[test]
+    fn undo_after_a_reload_keeps_what_was_reloaded() {
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.config.inputs.personae = Some("p.toml".into());
+        state.begin_catalog_session();
+        reload_catalog(&mut state, "p.toml", "max_per_world = 9\n").unwrap();
+
+        state.begin_catalog_session();
+        state.data_catalogs.personae.as_mut().unwrap().max_per_world = 3;
+        state.note_catalog_edit();
+        state.undo().unwrap();
+
+        assert_eq!(state.data_catalogs.personae.unwrap().max_per_world, 9);
     }
 }

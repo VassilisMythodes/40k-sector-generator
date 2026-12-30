@@ -232,27 +232,40 @@ fn show_hook_list(ui: &mut Ui, state: &mut BuilderState) {
         let is_selected = selected.as_deref() == Some(h.id.as_str());
         let (resp, focus_clicked) =
             card::selectable_plate(ui, ("hook_row", &h.id), is_selected, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(h.title.clone()).strong());
-                    ui.label(
-                        RichText::new(format!("{} · weight {}", kind_label(h.kind), h.weight))
-                            .color(palette::chrome_text_dim())
-                            .small(),
-                    )
-                    .on_hover_text(format!(
-                        "Kind: {} · higher weight ranks higher in the list.",
-                        kind_label(h.kind)
-                    ));
-                });
-                if h.gm_only {
-                    ui.colored_label(palette::danger(), "GM only")
-                        .on_hover_text("Hidden from the player edition.");
-                }
-                let rem = ui.available_width();
-                ui.add_space((rem - 22.0).max(0.0));
-                ui.small_button("📍")
-                    .on_hover_text("Select this hook and jump to where it happens on the map.")
-                    .clicked()
+                card::text_and_end(
+                    ui,
+                    |ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(h.title.clone()).strong());
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · weight {}",
+                                    kind_label(h.kind),
+                                    h.weight
+                                ))
+                                .color(palette::chrome_text_dim())
+                                .small(),
+                            )
+                            .on_hover_text(format!(
+                                "Kind: {} · higher weight ranks higher in the list.",
+                                kind_label(h.kind)
+                            ));
+                        });
+                    },
+                    |ui| {
+                        let focus = ui
+                            .small_button("📍")
+                            .on_hover_text(
+                                "Select this hook and jump to where it happens on the map.",
+                            )
+                            .clicked();
+                        if h.gm_only {
+                            ui.colored_label(palette::danger(), "GM only")
+                                .on_hover_text("Hidden from the player edition.");
+                        }
+                        focus
+                    },
+                )
             });
         if focus_clicked {
             state.selection.hook_id = Some(h.id.to_string());
@@ -449,7 +462,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
                     changed |= manual_hook_editor(ui, idx, h, &anchors);
                     if ui
                         .button(RichText::new("🗑  Delete").color(palette::danger()))
-                        .on_hover_text("Remove this hook. This cannot be undone.")
+                        .on_hover_text("Remove this hook")
                         .clicked()
                     {
                         remove_idx = Some(idx);
@@ -664,7 +677,11 @@ fn manual_hook_editor(ui: &mut Ui, idx: usize, h: &mut Hook, anchors: &AnchorIds
         "How prominent this hook is. Higher sorts nearer the top (schema: weight).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut h.weight).range(0..=200))
+                .add(
+                    egui::DragValue::new(&mut h.weight)
+                        .range(0..=200)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -747,7 +764,7 @@ fn id_or_custom_combo(
     options: &[String],
 ) -> bool {
     let before = value.clone();
-    ui_kit::combo(
+    let list = ui_kit::combo(
         salt,
         if value.is_empty() {
             "(choose…)".to_owned()
@@ -770,8 +787,9 @@ fn id_or_custom_combo(
             egui::TextEdit::singleline(value)
                 .hint_text("type an id")
                 .desired_width(160.0),
-        );
+        )
     });
+    super::keep_list_open(ui, list.inner);
     *value != before
 }
 

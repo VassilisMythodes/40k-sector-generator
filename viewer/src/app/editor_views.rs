@@ -63,7 +63,8 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(palette::chrome_bg()))
             .show(ctx, |ui| {
-                ScrollArea::both().show(ui, |ui| match self.editor.tab {
+                let area = ScrollArea::both().id_salt("edit_map");
+                area.show(ui, |ui| match self.editor.tab {
                     editor::state::Tab::Map | editor::state::Tab::Routes => {
                         editor::show_map(ui, &mut self.editor)
                     }
@@ -76,7 +77,13 @@ impl App {
                 });
             });
 
-        editor::draw_dialog(ctx, &mut self.editor);
+        if let Some((sector, source_path)) = editor::draw_dialog(ctx, &mut self.editor) {
+            let is_new = source_path.is_none();
+            self.set_loaded_sector(sector, source_path);
+            if is_new {
+                self.editor.mark_dirty();
+            }
+        }
         self.route_view_mode = self.editor.route_view_mode;
     }
 
@@ -91,6 +98,8 @@ impl App {
             .resizable(true)
             .default_width(560.0)
             .default_height(620.0)
+            // Room for the title bar and the margins, which are not part of this height.
+            .max_height(ctx.screen_rect().height() - 100.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 preset_gallery::show(ui, &mut self.preset_gallery);

@@ -72,7 +72,7 @@ pub fn run_received_job<J: Job>(input: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&output).expect("a result is plain data")
 }
 
-/// Lets [`spawn_job`] turn a *worker panic* into a surfaced failure value of the
+/// Lets [`start_job`] turn a *worker panic* into a surfaced failure value of the
 /// job's own result type, instead of letting the panic silently drop the sender
 /// (which the receiver would only ever observe as `Disconnected`).
 ///

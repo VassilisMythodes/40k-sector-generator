@@ -57,15 +57,22 @@ fn require_sector(app: &App, ctx: &egui::Context) -> Option<Arc<GeneratedSector>
     sector
 }
 
+/// Each place that calls this keeps its own scroll position.
+#[track_caller]
 fn page(ctx: &egui::Context, body: impl FnOnce(&mut egui::Ui)) {
+    let tab = std::panic::Location::caller();
     egui::CentralPanel::default()
         .frame(
             egui::Frame::none()
                 .fill(palette::chrome_bg())
                 .inner_margin(14.0),
         )
-        .show(ctx, body);
+        .show(ctx, |ui| ui.push_id(tab, body));
 }
+
+/// Limits of the zoom. At the low end the largest sector fits a small window.
+const MIN_HEX_SIZE: f32 = 2.0;
+const MAX_HEX_SIZE: f32 = 250.0;
 
 /// Keep the map point under the cursor fixed while zooming, then apply drag.
 fn update_map_navigation(
@@ -86,12 +93,12 @@ fn update_map_navigation(
     if zoom_delta != 1.0 {
         if let Some(mouse_pos) = response.hover_pos() {
             let old_zoom = *hex_size;
-            *hex_size = (*hex_size * zoom_delta).clamp(5.0, 250.0);
+            *hex_size = (*hex_size * zoom_delta).clamp(MIN_HEX_SIZE, MAX_HEX_SIZE);
             let actual_delta = *hex_size / old_zoom;
             let map_origin = rect.min + *pan;
             *pan = (map_origin - mouse_pos) * actual_delta + (mouse_pos - rect.min);
         } else {
-            *hex_size = (*hex_size * zoom_delta).clamp(5.0, 250.0);
+            *hex_size = (*hex_size * zoom_delta).clamp(MIN_HEX_SIZE, MAX_HEX_SIZE);
         }
     }
 
@@ -118,6 +125,8 @@ pub struct App {
     pub(super) pending_route_start: Option<sectorforge::ids::SystemId>,
     pub(super) sector_hex_size: f32,
     pub(super) sector_pan: egui::Vec2,
+    /// Set while the map is being fitted to its area: the area of the last frame.
+    pub(super) fitted_area: Option<egui::Vec2>,
     pub(super) info_panel_open: bool,
     pub(super) system_side: f32,
     pub(super) system_layout: crate::system_view::SystemLayout,
@@ -165,6 +174,7 @@ impl Default for App {
             pending_route_start: None,
             sector_hex_size: 40.0,
             sector_pan: egui::Vec2::ZERO,
+            fitted_area: None,
             info_panel_open: true,
             system_side: 800.0,
             system_layout: crate::system_view::SystemLayout::default(),
@@ -293,6 +303,7 @@ impl App {
                     Some(Ok(text)) => match fs::write(&path, text) {
                         Ok(()) => {
                             self.editor.dirty = false;
+                            self.update_segmentum_child();
                         }
                         Err(e) => {
                             self.export_status = format!("auto-save failed: {e}");
@@ -347,6 +358,20 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::App;
+
+    #[test]
+    fn every_tab_keeps_its_own_scroll_position() {
+        let mut ids = Vec::new();
+        egui::__run_test_ctx(|ctx| {
+            super::page(ctx, |ui| {
+                ids.push(egui::ScrollArea::vertical().show(ui, |_| {}).id)
+            });
+            super::page(ctx, |ui| {
+                ids.push(egui::ScrollArea::vertical().show(ui, |_| {}).id)
+            });
+        });
+        assert_ne!(ids[0], ids[1]);
+    }
 
     /// F-S1: `editor.sector` is the single source of truth; `App.sector` is a
     /// derived snapshot the bridge rebuilds only when the editor revision advances.
@@ -487,5 +512,61 @@ mod tests {
 
         assert_eq!(std::fs::read_to_string(first).unwrap(), "first");
         assert!(std::fs::read_to_string(second).unwrap().contains("two"));
+    }
+
+    fn app_with_snapshot() -> App {
+        let sector = |id| sectorforge::sector_model::empty_sector(id, id, "s", 8, 8);
+        let mut app = App::new(sector("now"));
+        app.history_snapshots.push(("1".into(), sector("before")));
+        app
+    }
+
+    #[test]
+    fn a_reverted_sector_is_unsaved_and_keeps_its_snapshots() {
+        let mut app = app_with_snapshot();
+        app.revert_to_snapshot(0);
+        assert_eq!(&*app.editor.sector.as_ref().unwrap().id, "before");
+        assert!(app.has_unsaved_changes());
+        assert_eq!(app.history_snapshots.len(), 1);
+    }
+
+    #[test]
+    fn another_sector_comes_with_its_own_data_and_without_old_snapshots() {
+        let mut app = app_with_snapshot();
+        app.export_status = "load failed".into();
+        app.data_editor.dirty = true;
+        let other = sectorforge::sector_model::empty_sector("other", "Other", "s", 8, 8);
+        let project = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/m42_project");
+        let file = format!("{project}/out/sector.json");
+        app.set_loaded_sector(other.clone(), Some(file));
+        assert!(app.history_snapshots.is_empty());
+        assert_eq!(app.export_status, "");
+        assert_eq!(app.data_editor.project_dir, Some(project.into()));
+        assert!(app.data_editor.worlds_toml.is_some());
+        assert!(!app.has_unsaved_changes());
+
+        app.set_loaded_sector(other, None);
+        assert!(app.project_dir.is_none());
+        assert!(app.data_editor.worlds_toml.is_none());
+    }
+
+    #[test]
+    fn a_new_sector_in_edit_map_drops_the_snapshots() {
+        let created = (1..60).find_map(|n| {
+            let mut app = app_with_snapshot();
+            app.editor.dialog = crate::editor::state::Dialog::NewSector {
+                name: "new".into(),
+                title: String::new(),
+                seed: String::new(),
+                width: 8,
+                height: 8,
+            };
+            crate::editor::press(n, |ctx| app.draw_edit_layout(ctx));
+            let created = &*app.editor.sector.as_ref()?.id == "new";
+            created.then_some(app)
+        });
+        let app = created.unwrap();
+        assert!(app.history_snapshots.is_empty());
+        assert!(app.has_unsaved_changes());
     }
 }

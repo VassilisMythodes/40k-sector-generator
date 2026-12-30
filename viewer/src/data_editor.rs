@@ -148,6 +148,7 @@ fn show_native(ui: &mut egui::Ui, editor: &mut DataEditor) {
     let mut delete_row: Option<usize> = None;
 
     ScrollArea::both()
+        .id_salt("data_raw")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             egui::Grid::new("worlds_toml_grid")
@@ -251,7 +252,8 @@ fn show_native(ui: &mut egui::Ui, editor: &mut DataEditor) {
                         let resp = ui.add(
                             egui::DragValue::new(&mut weight)
                                 .speed(0.1)
-                                .range(0.0..=1e6),
+                                .range(0.0..=1e6)
+                                .clamp_existing_to_range(false),
                         );
                         if resp.changed() {
                             row.weight = if weight > 0.0 { Some(weight) } else { None };

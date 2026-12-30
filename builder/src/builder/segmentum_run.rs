@@ -17,7 +17,7 @@
 
 use std::sync::mpsc::TryRecvError;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
 use sectorforge::sector_model::{RouteStability, RouteType};
@@ -108,6 +108,8 @@ pub struct SegmentumState {
     pub file_path: Option<Utf8PathBuf>,
     /// §SG2 output directory for the next compose run.
     pub output_dir: Option<Utf8PathBuf>,
+    /// The folder that the open segmentum was last written to.
+    pub written: Option<Utf8PathBuf>,
     /// §SG2 in-flight compose job. `Some` between dispatch and result drain.
     pub job: Option<JobHandle<ComposeJobResult>>,
     /// §SG3 / §SG5 most recently composed segmentum (super-manifest + links).
@@ -145,6 +147,12 @@ impl SegmentumState {
             stitch: StitchConfig::default(),
             children: Vec::new(),
         }
+    }
+
+    /// Whether `dir` holds something else than what the open segmentum has written.
+    #[must_use]
+    pub fn would_replace(&self, dir: &Utf8Path) -> bool {
+        self.written.as_deref() != Some(dir) && sectorforge::fs::exists(dir)
     }
 
     /// Directory that relative child `project` paths resolve against — the
@@ -349,6 +357,17 @@ mod tests {
         .unwrap();
         assert!(load < done, "load {load} should precede complete {done}");
         assert!((0.0..=1.0).contains(&done));
+    }
+
+    #[test]
+    fn only_a_folder_of_its_own_is_replaced_without_a_question() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let dir = Utf8Path::from_path(dir.path()).unwrap();
+        let mut s = SegmentumState::default();
+        assert!(!s.would_replace(&dir.join("free")));
+        assert!(s.would_replace(dir));
+        s.written = Some(dir.into());
+        assert!(!s.would_replace(dir));
     }
 
     #[test]

@@ -210,7 +210,11 @@ fn show_dominance_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most personae anchored to a single world (schema: max_per_world).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_per_world).range(0..=64))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_per_world)
+                        .range(0..=64)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -220,7 +224,11 @@ fn show_dominance_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most personae anchored to a single system, across sovereign/orbital/economic/hidden slots (schema: max_per_system).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_per_system).range(0..=64))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_per_system)
+                        .range(0..=64)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -240,7 +248,11 @@ fn show_dominance_section(ui: &mut Ui, state: &mut BuilderState) {
         "How many systems-or-worlds a faction branch must hold before it earns a leader (schema: min_faction_presence).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.min_faction_presence).range(0..=64))
+                .add(
+                    egui::DragValue::new(&mut cfg.min_faction_presence)
+                        .range(0..=64)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -625,7 +637,7 @@ fn faction_id_combo(
     } else {
         current.clone()
     };
-    ui_kit::combo(("per_manual_fac", idx), label).show_ui(ui, |ui| {
+    let list = ui_kit::combo(("per_manual_fac", idx), label).show_ui(ui, |ui| {
         for opt in options {
             if ui.selectable_label(current == *opt, opt.as_str()).clicked() {
                 *slot = sectorforge::ids::FactionId::new(opt.as_str());
@@ -635,18 +647,18 @@ fn faction_id_combo(
         ui.separator();
         ui.label(RichText::new("custom…").small().color(Color32::DARK_GRAY));
         let mut buf = current.clone();
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut buf)
-                    .hint_text("faction id")
-                    .desired_width(160.0),
-            )
-            .changed()
-        {
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut buf)
+                .hint_text("faction id")
+                .desired_width(160.0),
+        );
+        if field.changed() {
             *slot = sectorforge::ids::FactionId::new(buf.trim());
             changed = true;
         }
+        field
     });
+    super::keep_list_open(ui, list.inner);
     changed
 }
 

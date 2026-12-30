@@ -9,11 +9,11 @@
 
 use egui::RichText;
 
-use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::ui_kit::labeled;
+use sectorforge_gui_core::{dialogs, palette};
 
 use crate::builder::project_io::{new_project, NewProjectOptions};
-use crate::builder::{BuilderState, ModalKind};
+use crate::builder::{BuilderError, BuilderState, ModalKind};
 
 /// Render the wizard. Returns `true` when the modal consumed the close click
 /// (e.g. user pressed Cancel) so the caller can drop it from
@@ -25,6 +25,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         seed,
         width,
         height,
+        error,
     } = state.feedback.modal.clone().unwrap_or_else(default_modal())
     else {
         return false;
@@ -35,6 +36,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut seed = seed;
     let mut width = width;
     let mut height = height;
+    let mut error = error;
     let mut close = false;
     let mut create = false;
 
@@ -132,11 +134,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
             .weak(),
     )
     .on_hover_text("Sectors must be square, so changing one side updates the other automatically.");
+    if let Some(error) = &error {
+        ui.colored_label(palette::danger(), error);
+    }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if ui
             .button(dialogs::CREATE_LABEL)
-            .on_hover_text("Pick where to save the project, then scaffold and open it")
+            .on_hover_text("Create the project in a new folder and open it")
             .clicked()
         {
             if let Some(parent) = dialogs::new_project_parent("New project folder") {
@@ -155,11 +160,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
                         create = true;
                         close = true;
                     }
-                    Err(e) => {
-                        state.feedback.modal =
-                            Some(ModalKind::Message(format!("New project failed: {e}")));
-                        return;
+                    Err(e @ BuilderError::FolderTaken(_)) => {
+                        error = Some(format!("Choose another project id: {e}."));
                     }
+                    Err(e) => error = Some(format!("New project failed: {e}")),
                 }
             }
         }
@@ -179,6 +183,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
             seed,
             width,
             height,
+            error,
         });
     } else if !create {
         state.feedback.modal = None;
@@ -193,5 +198,6 @@ fn default_modal() -> impl FnOnce() -> ModalKind {
         seed: "seed-1".to_string(),
         width: 8,
         height: 8,
+        error: None,
     }
 }

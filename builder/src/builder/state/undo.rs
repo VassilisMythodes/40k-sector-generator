@@ -226,6 +226,8 @@ impl BuilderState {
 
     /// Undo the most recent command. No-op when the cursor is at 0.
     pub fn undo(&mut self) -> Result<(), BuilderError> {
+        // Else the next catalogue edit would count from before this undo.
+        self.flush_catalog_session()?;
         if self.command_cursor == 0 {
             return Ok(());
         }
@@ -265,6 +267,7 @@ impl BuilderState {
 
     /// Re-apply a previously undone command. No-op past the log tail.
     pub fn redo(&mut self) -> Result<(), BuilderError> {
+        self.flush_catalog_session()?;
         if self.command_cursor >= self.command_log.len() {
             return Ok(());
         }
@@ -351,10 +354,12 @@ impl BuilderState {
             return false;
         };
         self.sector = snap.sector.into();
+        self.index = BuilderIndex::rebuild(&self.sector);
         self.command_cursor = snap.command_log_position.min(self.command_log.len());
         self.derivations.invalidate_all();
         self.dirty = true;
         self.mark_validation_dirty();
+        self.reestablish_persisted_derived();
         self.trigger_auto_save();
         true
     }

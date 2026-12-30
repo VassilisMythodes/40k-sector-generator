@@ -58,16 +58,40 @@ pub fn load_segmentum_bundle(path: &Utf8Path) -> Result<SegmentumBundle, SectorE
         });
     }
 
-    Ok(SegmentumBundle {
+    let mut bundle = SegmentumBundle {
         source_path: path.to_path_buf(),
         root_dir,
         segmentum,
         children,
         by_id,
-    })
+    };
+    bundle.count();
+    Ok(bundle)
 }
 
 impl SegmentumBundle {
+    /// Takes over a child that was saved as `path`.
+    pub(crate) fn child_saved(&mut self, path: &Utf8Path, sector: &GeneratedSector) {
+        if let Some(child) = self.children.iter_mut().find(|c| c.sector_path == path) {
+            child.sector = sector.clone();
+            self.count();
+        }
+    }
+
+    /// The figures of the children, which can change after the segmentum was composed.
+    fn count(&mut self) {
+        let total = &mut self.segmentum.manifest;
+        (total.system_count, total.world_count, total.route_count) = (0, 0, 0);
+        for (child, loaded) in self.segmentum.children.iter_mut().zip(&self.children) {
+            child.system_count = loaded.sector.systems.len();
+            child.world_count = loaded.sector.all_worlds().count();
+            child.route_count = loaded.sector.routes.len();
+            total.system_count += child.system_count;
+            total.world_count += child.world_count;
+            total.route_count += child.route_count;
+        }
+    }
+
     pub(crate) fn child(&self, id: &str) -> Option<&LoadedSegmentumChild> {
         self.by_id.get(id).and_then(|&idx| self.children.get(idx))
     }

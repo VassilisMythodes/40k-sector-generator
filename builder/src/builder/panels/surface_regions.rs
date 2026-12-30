@@ -71,7 +71,7 @@ pub(crate) fn show_surface_regions_section(
             }
             if ui
                 .button("🗑  Clear regions")
-                .on_hover_text("Remove every region from this world (not undoable via this list)")
+                .on_hover_text("Remove every region from this world")
                 .clicked()
             {
                 working.clear();

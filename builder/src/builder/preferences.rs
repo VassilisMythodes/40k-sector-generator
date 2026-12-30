@@ -23,8 +23,12 @@ pub struct Preferences {
 impl Preferences {
     /// Resolve the default preferences path under the user's HOME. Returns
     /// `None` on platforms where `HOME` is not set (the GUI just keeps its
-    /// in-memory defaults in that case).
+    /// in-memory defaults in that case), and in unit tests, which must leave
+    /// the user's own list alone.
     pub fn default_path() -> Option<Utf8PathBuf> {
+        if cfg!(test) {
+            return None;
+        }
         // A web page has no HOME, but it does keep its files.
         let web = cfg!(target_arch = "wasm32").then(|| "/".into());
         let home_os = web.or_else(|| std::env::var_os("HOME"))?;

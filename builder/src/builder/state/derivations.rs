@@ -424,6 +424,9 @@ impl BuilderState {
             .cloned()
             .collect();
         let mut report = sectorforge::history::derive_with(&self.sector, &cfg);
+        report
+            .events
+            .retain(|e| manual.iter().all(|m| m.id != e.id));
         report.events.extend(manual);
         report
             .events

@@ -27,45 +27,57 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     // right. Hand-assigned (not round-robin) so the action buttons + metadata
     // stay grouped in column 0 and the heavier editors flow into column 1; when
     // the window is narrow the two columns collapse to one and everything stacks.
-    ui_kit::columns_responsive(ui, 2, 360.0, |cols| {
-        let n = cols.len();
-        {
-            // Left column: actions + metadata.
-            let left = &mut cols[0];
-            show_actions(left, state);
-            left.add_space(6.0);
-            show_metadata(left, state);
-            left.add_space(6.0);
-            ui_kit::collapsing_section(left, "proj_snapshots", "Snapshots", false, |ui| {
-                show_snapshots(ui, state)
-            });
-            left.add_space(4.0);
-            ui_kit::collapsing_section(left, "proj_recent", "Recent projects", false, |ui| {
-                preferences::show(ui, state)
-            });
-        }
-        {
-            // Right column — or the same single column when collapsed to one:
-            // the project tree + file / world-data editors + generation.
-            let right = &mut cols[if n > 1 { 1 } else { 0 }];
-            egui::ScrollArea::vertical()
-                .auto_shrink([false; 2])
-                .show(right, |ui| {
-                    ui_kit::collapsing_section(ui, "proj_tree", "Project tree", true, |ui| {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            ui_kit::columns_responsive(ui, 2, 360.0, |cols| {
+                let n = cols.len();
+                {
+                    // Left column: actions + metadata.
+                    let left = &mut cols[0];
+                    show_actions(left, state);
+                    left.add_space(6.0);
+                    show_metadata(left, state);
+                    left.add_space(6.0);
+                    ui_kit::collapsing_section(left, "proj_snapshots", "Snapshots", false, |ui| {
+                        show_snapshots(ui, state)
+                    });
+                    left.add_space(4.0);
+                    ui_kit::collapsing_section(
+                        left,
+                        "proj_recent",
+                        "Recent projects",
+                        false,
+                        |ui| preferences::show(ui, state),
+                    );
+                }
+                {
+                    // Right column — or the same single column when collapsed to one:
+                    // the project tree + file / world-data editors + generation.
+                    let right = &mut cols[if n > 1 { 1 } else { 0 }];
+                    ui_kit::collapsing_section(right, "proj_tree", "Project tree", true, |ui| {
                         project_tree::show(ui, state)
                     });
-                    ui_kit::collapsing_section(ui, "proj_files", "Files", false, |ui| {
+                    ui_kit::collapsing_section(right, "proj_files", "Files", false, |ui| {
                         files::show(ui, state)
                     });
-                    ui_kit::collapsing_section(ui, "proj_world_data", "World data", false, |ui| {
-                        worlds_editor::show(ui, state)
-                    });
-                    ui_kit::collapsing_section(ui, "proj_generation", "Generation", false, |ui| {
-                        generation::show(ui, state)
-                    });
-                });
-        }
-    });
+                    ui_kit::collapsing_section(
+                        right,
+                        "proj_world_data",
+                        "World data",
+                        false,
+                        |ui| worlds_editor::show(ui, state),
+                    );
+                    ui_kit::collapsing_section(
+                        right,
+                        "proj_generation",
+                        "Generation",
+                        false,
+                        |ui| generation::show(ui, state),
+                    );
+                }
+            });
+        });
 }
 
 /// §COLUMNS — project I/O action buttons (New / Open / Random / Save / Save all).
@@ -86,6 +98,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
                     seed: "seed-1".to_string(),
                     width: 8,
                     height: 8,
+                    error: None,
                 });
             }
             if ui

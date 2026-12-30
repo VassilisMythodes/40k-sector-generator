@@ -62,6 +62,10 @@ pub fn handle(ctx: &egui::Context, state: &mut BuilderState) {
             Some(_) => {}
         }
     }
+    // Nothing behind an open modal changes.
+    if state.feedback.modal.is_some() {
+        return;
+    }
     if undo {
         if let Err(e) = state.undo() {
             state.feedback.modal = Some(ModalKind::Message(format!("undo failed: {e}")));
@@ -86,8 +90,7 @@ mod tests {
     use crate::builder::BuilderCommand;
     use sectorforge::sector_model::HexCoord;
 
-    #[test]
-    fn an_extra_shift_turns_undo_into_redo() {
+    fn one_system() -> BuilderState {
         let mut state = BuilderState::new_blank("t", "T", "s", 8, 8);
         state
             .run(BuilderCommand::AddSystem {
@@ -96,24 +99,41 @@ mod tests {
                 result_id: None,
             })
             .unwrap();
-        let mut press_z = |modifiers| {
-            let key = egui::Event::Key {
-                key: egui::Key::Z,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers,
-            };
-            let input = egui::RawInput {
-                events: vec![key],
-                modifiers,
-                ..Default::default()
-            };
-            let _ = egui::Context::default().run(input, |ctx| handle(ctx, &mut state));
-            state.sector.systems.len()
+        state
+    }
+
+    /// Returns how many systems there are afterwards.
+    fn press_z(state: &mut BuilderState, modifiers: egui::Modifiers) -> usize {
+        let key = egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
         };
-        assert_eq!(press_z(egui::Modifiers::COMMAND), 0);
+        let input = egui::RawInput {
+            events: vec![key],
+            modifiers,
+            ..Default::default()
+        };
+        let _ = egui::Context::default().run(input, |ctx| handle(ctx, state));
+        state.sector.systems.len()
+    }
+
+    #[test]
+    fn an_extra_shift_turns_undo_into_redo() {
+        let mut state = one_system();
+        assert_eq!(press_z(&mut state, egui::Modifiers::COMMAND), 0);
         let with_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
-        assert_eq!(press_z(with_shift), 1);
+        assert_eq!(press_z(&mut state, with_shift), 1);
+    }
+
+    #[test]
+    fn an_open_popup_keeps_undo_away() {
+        let mut state = one_system();
+        state.feedback.modal = Some(ModalKind::CommitIterative);
+        assert_eq!(press_z(&mut state, egui::Modifiers::COMMAND), 1);
+        state.feedback.modal = None;
+        assert_eq!(press_z(&mut state, egui::Modifiers::COMMAND), 0);
     }
 }

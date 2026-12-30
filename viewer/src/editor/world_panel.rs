@@ -11,7 +11,7 @@ use crate::palette;
 
 use super::enums::STAR_COLOUR_CODES;
 use super::state::{EditorState, Selection};
-use super::ui_helpers::{combo_str, dim, label, section, text_field_id};
+use super::ui_helpers::{combo_str, dim, label, number_field, section, text_field_id};
 
 pub(crate) fn show_world_inspector(ui: &mut Ui, state: &mut EditorState) {
     let Selection::World {
@@ -42,14 +42,7 @@ pub(crate) fn show_world_inspector(ui: &mut Ui, state: &mut EditorState) {
 
     ui.horizontal(|ui| {
         label(ui, "ORBIT");
-        let mut orbit_i = i32::from(w.orbit);
-        if ui
-            .add(egui::DragValue::new(&mut orbit_i).range(1..=99))
-            .changed()
-        {
-            w.orbit = orbit_i.clamp(1, 99) as u8;
-            dirty = true;
-        }
+        dirty |= number_field(ui, &mut w.orbit, 1..=99);
     });
 
     ui.add_space(6.0);

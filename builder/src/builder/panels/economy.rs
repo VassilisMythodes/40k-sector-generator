@@ -333,7 +333,8 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                 for key in RESOURCE_KEYS {
                     ui.label(resource_human(key))
                         .on_hover_text(format!("schema: {key}"));
-                    let mut v = vector.get(key);
+                    // Rounded here: the slider reports its own rounding as an edit.
+                    let mut v = vector.get(key).round();
                     if ui
                         .add(egui::Slider::new(&mut v, -100.0..=100.0).fixed_decimals(0))
                         .changed()
@@ -397,7 +398,7 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                 for key in STRATEGIC_RESOURCE_KEYS {
                     ui.label(strategic_human(key))
                         .on_hover_text(format!("schema: {key}"));
-                    let mut v = strat.get(key);
+                    let mut v = strat.get(key).round();
                     if ui
                         .add(egui::Slider::new(&mut v, 0.0..=100.0).fixed_decimals(0))
                         .changed()
@@ -868,8 +869,13 @@ fn show_economy_config_editor(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 fn show_world_type_rows(ui: &mut Ui, cfg: &mut EconomyConfig, changed: &mut bool) {
-    ui.collapsing(
-        format!("Resource bonus by world type ({})", cfg.by_world_type.len()),
+    egui::CollapsingHeader::new(format!(
+        "Resource bonus by world type ({})",
+        cfg.by_world_type.len()
+    ))
+    .id_salt("econ_by_world_type")
+    .show(
+        ui,
         |ui| {
             ui.label(
                 RichText::new("Per world type, how much it adds to or removes from each raw resource (schema: by_world_type).")
@@ -889,6 +895,7 @@ fn show_world_type_rows(ui: &mut Ui, cfg: &mut EconomyConfig, changed: &mut bool
                                 .add(
                                     egui::DragValue::new(&mut v)
                                         .range(-100.0..=100.0)
+                                        .clamp_existing_to_range(false)
                                         .speed(0.5),
                                 )
                                 .changed()
@@ -941,35 +948,42 @@ fn show_multiplier_rows(
     description: &str,
     changed: &mut bool,
 ) {
-    ui.collapsing(
-        format!("Output multiplier by {header_noun} ({})", map.len()),
-        |ui| {
-            ui.label(RichText::new(description).color(Color32::DARK_GRAY));
-            let mut remove: Option<String> = None;
-            for (key, v) in map.iter_mut() {
-                ui.horizontal(|ui| {
-                    ui.monospace(key);
-                    if ui
-                        .add(egui::DragValue::new(v).range(0.0..=4.0).speed(0.05))
-                        .changed()
-                    {
-                        *changed = true;
-                    }
-                    if ui
-                        .button(RichText::new("🗑").color(palette::danger()))
-                        .on_hover_text(format!("Remove the “{key}” row"))
-                        .clicked()
-                    {
-                        remove = Some(key.clone());
-                    }
-                });
-            }
-            if let Some(k) = remove {
-                map.remove(&k);
-                *changed = true;
-            }
-        },
-    );
+    egui::CollapsingHeader::new(format!(
+        "Output multiplier by {header_noun} ({})",
+        map.len()
+    ))
+    .id_salt(header_noun)
+    .show(ui, |ui| {
+        ui.label(RichText::new(description).color(Color32::DARK_GRAY));
+        let mut remove: Option<String> = None;
+        for (key, v) in map.iter_mut() {
+            ui.horizontal(|ui| {
+                ui.monospace(key);
+                if ui
+                    .add(
+                        egui::DragValue::new(v)
+                            .range(0.0..=4.0)
+                            .clamp_existing_to_range(false)
+                            .speed(0.05),
+                    )
+                    .changed()
+                {
+                    *changed = true;
+                }
+                if ui
+                    .button(RichText::new("🗑").color(palette::danger()))
+                    .on_hover_text(format!("Remove the “{key}” row"))
+                    .clicked()
+                {
+                    remove = Some(key.clone());
+                }
+            });
+        }
+        if let Some(k) = remove {
+            map.remove(&k);
+            *changed = true;
+        }
+    });
 }
 
 // ── label helpers ───────────────────────────────────────────────────────────

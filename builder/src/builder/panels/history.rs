@@ -207,7 +207,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "First millennium the chronicle can place events in (schema: epoch_start). 40 = M40.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.epoch_start).range(1..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.epoch_start)
+                        .range(1..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -217,7 +221,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Last millennium the chronicle can place events in (schema: epoch_end).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.epoch_end).range(1..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.epoch_end)
+                        .range(1..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -227,7 +235,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most chronicle events kept for any single world (schema: max_events_per_world).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_events_per_world).range(0..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_events_per_world)
+                        .range(0..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -237,7 +249,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most chronicle events kept for any single system (schema: max_events_per_system).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_events_per_system).range(0..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_events_per_system)
+                        .range(0..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -247,7 +263,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most chronicle events kept for any single route (schema: max_events_per_route).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_events_per_route).range(0..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_events_per_route)
+                        .range(0..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -257,7 +277,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "How many top-weighted events to surface as sector highlights (schema: key_events_top_n).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.key_events_top_n).range(0..=200))
+                .add(
+                    egui::DragValue::new(&mut cfg.key_events_top_n)
+                        .range(0..=200)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -267,7 +291,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most chronicle events kept per subsector (schema: max_subsector_events).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_subsector_events).range(0..=1024))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_subsector_events)
+                        .range(0..=1024)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -330,6 +358,7 @@ fn show_eras_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .add(
                             egui::DragValue::new(&mut era.relative_start)
                                 .range(-2000..=2000)
+                                .clamp_existing_to_range(false)
                                 .speed(1),
                         )
                         .changed();
@@ -342,6 +371,7 @@ fn show_eras_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .add(
                             egui::DragValue::new(&mut era.relative_end)
                                 .range(-2000..=2000)
+                                .clamp_existing_to_range(false)
                                 .speed(1),
                         )
                         .changed();
@@ -512,6 +542,7 @@ fn show_event_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .add(
                             egui::DragValue::new(&mut rule.minimum_events)
                                 .range(0..=99)
+                                .clamp_existing_to_range(false)
                                 .speed(1),
                         )
                         .changed();

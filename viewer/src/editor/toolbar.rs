@@ -32,10 +32,10 @@ pub(crate) fn editor_toolbar(ui: &mut Ui, state: &mut EditorState) {
             let default = state
                 .sector
                 .as_ref()
-                .map(|s| s.id.clone())
+                .map(|s| sectorforge::export::file_stem(&s.id))
                 .unwrap_or_default();
             state.dialog = Dialog::SaveAs {
-                name: default.to_string(),
+                name: default,
                 error: None,
             };
         }

@@ -24,4 +24,6 @@ pub(crate) use settings_panel::show_settings;
 pub use state::EditorState;
 pub(crate) use system_panel::show_system_inspector;
 pub(crate) use toolbar::editor_toolbar;
+#[cfg(test)]
+pub(crate) use ui_helpers::press;
 pub(crate) use world_panel::show_world_inspector;

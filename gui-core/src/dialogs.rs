@@ -13,6 +13,25 @@ use camino::{Utf8Path, Utf8PathBuf};
 /// What the files are called, and how their names end.
 pub type Filter = (&'static str, &'static str);
 
+const PROJECTS: &str = "/Projects";
+
+/// `typed` as a path inside `/Projects` that ends in `extension`. `None` when it names nothing.
+pub fn in_projects(typed: &str, extension: Option<&str>) -> Option<Utf8PathBuf> {
+    let typed = Utf8PathBuf::from(typed.trim().replace('\\', "/"));
+    let inside = typed.strip_prefix(PROJECTS).unwrap_or(&typed).as_str();
+    let mut path = Utf8PathBuf::from(PROJECTS);
+    // Files does not list names that begin with a dot, and `..` is another folder.
+    let parts = inside.split('/').map(|part| part.trim_start_matches('.'));
+    path.extend(parts.filter(|part| !part.is_empty()));
+    if path == PROJECTS {
+        return None;
+    }
+    match extension {
+        Some(end) if path.extension() != extension => Some(format!("{path}.{end}").into()),
+        _ => Some(path),
+    }
+}
+
 /// The button that asks for [`new_project_parent`] and then creates the project there.
 pub const CREATE_LABEL: &str = if cfg!(target_arch = "wasm32") {
     "📁  Create"
@@ -117,18 +136,17 @@ mod platform {
 mod platform {
     use std::cell::RefCell;
 
-    use super::{Filter, Utf8Path, Utf8PathBuf};
+    use super::{in_projects, Filter, Utf8Path, Utf8PathBuf, PROJECTS};
     use wasm_bindgen::prelude::*;
 
     const DOWNLOADS: &str = "/Downloads";
-    const PROJECTS: &str = "/Projects";
 
     #[wasm_bindgen]
     extern "C" {
         #[wasm_bindgen(js_namespace = page)]
         fn ask_path(title: &str, suggested: &str) -> Option<String>;
         #[wasm_bindgen(js_namespace = page)]
-        fn confirm(question: &str) -> bool;
+        pub fn confirm(question: &str) -> bool;
         /// Opens the page's own list of files. The answer arrives in [`chosen`].
         #[wasm_bindgen(js_namespace = page)]
         fn choose(title: &str, extension: Option<&str>);
@@ -152,10 +170,8 @@ mod platform {
         CHOSEN.with_borrow_mut(mine).map(|(_, path)| path)
     }
 
-    fn ask(title: &str, suggested: &Utf8Path) -> Option<Utf8PathBuf> {
-        let typed = ask_path(title, suggested.as_str())?;
-        let name = Some(typed.trim()).filter(|name| !name.is_empty())?;
-        let path = Utf8Path::new(PROJECTS).join(name);
+    fn ask(title: &str, suggested: &Utf8Path, extension: Option<&str>) -> Option<Utf8PathBuf> {
+        let path = in_projects(&ask_path(title, suggested.as_str())?, extension)?;
         let free = !sectorforge::fs::exists(&path);
         (free || confirm(&format!("{path} already exists. Overwrite it?"))).then_some(path)
     }
@@ -169,7 +185,7 @@ mod platform {
     }
 
     pub fn save_folder(title: &str, name: &str) -> Option<Utf8PathBuf> {
-        ask(title, &Utf8Path::new(PROJECTS).join(name))
+        ask(title, &Utf8Path::new(PROJECTS).join(name), None)
     }
 
     pub fn open_folder(title: &str, clicked: bool) -> Option<Utf8PathBuf> {
@@ -187,11 +203,12 @@ mod platform {
 
     pub fn save_file(
         title: &str,
-        _filter: Filter,
+        filter: Filter,
         name: &str,
         dir: Option<&Utf8Path>,
     ) -> Option<Utf8PathBuf> {
-        ask(title, &dir.unwrap_or(Utf8Path::new(PROJECTS)).join(name))
+        let suggested = dir.unwrap_or(Utf8Path::new(PROJECTS)).join(name);
+        ask(title, &suggested, Some(filter.1))
     }
 
     pub fn export_file(_title: &str, _filter: Filter, name: &str) -> Option<Utf8PathBuf> {
@@ -200,3 +217,31 @@ mod platform {
 }
 
 pub use platform::*;
+
+#[cfg(test)]
+mod tests {
+    use super::{in_projects, Utf8Path};
+
+    #[test]
+    fn whatever_is_typed_ends_in_projects() {
+        let saved = |typed, extension, path| {
+            let path = Utf8Path::new(path);
+            assert_eq!(
+                in_projects(typed, extension).as_deref(),
+                Some(path),
+                "{typed}"
+            );
+        };
+        saved("x", None, "/Projects/x");
+        saved(" /Projects/x ", None, "/Projects/x");
+        saved("/tmp/x", None, "/Projects/tmp/x");
+        saved("/Projects/../../x", None, "/Projects/x");
+        saved("..\\x\\.y", None, "/Projects/x/y");
+        saved("plain", Some("json"), "/Projects/plain.json");
+        saved("v1.2", Some("json"), "/Projects/v1.2.json");
+        saved("a.json", Some("json"), "/Projects/a.json");
+        for nothing in ["", " ", "/", "..", "/Projects/"] {
+            assert_eq!(in_projects(nothing, Some("json")), None, "{nothing}");
+        }
+    }
+}

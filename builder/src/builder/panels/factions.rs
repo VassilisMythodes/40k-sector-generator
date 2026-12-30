@@ -355,23 +355,28 @@ fn show_roster_list(ui: &mut Ui, state: &mut BuilderState) {
                                         is_selected,
                                         |ui| {
                                             palette::draw_faction_swatch(ui, resolve_style(f));
-                                            ui.label(
-                                                RichText::new(f.name.as_str())
-                                                    .color(name_color)
-                                                    .strong(),
-                                            );
-                                            ui.label(
-                                                RichText::new(format!("({})", f.id))
-                                                    .color(palette::chrome_text_dim())
-                                                    .small(),
-                                            );
-                                            let rem = ui.available_width();
-                                            ui.add_space((rem - 22.0).max(0.0));
-                                            ui.small_button("×")
-                                                .on_hover_text(
-                                                    "Remove this faction from the roster",
-                                                )
-                                                .clicked()
+                                            card::text_and_end(
+                                                ui,
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(f.name.as_str())
+                                                            .color(name_color)
+                                                            .strong(),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!("({})", f.id))
+                                                            .color(palette::chrome_text_dim())
+                                                            .small(),
+                                                    );
+                                                },
+                                                |ui| {
+                                                    ui.small_button("×")
+                                                        .on_hover_text(
+                                                            "Remove this faction from the roster",
+                                                        )
+                                                        .clicked()
+                                                },
+                                            )
                                         },
                                     );
                                     if del_clicked {
@@ -569,6 +574,7 @@ fn identity_grid(ui: &mut Ui, draft: &mut FactionDef) {
                 egui::DragValue::new(&mut draft.weight)
                     .speed(0.1)
                     .range(0.0..=100.0)
+                    .clamp_existing_to_range(false)
                     .max_decimals(2),
             );
         },
@@ -658,7 +664,7 @@ where
 /// in the roster. Custom values stay reachable, but only from inside the opened
 /// popup, so they can no longer be entered by accident.
 fn editable_combo(ui: &mut Ui, salt: &str, value: &mut String, presets: &[&str]) {
-    ui_kit::combo(
+    let list = ui_kit::combo(
         salt,
         if value.is_empty() {
             "(unset)".to_owned()
@@ -678,8 +684,9 @@ fn editable_combo(ui: &mut Ui, salt: &str, value: &mut String, presets: &[&str])
             egui::TextEdit::singleline(value)
                 .hint_text("non-preset value")
                 .desired_width(160.0),
-        );
+        )
     });
+    super::keep_list_open(ui, list.inner);
 }
 
 // ── preferences (multi-pickers) ─────────────────────────────────────────────
@@ -991,7 +998,7 @@ fn id_combo(ui: &mut Ui, salt: &str, slot: &mut Option<FactionId>, options: &[St
     let current = slot.as_ref().map(|f| f.to_string());
     let label = current.clone().unwrap_or_else(|| "(none)".to_owned());
     ui.horizontal(|ui| {
-        ui_kit::combo(salt, label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(salt, label).show_ui(ui, |ui| {
             if ui.selectable_label(slot.is_none(), "(none)").clicked() {
                 *slot = None;
             }
@@ -1004,14 +1011,12 @@ fn id_combo(ui: &mut Ui, salt: &str, slot: &mut Option<FactionId>, options: &[St
             ui.separator();
             ui.label(RichText::new("custom…").small().color(Color32::DARK_GRAY));
             let mut buf = current.clone().unwrap_or_default();
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut buf)
-                        .hint_text("new id")
-                        .desired_width(160.0),
-                )
-                .changed()
-            {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut buf)
+                    .hint_text("new id")
+                    .desired_width(160.0),
+            );
+            if field.changed() {
                 let trimmed = buf.trim();
                 *slot = if trimmed.is_empty() {
                     None
@@ -1019,7 +1024,9 @@ fn id_combo(ui: &mut Ui, salt: &str, slot: &mut Option<FactionId>, options: &[St
                     Some(FactionId::new(trimmed))
                 };
             }
+            field
         });
+        super::keep_list_open(ui, list.inner);
         if slot.is_some() && ui.small_button("×").on_hover_text("clear").clicked() {
             *slot = None;
         }

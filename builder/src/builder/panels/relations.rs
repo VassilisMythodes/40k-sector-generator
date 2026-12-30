@@ -765,7 +765,10 @@ fn u8_slider(ui: &mut Ui, label: &str, help: &str, field: &mut Option<u8>, deriv
             *field = Some(value);
             changed = true;
         }
-        ui.colored_label(Color32::DARK_GRAY, format!("rules say: {derived}"));
+        // The derived value of a pinned dial is the pin itself.
+        if !enabled {
+            ui.colored_label(Color32::DARK_GRAY, format!("rules say: {derived}"));
+        }
     });
     changed
 }
@@ -788,7 +791,9 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
         return;
     };
 
-    ui.collapsing(format!("{} pinned", cfg.pair_overrides.len()), |ui| {
+    let header = format!("{} pinned", cfg.pair_overrides.len());
+    let header = egui::CollapsingHeader::new(header).id_salt("rel_pinned");
+    header.show(ui, |ui| {
         for (idx, row) in cfg.pair_overrides.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{} ↔ {}", row.a, row.b)).monospace());
@@ -896,7 +901,9 @@ fn show_kind_rules(ui: &mut Ui, state: &mut BuilderState) {
         ui_kit::placeholder(ui, "No rules yet — edit any pair above to start one.");
         return;
     };
-    ui.collapsing(format!("{} rule(s)", cfg.kind_rules.len()), |ui| {
+    let header = format!("{} rule(s)", cfg.kind_rules.len());
+    let header = egui::CollapsingHeader::new(header).id_salt("rel_kind_rules");
+    header.show(ui, |ui| {
         for (idx, row) in cfg.kind_rules.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 if ui
@@ -990,7 +997,9 @@ fn show_disposition_rules(ui: &mut Ui, state: &mut BuilderState) {
         ui_kit::placeholder(ui, "No rules yet — edit any pair above to start one.");
         return;
     };
-    ui.collapsing(format!("{} rule(s)", cfg.disposition_rules.len()), |ui| {
+    let header = format!("{} rule(s)", cfg.disposition_rules.len());
+    let header = egui::CollapsingHeader::new(header).id_salt("rel_disposition_rules");
+    header.show(ui, |ui| {
         for (idx, row) in cfg.disposition_rules.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 if ui
@@ -1014,7 +1023,12 @@ fn show_disposition_rules(ui: &mut Ui, state: &mut BuilderState) {
                     changed = true;
                 }
                 if ui
-                    .add(egui::DragValue::new(&mut row.delta).range(-3..=3).speed(1))
+                    .add(
+                        egui::DragValue::new(&mut row.delta)
+                            .range(-3..=3)
+                            .clamp_existing_to_range(false)
+                            .speed(1),
+                    )
                     .on_hover_text(
                         "Stance shift: negative warms them up, positive turns them hostile",
                     )

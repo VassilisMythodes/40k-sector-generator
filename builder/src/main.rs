@@ -101,6 +101,10 @@ fn main() -> ExitCode {
     // a breadcrumb to the OS temp dir first. See `gui-core/src/diagnostics.rs`.
     sectorforge_gui_core::diagnostics::install_panic_hook("builder");
     let cli = Cli::parse();
+    if cli.screenshot.is_some() {
+        // Without a home folder the capture stays out of the user's recent projects.
+        std::env::remove_var("HOME");
+    }
     let app = match open(&cli) {
         Ok(app) => app,
         Err(e) => {

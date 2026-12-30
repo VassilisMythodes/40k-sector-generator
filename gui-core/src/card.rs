@@ -14,23 +14,23 @@
 //! while animating), color blends via `Color32::lerp_to_gamma` (wrapped in
 //! [`crate::design`]).
 
-use egui::{Align, Color32, Layout, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
+use egui::{Align, Color32, Layout, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
 
 use crate::design;
 use crate::palette::with_alpha;
 
 /// A selectable, hover-animated plate row — the showcase faction-card recipe.
 ///
-/// Paints a layered background (soft accent glow → hover/selection wash →
-/// two-tone hairline depth edge → a growing brass selection bar → a hairline
-/// accent border), every layer eased off `animate_bool_with_time`, then runs
-/// `content` *inside* the plate so the caller adds ordinary widgets (a swatch,
-/// labels, a delete button). Rows share a fixed height for a clean list rhythm.
+/// Paints a layered background (hover/selection wash → two-tone hairline depth
+/// edge → a growing brass selection bar → a hairline accent border), every layer
+/// eased off `animate_bool_with_time`, behind `content`, where the caller adds
+/// ordinary widgets (a swatch, labels, a delete button). Rows share a minimum
+/// height for a clean list rhythm; taller content makes the row taller.
 ///
 /// Returns the plate's click [`Response`] (use `.clicked()` for selection) and
 /// the value `content` returns — e.g. whether an inner delete button was
-/// clicked. Check that flag *before* the row's `.clicked()`, so a delete press
-/// doesn't also select the row.
+/// clicked. A button inside the row takes its own click, everything else in the
+/// row counts as a click on the row.
 pub fn selectable_plate<R>(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash,
@@ -55,40 +55,51 @@ pub fn selectable_void_plate<R>(
     plate_with(ui, id_salt, selected, paint_void_plate, content)
 }
 
-/// Shared plate body: reserve a fixed-height, full-width row, ease hover +
-/// selection off `animate_bool_with_time`, run `paint` for the backdrop, lay the
-/// caller's `content` inside, then assert the row click *after* the content so it
-/// wins the hit-test (the §BEAUTY "dead-centre tab" fix). The backdrop `paint` is
-/// the only thing that differs between the brass [`selectable_plate`] and the
-/// void [`selectable_void_plate`].
+/// Row content with `end` (a button, a tag) at the right edge and `text` in the
+/// room that is left, cut off where it does not fit. So the row never asks for
+/// more width than its list has, which would make the list wider in every frame.
+pub fn text_and_end<R>(
+    ui: &mut Ui,
+    text: impl FnOnce(&mut Ui),
+    end: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let r = end(ui);
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            text(ui);
+        });
+        r
+    })
+    .inner
+}
+
+/// Shared plate body: a full-width row that is at least one control high, with
+/// `paint` for the backdrop and the caller's `content` in front of it. The
+/// backdrop `paint` is the only thing that differs between the brass
+/// [`selectable_plate`] and the void [`selectable_void_plate`].
 fn plate_with<R>(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash,
     selected: bool,
-    paint: impl FnOnce(&Ui, Rect, f32, f32),
+    paint: impl FnOnce(&Ui, Rect, f32, f32) -> Shape,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> (Response, R) {
     let id = ui.make_persistent_id(id_salt);
-    // Stable id for the row's click interaction, asserted *after* the content is
-    // drawn (see below) so it sits on top of the inner widgets in the hit-test.
     let row_id = id.with("row");
     let row_h = (ui.spacing().interact_size.y + design::SPACE_XS).max(28.0);
     let full_w = ui.available_width();
-    // Reserve the row's space here; the click interaction itself is asserted at
-    // the end (after the content) — see the comment on the `ui.interact` below.
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(full_w, row_h), Sense::hover());
+    let (mut rect, _) = ui.allocate_exact_size(Vec2::new(full_w, row_h), Sense::hover());
+    // egui gives a click to the widget that was added last, so the row comes
+    // before its content: a button inside then gets its own clicks.
+    let hovered = ui.interact(rect, row_id, Sense::click()).contains_pointer();
 
     // Eased motion: hover lift + selection. Both auto-request a repaint while in
     // flight, so the row settles smoothly without us driving an animation loop.
-    // Hover is read from the *previous* frame's row interaction — this frame's
-    // authoritative interaction is asserted after the content (below), and the
-    // animation can't depend on a value that doesn't exist yet. The one-frame
-    // lag on the hover wash is imperceptible.
     let ctx = ui.ctx().clone();
-    let prev_hovered = ctx.read_response(row_id).is_some_and(|r| r.hovered());
     let t_h = design::ease_out_cubic(ctx.animate_bool_with_time(
         id.with("hover"),
-        prev_hovered,
+        hovered,
         design::MOTION_BASE,
     ));
     let t_s = design::ease_out_cubic(ctx.animate_bool_with_time(
@@ -97,148 +108,131 @@ fn plate_with<R>(
         design::MOTION_BASE,
     ));
 
-    paint(ui, rect, t_h, t_s);
+    // The content decides how tall the row is, so the backdrop is filled in last.
+    let backdrop = ui.painter().add(Shape::Noop);
 
     // Content sits inside the plate, clear of the selection bar on the left.
     let inner = Rect::from_min_max(
         Pos2::new(rect.left() + design::SPACE_SM, rect.top()),
         Pos2::new(rect.right() - design::SPACE_XS, rect.bottom()),
     );
-    let r = ui
-        .allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
-            ui.with_layout(Layout::left_to_right(Align::Center), content)
-                .inner
-        })
-        .inner;
-
-    // Assert the row's click interaction over the WHOLE rect *after* the content
-    // is laid out, so it wins the hit-test against the inner widgets. Without
-    // this, a non-clickable label that grows to fill the row centre (as the
-    // bundled OFL fonts do — taller than egui's built-in face) becomes the
-    // topmost widget under the pointer and swallows the click, leaving a dead
-    // band down the middle of every plate. egui resolves overlapping widgets by
-    // registration order, so interacting last puts the row on top. This is the
-    // single shared fix for every `selectable_plate` caller — the builder nav
-    // rail and every roster rail across the builder and viewer.
+    let content = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+        // A label with selectable text would take the click of the row.
+        ui.style_mut().interaction.selectable_labels = false;
+        ui.with_layout(Layout::left_to_right(Align::Center), content)
+            .inner
+    });
+    rect.max.y = rect.max.y.max(content.response.rect.max.y);
+    ui.painter_at(rect).set(backdrop, paint(ui, rect, t_h, t_s));
+    // The same widget again, now with its final height.
     let response = ui.interact(rect, row_id, Sense::click());
 
-    (response, r)
+    (response, content.inner)
 }
 
-/// Paint the layered plate background for hover factor `t_h` and selection
-/// factor `t_s`, both in `[0,1]`. Draw order matters — glow behind, then
-/// washes, then the depth edge / bar / border on top; the caller's content is
-/// painted after this returns.
-fn paint_plate(ui: &Ui, rect: Rect, t_h: f32, t_s: f32) {
-    let painter = ui.painter_at(rect);
-    let dark = ui.visuals().dark_mode;
+/// The neutral wash over the row under the pointer, for hover factor `t` in
+/// `[0,1]`. `gamma_multiply` because egui's `from_*_alpha` constructors blend in
+/// linear light, which makes a faint white several times brighter.
+fn hover_lift(ui: &Ui, t: f32) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::WHITE.gamma_multiply(0.1 * t)
+    } else {
+        Color32::BLACK.gamma_multiply(0.05 * t)
+    }
+}
+
+/// The layered plate background for hover factor `t_h` and selection factor
+/// `t_s`, both in `[0,1]`. Draw order matters — washes first, then the depth
+/// edge / bar / border on top.
+fn paint_plate(ui: &Ui, rect: Rect, t_h: f32, t_s: f32) -> Shape {
+    let mut shapes = Vec::new();
     let accent = design::accent(ui);
     let r = design::RADIUS_SM;
 
-    // 1) Soft accent glow underlay when selected. egui 0.29 has no blur, so an
-    //    expanded, low-alpha accent rect stands in for a halo.
+    // 1) Hover lift (neutral) or selection wash (accent). Translucent overlays,
+    //    so the plate is invisible at rest and layers over any backdrop; faint
+    //    and never both, so the text in front stays readable.
+    if t_h > 0.01 {
+        let lift = hover_lift(ui, t_h * (1.0 - t_s));
+        shapes.push(Shape::rect_filled(rect, r, lift));
+    }
     if t_s > 0.01 {
-        painter.rect_filled(
-            rect.expand(3.0 * t_s),
-            r + 3.0,
-            design::accent_glow(ui, (36.0 * t_s) as u8),
-        );
+        let wash = accent.gamma_multiply(0.15 * t_s);
+        shapes.push(Shape::rect_filled(rect, r, wash));
     }
 
-    // 2) Hover lift (neutral) + selection wash (accent). Translucent overlays,
-    //    so the plate is invisible at rest and layers over any backdrop.
-    let hover_a = (26.0 * t_h) as u8;
-    if hover_a > 0 {
-        let lift = if dark {
-            Color32::from_white_alpha(hover_a)
-        } else {
-            Color32::from_black_alpha(hover_a / 2)
-        };
-        painter.rect_filled(rect, r, lift);
-    }
-    let sel_a = (26.0 * t_s) as u8;
-    if sel_a > 0 {
-        painter.rect_filled(rect, r, design::accent_glow(ui, sel_a));
-    }
-
-    // 3) Two-tone hairline edge — top highlight, bottom shadow — the "physical
+    // 2) Two-tone hairline edge — top highlight, bottom shadow — the "physical
     //    plate" tell. Strength follows whichever of hover / selection leads.
     let edge = t_h.max(t_s);
     if edge > 0.01 {
         let x0 = rect.left() + design::SPACE_XS;
         let x1 = rect.right() - design::SPACE_XS;
-        painter.line_segment(
+        shapes.push(Shape::line_segment(
             [
                 Pos2::new(x0, rect.top() + 0.5),
                 Pos2::new(x1, rect.top() + 0.5),
             ],
             Stroke::new(1.0, Color32::from_white_alpha((30.0 * edge) as u8)),
-        );
-        painter.line_segment(
+        ));
+        shapes.push(Shape::line_segment(
             [
                 Pos2::new(x0, rect.bottom() - 0.5),
                 Pos2::new(x1, rect.bottom() - 0.5),
             ],
             Stroke::new(1.0, Color32::from_black_alpha((42.0 * edge) as u8)),
-        );
+        ));
     }
 
-    // 4) Brass selection bar on the left, growing from the centre.
+    // 3) Brass selection bar on the left, growing from the centre.
     if t_s > 0.01 {
         let bar_h = (rect.height() * 0.6 * t_s).max(2.0);
         let bar = Rect::from_center_size(
             Pos2::new(rect.left() + 3.0, rect.center().y),
             Vec2::new(3.0, bar_h),
         );
-        painter.rect_filled(bar, 1.5, accent);
+        shapes.push(Shape::rect_filled(bar, 1.5, accent));
     }
 
-    // 5) Hairline accent border when selected.
+    // 4) Hairline accent border when selected.
     if t_s > 0.01 {
-        painter.rect_stroke(
+        shapes.push(Shape::rect_stroke(
             rect,
             r,
             Stroke::new(1.0, design::accent_glow(ui, (140.0 * t_s) as u8)),
-        );
+        ));
     }
+    Shape::Vec(shapes)
 }
 
-/// Paint the nav rail's "cold void of space" selection plate: a deep, near-black
+/// The nav rail's "cold void of space" selection plate: a deep, near-black
 /// indigo fill (lit a little along the top for depth) strewn with a deterministic
 /// starfield that softly twinkles, finished with a cool starlight hairline.
 /// Replaces the brass [`paint_plate`] accent bar/border for nav tabs. Hover keeps
 /// the same neutral lift as [`paint_plate`] so unselected tabs still react to the
 /// pointer; the void layers only paint once selection leads.
-fn paint_void_plate(ui: &Ui, rect: Rect, t_h: f32, t_s: f32) {
-    let painter = ui.painter_at(rect);
-    let dark = ui.visuals().dark_mode;
+fn paint_void_plate(ui: &Ui, rect: Rect, t_h: f32, t_s: f32) -> Shape {
+    let mut shapes = Vec::new();
     let r = design::RADIUS_SM;
 
     // Neutral hover lift — identical vocabulary to `paint_plate`, so an
     // unselected tab still responds under the pointer.
-    let hover_a = (26.0 * t_h) as u8;
-    if hover_a > 0 {
-        let lift = if dark {
-            Color32::from_white_alpha(hover_a)
-        } else {
-            Color32::from_black_alpha(hover_a / 2)
-        };
-        painter.rect_filled(rect, r, lift);
+    if t_h > 0.01 {
+        shapes.push(Shape::rect_filled(rect, r, hover_lift(ui, t_h)));
     }
 
     if t_s <= 0.01 {
-        return;
+        return Shape::Vec(shapes);
     }
 
     // 1) Deep-space fill. A rounded near-black base, then a translucent indigo
     //    wash over the top half fakes a faint vertical gradient — egui 0.29 has no
     //    gradient fill, and a square-cornered mesh would fray the rounded corners
     //    at this row height.
-    let bot = design::VOID_BOTTOM;
-    painter.rect_filled(rect, r, with_alpha(bot, (236.0 * t_s) as u8));
-    let top = design::VOID_TOP;
+    let bot = with_alpha(design::VOID_BOTTOM, (236.0 * t_s) as u8);
+    shapes.push(Shape::rect_filled(rect, r, bot));
+    let top = with_alpha(design::VOID_TOP, (66.0 * t_s) as u8);
     let top_half = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.center().y));
-    painter.rect_filled(top_half, r, with_alpha(top, (66.0 * t_s) as u8));
+    shapes.push(Shape::rect_filled(top_half, r, top));
 
     // 2) Starfield. Positions are hashed from the row's rect, so each tab keeps a
     //    stable constellation; every star twinkles on its own phase. This is pure
@@ -258,11 +252,11 @@ fn paint_void_plate(ui: &Ui, rect: Rect, t_h: f32, t_s: f32) {
         // Twinkle in [0.35, 1.0] — never fully dark, so the field stays legible.
         let twinkle = 0.35 + 0.65 * (0.5 + 0.5 * (time * 1.7 + phase).sin());
         let peak = if bright { 235.0 } else { 130.0 };
-        painter.circle_filled(
+        shapes.push(Shape::circle_filled(
             Pos2::new(px, py),
             if bright { 1.5 } else { 0.9 },
             with_alpha(star, (peak * twinkle * t_s) as u8),
-        );
+        ));
     }
     // Keep the twinkle alive while a tab is selected, but throttled — a perpetual
     // immediate repaint would spin a core for a purely cosmetic shimmer.
@@ -270,11 +264,12 @@ fn paint_void_plate(ui: &Ui, rect: Rect, t_h: f32, t_s: f32) {
         .request_repaint_after(std::time::Duration::from_millis(64));
 
     // 3) Cool starlight hairline border (replaces the brass accent border).
-    painter.rect_stroke(
+    shapes.push(Shape::rect_stroke(
         rect,
         r,
         Stroke::new(1.0, with_alpha(star, (150.0 * t_s) as u8)),
-    );
+    ));
+    Shape::Vec(shapes)
 }
 
 /// Number of stars strewn across a selected nav void-plate.
@@ -288,4 +283,60 @@ fn star_hash(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     x ^ (x >> 31)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draws one row with two lines of text and a button; gives back the row,
+    /// the second line and the button.
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>) -> [Response; 3] {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut out = None;
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (row, (line, button)) = selectable_plate(ui, "row", false, |ui| {
+                    let line = ui.vertical(|ui| {
+                        ui.label("first line");
+                        ui.label("second line")
+                    });
+                    (line.inner, ui.button("x"))
+                });
+                out = Some([row, line, button]);
+            });
+        });
+        out.unwrap()
+    }
+
+    #[test]
+    fn a_button_in_a_row_keeps_its_click_and_the_rest_is_the_row() {
+        let ctx = egui::Context::default();
+        let [row, line, button] = frame(&ctx, vec![]);
+        assert!(row.rect.contains_rect(line.rect), "row covers both lines");
+
+        // On the button, beside it, and on the text of the second line.
+        for (pos, on_button) in [
+            (button.rect.center(), true),
+            (button.rect.right_center() + Vec2::new(20.0, 0.0), false),
+            (line.rect.center(), false),
+        ] {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            frame(&ctx, vec![egui::Event::PointerMoved(pos), press(true)]);
+            let [row, _, button] = frame(&ctx, vec![press(false)]);
+            assert_eq!(
+                (button.clicked(), row.clicked()),
+                (on_button, !on_button),
+                "click at {pos}"
+            );
+        }
+    }
 }

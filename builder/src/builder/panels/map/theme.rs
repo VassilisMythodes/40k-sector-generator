@@ -21,6 +21,7 @@
 
 use egui::{Color32, RichText, Ui};
 
+use sectorforge::export::file_stem;
 use sectorforge::heatmap::{HeatmapMode, StabilityDimension};
 use sectorforge::map_theme::{
     normalize_name, parse_map_theme_file, resolve_map_theme, LabelDensity, LegendStyle, MapTheme,
@@ -444,7 +445,7 @@ fn save_theme_to_disk(state: &mut BuilderState) {
     let Some(root) = state.project_path.clone() else {
         return;
     };
-    let name = state.theme_panel.save_name.trim().to_string();
+    let name = file_stem(state.theme_panel.save_name.trim());
     let mut cfg = state.config.outputs.bitmap.theme.clone();
     if cfg.name.is_none() {
         cfg.name = Some(name.clone());
@@ -475,7 +476,7 @@ fn load_theme_from_disk(state: &mut BuilderState) {
     let Some(root) = state.project_path.clone() else {
         return;
     };
-    let name = state.theme_panel.save_name.trim().to_string();
+    let name = file_stem(state.theme_panel.save_name.trim());
     let path = root
         .join("data")
         .join("map_themes")
@@ -681,7 +682,12 @@ fn factor_row(
     labeled(ui, label, help, |ui| {
         let mut v = slot.unwrap_or(def);
         if ui
-            .add(egui::DragValue::new(&mut v).speed(0.01).range(min..=max))
+            .add(
+                egui::DragValue::new(&mut v)
+                    .speed(0.01)
+                    .range(min..=max)
+                    .clamp_existing_to_range(false),
+            )
             .changed()
         {
             *slot = Some(v);

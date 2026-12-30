@@ -92,7 +92,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
             "Sector width in hexes (schema: sector_width). Locked equal to height — sectors are always square.",
             |ui| {
                 if ui
-                    .add(egui::DragValue::new(&mut gen.sector_width).range(1..=200))
+                    .add(
+                        egui::DragValue::new(&mut gen.sector_width)
+                            .range(1..=200)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed()
                 {
                     gen.sector_height = gen.sector_width;
@@ -106,7 +110,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
             "Sector height in hexes (schema: sector_height). Locked equal to width — sectors are always square.",
             |ui| {
                 if ui
-                    .add(egui::DragValue::new(&mut gen.sector_height).range(1..=200))
+                    .add(
+                        egui::DragValue::new(&mut gen.sector_height)
+                            .range(1..=200)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed()
                 {
                     gen.sector_width = gen.sector_height;
@@ -120,7 +128,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "How many star systems to place (schema: system_count).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut gen.system_count).range(0..=2000))
+                        .add(
+                            egui::DragValue::new(&mut gen.system_count)
+                                .range(0..=2000)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -130,7 +142,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Fewest worlds any system may hold (schema: min_worlds_per_system).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut gen.min_worlds_per_system).range(0..=20))
+                        .add(
+                            egui::DragValue::new(&mut gen.min_worlds_per_system)
+                                .range(0..=20)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -140,7 +156,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Most worlds any system may hold (schema: max_worlds_per_system).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut gen.max_worlds_per_system).range(0..=20))
+                        .add(
+                            egui::DragValue::new(&mut gen.max_worlds_per_system)
+                                .range(0..=20)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -150,7 +170,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "How many notable features each world may gain (schema: world_feature_count).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut gen.world_feature_count).range(0..=10))
+                        .add(
+                            egui::DragValue::new(&mut gen.world_feature_count)
+                                .range(0..=10)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -170,10 +194,10 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Higher = systems clump into denser pockets (schema: placement.cluster_bias).",
                 |ui| {
                     changed |= ui
-                        .add(egui::Slider::new(
-                            &mut gen.placement.cluster_bias,
-                            0.0..=1.0,
-                        ))
+                        .add(
+                            egui::Slider::new(&mut gen.placement.cluster_bias, 0.0..=1.0)
+                                .clamping(egui::SliderClamping::Edits),
+                        )
                         .changed();
                 },
             );
@@ -185,7 +209,8 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 changed |= ui
                     .add(
                         egui::DragValue::new(&mut gen.placement.minimum_system_distance)
-                            .range(1..=16),
+                            .range(1..=16)
+                            .clamp_existing_to_range(false),
                     )
                     .changed();
             },
@@ -198,10 +223,13 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
             "Higher = worlds in a system lean toward one star colour (schema: world_selection.same_star_colour_bias).",
             |ui| {
                 changed |= ui
-                    .add(egui::Slider::new(
-                        &mut gen.world_selection.same_star_colour_bias,
-                        0.0..=5.0,
-                    ))
+                    .add(
+                        egui::Slider::new(
+                            &mut gen.world_selection.same_star_colour_bias,
+                            0.0..=5.0,
+                        )
+                        .clamping(egui::SliderClamping::Edits),
+                    )
                     .changed();
             },
         );
@@ -244,7 +272,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Longest a single route may span, in hexes (schema: routes.max_route_distance).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut gen.routes.max_route_distance).range(1..=16))
+                        .add(
+                            egui::DragValue::new(&mut gen.routes.max_route_distance)
+                                .range(1..=16)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -254,7 +286,10 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Higher = more routes drawn between systems (schema: routes.route_density).",
                 |ui| {
                     changed |= ui
-                        .add(egui::Slider::new(&mut gen.routes.route_density, 0.0..=1.0))
+                        .add(
+                            egui::Slider::new(&mut gen.routes.route_density, 0.0..=1.0)
+                                .clamping(egui::SliderClamping::Edits),
+                        )
                         .changed();
                 },
             );
@@ -276,7 +311,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
             "Fewest worlds a faction needs before it counts as present (schema: relations.min_world_presence).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut gen.relations.min_world_presence).range(0..=64))
+                    .add(
+                        egui::DragValue::new(&mut gen.relations.min_world_presence)
+                            .range(0..=64)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );

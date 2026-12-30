@@ -110,7 +110,7 @@ impl ExportJob {
                     sectorforge::system_map::write_one_system_png(
                         sys,
                         &sector.factions,
-                        &dir.join(format!("{}.png", sys.id)),
+                        &dir.join(format!("{}.png", export::file_stem(&sys.id))),
                         self.scale,
                         system_opts.clone(),
                     )?;
@@ -146,7 +146,8 @@ impl ExportJob {
                     Some(_) => "incl. data folder",
                     None => "no data folder - project not loaded",
                 };
-                return Ok(format!("exported to {} ({data})", path.join(&*sector.id)));
+                let folder = path.join(export::sanitize_dir_name(&sector.id));
+                return Ok(format!("exported to {folder} ({data})"));
             }
         }
         Ok(format!("exported {path}"))
@@ -271,26 +272,27 @@ impl App {
         let file = |kind, ext, name: String| {
             dialogs::export_file(&format!("Export {kind}"), (kind, ext), &name)
         };
+        let sector_name = export::file_stem(&sector.id);
         let (id, description, path) = match &action {
             PendingExport::SectorPng => (
                 "export-sector-png",
                 "sector PNG export",
-                file("PNG", "png", format!("{}-sector.png", sector.id)),
+                file("PNG", "png", format!("{sector_name}-sector.png")),
             ),
             PendingExport::SectorSvg => (
                 "export-sector-svg",
                 "sector SVG export",
-                file("SVG", "svg", format!("{}-sector.svg", sector.id)),
+                file("SVG", "svg", format!("{sector_name}-sector.svg")),
             ),
             PendingExport::SectorHtml => (
                 "export-sector-html",
                 "sector HTML export",
-                file("HTML", "html", format!("{}-sector.html", sector.id)),
+                file("HTML", "html", format!("{sector_name}-sector.html")),
             ),
             PendingExport::SystemPng(system) => (
                 "export-system-png",
                 "system PNG export",
-                file("PNG", "png", format!("{system}.png")),
+                file("PNG", "png", format!("{}.png", export::file_stem(system))),
             ),
             PendingExport::AllSystemPngs => (
                 ALL_SYSTEM_PNG_JOB_ID,
@@ -387,5 +389,31 @@ mod tests {
         let bundle = dir.join("worker").join(&*sector.id);
         assert!(bundle.join("out/sector.json").is_file());
         assert!(bundle.join("data/worlds.toml").is_file());
+    }
+
+    /// A sector of someone else can have any id.
+    #[test]
+    fn an_id_does_not_lead_out_of_the_export_folder() {
+        use sectorforge::sector_model::{empty_sector, HexCoord, SystemKind};
+
+        let mut sector = empty_sector("s", "S", "s", 8, 8);
+        sector
+            .add_system_full(HexCoord { q: 0, r: 0 }, "One", SystemKind::Star, None)
+            .unwrap();
+        sector.systems[0].id = sectorforge::ids::SystemId::new("../../x");
+        let tmp = tempfile::tempdir().unwrap();
+        let path = Utf8Path::from_path(tmp.path()).unwrap().join("export");
+        let job = ExportJob {
+            action: PendingExport::AllSystemPngs,
+            sector: Arc::new(sector),
+            path: path.clone(),
+            scale: 1,
+            theme: "print_mono".into(),
+            heatmap: HeatmapMode::Off,
+            route_view_mode: RouteViewMode::TopLevel,
+        };
+        let status = crate::jobs::run_received_job::<ExportJob>(&serde_json::to_vec(&job).unwrap());
+        assert!(status.starts_with(b"\"exported 1 "), "{status:?}");
+        assert!(path.join("systems/.._.._x.png").is_file());
     }
 }

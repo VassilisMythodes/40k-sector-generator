@@ -203,9 +203,7 @@ impl App {
                     });
                 }
                 if let Some(i) = revert_idx {
-                    let (_, sec) = self.history_snapshots[i].clone();
-                    let source = self.editor.loaded_from.clone();
-                    self.set_loaded_sector(sec, source);
+                    self.revert_to_snapshot(i);
                 }
             });
         });

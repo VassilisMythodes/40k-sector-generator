@@ -35,6 +35,7 @@ use camino::Utf8Path;
 use egui::{Color32, RichText, Ui};
 
 use sectorforge::config::{HtmlTheme, OutputFormat};
+use sectorforge::export::sanitize_dir_name;
 use sectorforge::heatmap::HeatmapMode;
 use sectorforge::sector_model::HexCoord;
 use sectorforge::SectorError;
@@ -60,9 +61,11 @@ const FORMATS: &[(OutputFormat, &str)] = &[
 pub fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Export");
     ui.label(
-        RichText::new("Save your sector to files — pick an output folder, choose which formats and reports to write, then export.")
-            .small()
-            .color(Color32::DARK_GRAY),
+        RichText::new(
+            "Save your sector to files — choose which formats and reports to write, then export.",
+        )
+        .small()
+        .color(Color32::DARK_GRAY),
     );
     ui.separator();
 
@@ -128,7 +131,7 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_folder_row(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
-        let web_dir = format!("/Downloads/{}", state.sector.id);
+        let web_dir = format!("/Downloads/{}", sanitize_dir_name(&state.sector.id));
         dialogs::export_folder_button(
             ui,
             &mut state.export.output_dir,

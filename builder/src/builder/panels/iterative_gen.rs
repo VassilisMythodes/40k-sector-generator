@@ -76,6 +76,7 @@ use sectorforge_gui_core::palette;
 use sectorforge_gui_core::sector_view::{SectorGeom, SectorView};
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
+use crate::builder::project_io::free_folder;
 use crate::builder::state::GenStep;
 use crate::builder::BuilderState;
 
@@ -120,9 +121,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             ui.colored_label(palette::danger(), format!("⚠ {err}"));
             ui.add_space(2.0);
         }
-        // An edit would start a new preview and so drop the commit.
-        let committing = state.iterative_gen.as_ref().is_some_and(|s| s.committing);
-        ui.add_enabled_ui(!committing, |ui| show_step_form(ui, state));
+        // A long form scrolls, so that the preview keeps its share of a low window.
+        let step = state.iterative_gen.as_ref().map(|s| s.current_step);
+        egui::ScrollArea::vertical()
+            .id_salt(("iterative_gen_form", step))
+            .auto_shrink([false, true])
+            .max_height((ui.available_height() - 240.0).max(100.0))
+            .show(ui, |ui| show_step_form(ui, state));
         ui.separator();
         show_preview(ui, state);
     });
@@ -741,7 +746,7 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
     ui.add_space(4.0);
 
     // Structural edits can't run while `file.factions` is borrowed by the loop, so
-    // record one deferred op and apply it after the scroll area returns.
+    // record one deferred op and apply it after the loop.
     enum RowOp {
         Remove(usize),
         Duplicate(usize),
@@ -751,41 +756,36 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
     // the list (and the preview below it) stays navigable.
     let auto_open = file.factions.len() <= 4;
 
-    egui::ScrollArea::vertical()
-        .id_salt("iter_faction_roster")
-        .max_height(300.0)
-        .show(ui, |ui| {
-            for (idx, fac) in file.factions.iter_mut().enumerate() {
-                let header = if fac.name.trim().is_empty() {
-                    format!("#{}", idx + 1)
-                } else {
-                    format!("{}  ·  {}", fac.name, fac.kind)
-                };
-                egui::CollapsingHeader::new(header)
-                    .id_salt(idx)
-                    .default_open(auto_open)
-                    .show(ui, |ui| {
-                        changed |= faction_card(ui, idx, fac);
-                        ui.add_space(2.0);
-                        ui.horizontal(|ui| {
-                            if ui
-                                .button("🗐  Duplicate")
-                                .on_hover_text("Copy this faction with a new id")
-                                .clicked()
-                            {
-                                op = Some(RowOp::Duplicate(idx));
-                            }
-                            if ui
-                                .button(RichText::new("🗑  Remove").color(palette::danger()))
-                                .on_hover_text("Delete this faction from the roster")
-                                .clicked()
-                            {
-                                op = Some(RowOp::Remove(idx));
-                            }
-                        });
-                    });
-            }
-        });
+    for (idx, fac) in file.factions.iter_mut().enumerate() {
+        let header = if fac.name.trim().is_empty() {
+            format!("#{}", idx + 1)
+        } else {
+            format!("{}  ·  {}", fac.name, fac.kind)
+        };
+        egui::CollapsingHeader::new(header)
+            .id_salt(idx)
+            .default_open(auto_open)
+            .show(ui, |ui| {
+                changed |= faction_card(ui, idx, fac);
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("🗐  Duplicate")
+                        .on_hover_text("Copy this faction with a new id")
+                        .clicked()
+                    {
+                        op = Some(RowOp::Duplicate(idx));
+                    }
+                    if ui
+                        .button(RichText::new("🗑  Remove").color(palette::danger()))
+                        .on_hover_text("Delete this faction from the roster")
+                        .clicked()
+                    {
+                        op = Some(RowOp::Remove(idx));
+                    }
+                });
+            });
+    }
 
     match op {
         Some(RowOp::Remove(idx)) if idx < file.factions.len() => {
@@ -1027,6 +1027,7 @@ fn faction_palette_picker(
         egui::ScrollArea::vertical()
             .id_salt("iter_faction_palette")
             .max_height(260.0)
+            .min_scrolled_height(260.0)
             .show(ui, |ui| {
                 if needle.is_empty() {
                     // Drill-down tree: top faction → branch → force.
@@ -1394,7 +1395,7 @@ fn show_preview(ui: &mut Ui, state: &mut BuilderState) {
 fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
     egui::TopBottomPanel::bottom("iterative_gen_actions").show_inside(ui, |ui| {
         ui.add_space(4.0);
-        let (current, has_prev, has_next, running, has_dest) = {
+        let (current, has_prev, has_next, running) = {
             let Some(session) = state.iterative_gen.as_ref() else {
                 return;
             };
@@ -1403,7 +1404,6 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
                 session.current_step.prev().is_some(),
                 session.current_step.next().is_some(),
                 session.is_running(),
-                session.dest.is_some(),
             )
         };
 
@@ -1443,14 +1443,9 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
 
             // ✔ Commit — Phase C1 new-project commit: runs the full sector,
             // writes a new project, and reopens it (a session boundary).
-            let commit_hint = if has_dest {
-                "Run the full sector and save it as a new project"
-            } else {
-                "Choose a destination folder, run the full sector, and save it as a new project"
-            };
             if ui
                 .add_enabled(!running, egui::Button::new("✔  Commit…"))
-                .on_hover_text(commit_hint)
+                .on_hover_text("Run the full sector and save it as a new project")
                 .clicked()
             {
                 commit(state, ui);
@@ -1491,7 +1486,7 @@ fn cancel(state: &mut BuilderState) {
 ///    wizard) — required to write into;
 /// 2. hand off to [`BuilderState::commit_new_project`], which runs the **full**
 ///    pipeline off-thread through `Stage::LAST` with the session nonces. When the
-///    sector arrives, `pump_prefix` writes the project tree (config + catalogs +
+///    sector arrives, [`show_committing`] writes the project tree (config + catalogs +
 ///    `out/sector.json`) to `dest`, then `open_project(&dest)` →
 ///    `*state = new_state` — a **session boundary**,
 ///    so **no `BuilderCommand`** (invariant #5 carve-out), exactly like
@@ -1508,12 +1503,32 @@ fn commit(state: &mut BuilderState, ui: &mut Ui) {
             return; // the user closed the picker
         };
         let slug = sectorforge::random_sector::dir_slug(&session.root_seed);
-        session.dest = Some(parent.join(format!("iterative-{slug}")));
+        session.dest = Some(free_folder(&parent, &format!("iterative-{slug}")));
     }
 
-    // Full-run → write → reopen: `pump_prefix` finishes this in a later frame.
+    // Full-run → write → reopen: `show_committing` finishes this in a later frame.
     state.feedback.last_command_error = state.commit_new_project(ui.ctx()).err();
     ui.ctx().request_repaint();
+}
+
+/// The popup [`ModalKind::CommitIterative`](crate::builder::ModalKind::CommitIterative).
+pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
+    ui.ctx().request_repaint();
+    // The panel behind the popup may have collected the result.
+    let Some(session) = state.iterative_gen.as_mut().filter(|s| s.committing) else {
+        state.feedback.modal = None;
+        return;
+    };
+    ui.label("Generating the whole sector and saving it as a new project…");
+    ui.add(egui::ProgressBar::new(session.fraction()).show_percentage());
+    if ui.button("Cancel").clicked() {
+        // This commit has written nothing, so the next one looks for a free folder again.
+        session.dest = None;
+        state.cancel_prefix();
+        state.feedback.modal = None;
+    } else if state.pump_prefix() {
+        state.feedback.modal = None;
+    }
 }
 
 #[cfg(test)]

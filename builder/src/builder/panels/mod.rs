@@ -49,6 +49,14 @@ pub(crate) fn faction_name(
         .unwrap_or_else(|| id.to_string())
 }
 
+/// egui closes a list on every click. Opens it again after a click on `field`, the text field
+/// inside it.
+pub(crate) fn keep_list_open(ui: &egui::Ui, field: Option<egui::Response>) {
+    if let Some(field) = field.filter(egui::Response::clicked) {
+        ui.memory_mut(|m| m.open_popup(field.layer_id.id));
+    }
+}
+
 /// Optional-faction dropdown (`—` = unset) labelled via [`faction_name`], with
 /// an `id: …` hover per row. Shared by the surface-region and orbital-blockade
 /// editors (previously a byte-identical copy in each).
@@ -149,3 +157,49 @@ pub mod system;
 pub mod system_map;
 pub mod world;
 pub mod worlds_editor;
+
+#[cfg(test)]
+mod tests {
+    use super::keep_list_open;
+
+    #[test]
+    fn the_text_field_of_a_list_takes_the_click_and_the_text() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        // Draws the list; gives back where its button and, while it is open, its field are.
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut at = (egui::Pos2::ZERO, None);
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let list = egui::ComboBox::from_id_salt("list")
+                        .show_ui(ui, |ui| ui.text_edit_singleline(&mut text));
+                    at.0 = list.response.rect.center();
+                    at.1 = list.inner.as_ref().map(|field| field.rect.center());
+                    keep_list_open(ui, list.inner);
+                });
+            });
+            at
+        };
+        let click = |pos| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            vec![egui::Event::PointerMoved(pos), press(true), press(false)]
+        };
+
+        let (button, _) = frame(vec![]);
+        frame(click(button));
+        let (_, field) = frame(vec![]);
+        frame(click(field.expect("the list is open")));
+        frame(vec![egui::Event::Text("x".into())]);
+
+        assert_eq!(text, "x");
+    }
+}

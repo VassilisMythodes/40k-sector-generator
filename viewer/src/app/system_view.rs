@@ -145,7 +145,7 @@ impl App {
                     }
                 });
             });
-        ScrollArea::both().show(ui, |ui| {
+        ScrollArea::both().id_salt("system").show(ui, |ui| {
             let sys_clone = self.system_by_id(system_id.as_str()).cloned();
             let Some(sys) = sys_clone else {
                 ui.label(RichText::new("system not found").color(palette::danger()));

@@ -5,7 +5,7 @@
 //! success.
 
 use camino::Utf8PathBuf;
-use egui::{Color32, RichText, ScrollArea};
+use egui::{Color32, RichText};
 
 use crate::builder::preferences::Preferences;
 use crate::builder::project_io::open_project;
@@ -24,23 +24,19 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     let mut prefs = Preferences::load();
     let mut remove_idx: Option<usize> = None;
     let mut open_path: Option<Utf8PathBuf> = None;
-    ScrollArea::vertical()
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            if prefs.recent_projects.is_empty() {
-                ui.colored_label(Color32::GRAY, "(no recent projects)");
+    if prefs.recent_projects.is_empty() {
+        ui.colored_label(Color32::GRAY, "(no recent projects)");
+    }
+    for (idx, path) in prefs.recent_projects.iter().enumerate() {
+        ui.horizontal(|ui| {
+            if ui.button(path.as_str()).clicked() {
+                open_path = Some(path.clone());
             }
-            for (idx, path) in prefs.recent_projects.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    if ui.button(path.as_str()).clicked() {
-                        open_path = Some(path.clone());
-                    }
-                    if ui.small_button("✖").clicked() {
-                        remove_idx = Some(idx);
-                    }
-                });
+            if ui.small_button("✖").clicked() {
+                remove_idx = Some(idx);
             }
         });
+    }
     if let Some(i) = remove_idx {
         prefs.recent_projects.remove(i);
         let _ = prefs.save();
