@@ -13,7 +13,7 @@ let included = {}; // presets and examples: path to text
 const kept = new Set(); // paths that this browser stores
 const unsent = new Map(); // changes that could not be stored yet
 let persistent = false; // whether the browser was asked not to delete the files by itself
-let failing = false; // whether the page says that the last changes are not stored
+let warned = false; // whether the page shows a warning that ends when something is stored
 
 export const make = (tag, props, ...inside) => {
   const element = Object.assign(document.createElement(tag), props);
@@ -46,7 +46,13 @@ export async function load(name) {
   program.disk_changes(); // what comes with the site needs no storing
   note();
   for (const changes of [await stored(), ...early]) receive(changes);
-  others.onmessage = ({ data }) => receive(data);
+  others.onmessage = ({ data }) => {
+    receive(data);
+    // The programs look for changed data files, but not for a changed sector.
+    if (!shown || ![...data.keys()].some(path => path.endsWith('.json') && (path === shown || path.startsWith(shown + '/')))) return;
+    warned = true;
+    note('Another tab changed or deleted the sector that is open here. Reload this page to see that, or save to keep the sector that you see.');
+  };
   openButton.disabled = false;
   return program;
 }
@@ -131,11 +137,11 @@ export async function store() {
     for (const [path, record] of batch) files.put(record, path); // `null` marks a deleted file
     await finished(change);
     for (const [path, record] of batch) if (unsent.get(path) === record) unsent.delete(path);
-    if (failing) note();
-    failing = false;
+    if (warned) note();
+    warned = false;
     return true;
   } catch (e) {
-    failing = true;
+    warned = true;
     note(`Your last changes are not stored (${e.message}). Download your work with Files before you close this page.`);
     return false;
   }
@@ -197,7 +203,8 @@ export function work(call, args, hear) {
 
 const jobs = new Map(); // key to a function that stops the job
 let unsaved = false;
-let shown; // the project in the window
+let leaving = false; // whether the visitor agreed to lose the unsaved changes
+let shown; // the project or sector in the window
 
 const page = {
   crashed,
@@ -245,11 +252,20 @@ function crashed(why, heading = 'The program stopped') {
 
 window.addEventListener('error', e => { if (e.error instanceof WebAssembly.RuntimeError || /\.wasm/.test(e.filename)) crashed(e.error); });
 // Also while the browser is still storing: leaving now would lose that.
-window.addEventListener('beforeunload', e => { if (unsaved || unsent.size) { e.preventDefault(); e.returnValue = ''; } });
-window.addEventListener('hashchange', () => { if (!down) location.reload(); }); // a link to something else to open
+window.addEventListener('beforeunload', e => {
+  if ((unsaved && !leaving) || unsent.size) { e.preventDefault(); e.returnValue = ''; }
+  leaving = false;
+});
+// A link to something else to open. The address must stay right for someone who does not leave.
+window.addEventListener('hashchange', ({ oldURL }) => {
+  if (down) return;
+  if (unsaved && !confirm('Open something else? Your unsaved changes will be lost.')) return history.replaceState(null, '', oldURL);
+  leaving = true;
+  location.reload();
+});
 // Keys that the programs use and the browser wants too.
 window.addEventListener('keydown', e => {
-  if (document.querySelector('canvas') && !document.querySelector('dialog[open]') && (e.ctrlKey || e.metaKey) && /^[akyz]$/i.test(e.key)) e.preventDefault();
+  if (document.querySelector('canvas') && !document.querySelector('dialog[open]') && (e.ctrlKey || e.metaKey) && /^[aksyz]$/i.test(e.key)) e.preventDefault();
 }, true);
 
 // ── The list of files ───────────────────────────────────────────────────────
@@ -292,8 +308,10 @@ function choices() {
   const inFolder = path => [...folders.keys()].some(folder => path.startsWith(folder + '/'));
   for (const [name, kind] of Object.entries(KINDS)) for (const { path } of files) {
     const folder = path.slice(0, -name.length - 1);
+    // The folder of all projects is not one, and neither is a folder with a sector beside projects.
+    if (!folder || folder === '/Projects' || (kind === 'Sector' && [...folders.keys()].some(other => other.startsWith(folder + '/')))) continue;
     // A preset has only some of its files. The programs make projects from it.
-    if (folder && path.endsWith('/' + name) && !inFolder(path) && !path.startsWith('/presets/')) folders.set(folder, { path: folder, kind, changed: changed(folder), sector: has.has(`${folder}/out/sector.json`) || has.has(`${folder}/sector.json`) });
+    if (path.endsWith('/' + name) && !inFolder(path) && !path.startsWith('/presets/')) folders.set(folder, { path: folder, kind, changed: changed(folder), sector: has.has(`${folder}/out/sector.json`) || has.has(`${folder}/sector.json`) });
   }
   if (asked.title) return [...folders.values()].filter(({ kind }) => kind === 'Project');
   return [...folders.values(), ...own.filter(({ path }) => !inFolder(path)).map(file)];
@@ -311,7 +329,7 @@ function showFiles() {
 export const exists = path => list().some(entry => entry.path === path);
 
 function row({ path, kind, changed, sector }) {
-  const open = (name, flag, target) => make('a', { href: `${name.toLowerCase()}.html#${new URLSearchParams({ [flag]: target })}` }, `Open in ${name}`);
+  const open = (name, flag, target) => make('a', { onclick: () => dialog.close(), href: `${name.toLowerCase()}.html#${new URLSearchParams({ [flag]: target })}` }, `Open in ${name}`);
   const actions = [];
   if (asked.title) actions.push(button('Choose', () => { dialog.close(); program.chosen(asked.title, path); }));
   else {
@@ -332,7 +350,9 @@ export function download(path, dir) {
 }
 
 function remove(path) {
-  if (!confirm(`${originals(path).length ? 'Undo all your changes in' : 'Delete'} ${path}? This cannot be taken back.`)) return;
+  const inside = list().filter(file => !file.dir && file.path.startsWith(path + '/')).length;
+  const question = originals(path).length ? `Undo all your changes in ${path}?` : `Delete ${path}${inside ? ` with ${inside} files` : ''}?`;
+  if (!confirm(`${question} This cannot be taken back.`)) return;
   program.disk_remove(path);
   writeOriginals(path);
   keep();
