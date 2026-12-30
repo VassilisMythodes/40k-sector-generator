@@ -56,7 +56,7 @@ const program = path.resolve(process.argv[2]);
 const dist = new URL('site/dist/', import.meta.url);
 const windows = process.platform === 'win32'; // it prints other slashes, and `.exe`
 const alike = text => windows ? text.replace(/\\+/g, '/').replaceAll('sectorforge.exe', 'sectorforge') : text;
-const withoutTimes = text => alike(text).replace(/ took .*/g, '').replace(/\(os error \d+\)|The system cannot find .*|No such file .*|entity not found/g, '');
+const withoutTimes = text => alike(text).replace(/ took .*/g, '').replace(/\(os error \d+\)|The system cannot find .*|No such file .*|no such file or folder/g, '');
 
 let text;
 globalThis.page = { stdout: chunk => { text.out += chunk; }, stderr: chunk => { text.log += chunk; } };

@@ -26,6 +26,7 @@ Pass these verbatim into the brief of any subagent whose work touches the releva
 - **Never iterate `FxMap`/`FxHashMap`/`FxSet`/`FxHashSet` for output.** Use `BTreeMap`/`BTreeSet`, or sort keys explicitly before emission. The Fx aliases in [src/lib.rs](src/lib.rs) are for internal lookup only.
 - **All RNG draws go through [src/model/rng.rs](src/model/rng.rs)** (stage-keyed via `blake3`). Do not introduce `rand::thread_rng()` or seed from anything outside the stage RNG.
 - **Draw random numbers over `u64`, never `usize`** (`rng.gen_range(0..len as u64) as usize`). `usize` is 32 bits wide in a browser, so a `usize` draw gives the web page a different sector for the same seed.
+- **No `f32::hypot` for what is written to files** — each platform rounds it in its own way. Use `render_core::geom::length`.
 - **Output writers must be byte-stable.** After any change to rendering (`bitmap`, `svg_export`, `html_export`, `render`), run the golden tests via the `test-runner` agent: `cargo test --test it -- golden`.
 - **Mutations in the builder always go through the command bus.** Call `state.run(BuilderCommand::...)`. Never write directly to `BuilderState` fields from inside a panel — that breaks undo/redo (§R4). _Carve-out:_ **transient, non-undoable UI state** is exempt and may be written directly — selection (`selected_*_id`), drag/rect-select scratch, scroll/context-menu/modal fields, nav-rail collapse, etc. These are view state, not document state; they never land in `sector.json` and have nothing to undo. Anything that mutates `state.sector` / `state.data_catalogs` / chronicle / presence / claim / roster / relations- or economy-overrides is document state and **must** go through a `BuilderCommand`. (`#[cfg(test)]` code may bypass the bus to construct fixtures.)
 
@@ -34,6 +35,7 @@ Pass these verbatim into the brief of any subagent whose work touches the releva
 The three programs are also compiled for a browser ([WEBPAGE.md](WEBPAGE.md)). What breaks there still compiles, and CI finds only part of it. Pass these into the brief of any subagent that writes Rust code outside `tests/`.
 
 - **Files only through `sectorforge::fs`** (`crate::fs` inside `src/`), including `fs::exists`, `fs::is_dir` and `fs::is_file` instead of the `Path` methods. Never `std::fs`.
+- **An id from a file never goes into a path as it is.** Use `export::file_stem` for a file name and `export::sanitize_dir_name` for a folder: visitors open projects from strangers.
 - **Time only through `web_time`.** No `std::process::id`, `std::env::temp_dir` or `std::process::exit` outside desktop-only code.
 - **Long work is a `Job`** ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)): plain data in, plain data out, listed in `run_job` in [builder/src/page.rs](builder/src/page.rs). Never `std::thread`. Anything slower than about a second on the UI thread freezes the browser tab.
 - **File and folder questions only through [gui-core/src/dialogs.rs](gui-core/src/dialogs.rs)**, never `rfd`. `open_file` and `open_folder` answer in a later frame, so call them every frame.

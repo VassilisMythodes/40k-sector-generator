@@ -90,7 +90,13 @@ pub fn write_sector_png_to_with(
 ) -> Result<(), SectorError> {
     let (_, w, h) = image_size(sector, &Geom::new(scale, &opts.theme), &opts);
     let bytes = 4 * w as u64 * h as u64;
-    if bytes > isize::MAX as u64 {
+    // A web page has 4 GB, and packing the picture needs about three times its size.
+    let most = if cfg!(target_arch = "wasm32") {
+        1 << 30
+    } else {
+        isize::MAX as u64
+    };
+    if bytes > most {
         let message = format!(
             "a map of {w}x{h} pixels does not fit into this program's memory; \
              use a smaller bitmap scale"

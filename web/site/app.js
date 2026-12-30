@@ -81,7 +81,8 @@ export async function startApp(name) {
     document.title = program.start(document.querySelector('canvas'), args);
   } catch (e) {
     note();
-    crashed(typeof e === 'string' ? e : `${e}. ${OFFLINE}`, 'The program could not start');
+    const why = e instanceof WebAssembly.RuntimeError ? 'It may have run out of memory.' : OFFLINE;
+    crashed(typeof e === 'string' ? e : `${e}. ${why}`, 'The program could not start');
   }
 }
 

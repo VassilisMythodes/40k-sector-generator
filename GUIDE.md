@@ -4486,13 +4486,15 @@ publish it.
 
 The JavaScript half is [web/site/app.js](web/site/app.js) (files, downloads, jobs),
 [web/site/worker.js](web/site/worker.js) (one job) and
-[web/site/index.js](web/site/index.js) (the Generator page).
+[web/site/index.js](web/site/index.js) (the Generator page, where `$SECTOR` in a command
+stands for the folder of the sector on the page).
 
 **Files.** [web/build.mjs](web/build.mjs) packs the presets and examples that Git knows
 into `dist/files.json`. A page writes them into its file tree when it opens, then adds
 what this browser has stored in IndexedDB. After every frame and every job the page
-takes the changes, stores them, and sends them to the other open pages. Three folders
-have a meaning:
+takes the changes, stores them, and sends them to the other open pages. A preset or an
+example is stored only while the visitor's version differs, so that it follows new
+versions of the page. Three folders have a meaning:
 
 - `/Projects` holds what the visitor made.
 - `/Downloads` is where exports go. The page hands over what appears there, a folder as a
@@ -4513,6 +4515,11 @@ runs it.
   browser, so a `usize` draw gives a different sector there.
 - **Use `sectorforge::fs` instead of `std::fs`**, including `fs::exists`, `fs::is_dir` and
   `fs::is_file` instead of the methods of `Path`.
+- **Pass an id through `export::file_stem` before it becomes a file name**, and through
+  `export::sanitize_dir_name` before it becomes a folder. Visitors open projects that
+  strangers made, and an id such as `../other` must not reach another project.
+- **Measure lengths for exported files with `render_core::geom::length`**, not with
+  `f32::hypot`, which each platform rounds in its own way.
 - **Use `web_time` instead of `std::time`** for the clock.
 - **Do not start threads.** Work that takes longer than about a second is a `Job`: a
   struct with the input, and a `run` that returns the result, both plain data for

@@ -101,7 +101,7 @@ impl Disk {
             });
         }
         let entry = self.entries.get(key).cloned();
-        entry.ok_or_else(|| ErrorKind::NotFound.into())
+        entry.ok_or_else(|| Error::new(ErrorKind::NotFound, "no such file or folder"))
     }
 
     /// `key` itself and everything inside it.

@@ -32,6 +32,7 @@
   <label>Seed <input name="seed" required></label>
   <button>Generate</button>
   <button type="button" id="roll">New seed</button>
+  <progress id="busy" aria-label="Working" hidden></progress>
   <output id="status"></output>
 </form>
 <div id="result" hidden>
@@ -54,6 +55,6 @@
   <article hidden></article>
 </main>
 <noscript>This page needs JavaScript.</noscript>
-<script type="module" src="index.js"></script>
+<script type="module" src="index.js" onerror="document.getElementById('note').textContent = 'A part of this page could not be loaded. Check your connection, then reload the page.'"></script>
 </body>
 </html>

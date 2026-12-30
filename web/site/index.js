@@ -55,6 +55,7 @@ const status = text => { $('status').textContent = text; };
 /** Runs one command. The answer never comes if another command takes its place. */
 function run(args) {
   end();
+  $('busy').hidden = false;
   const text = { false: '', true: '' };
   return new Promise(done => {
     end = work('run', [args], message => {
@@ -62,6 +63,7 @@ function run(args) {
       const last = text.true.trimEnd().split('\n').pop();
       if (message.text && last) status(last.replace('[sectorforge] ', ''));
       if (!message.error && !message.changes) return;
+      $('busy').hidden = true;
       const log = text.true + (message.error ?? '');
       done({ code: message.error ? 1 : message.output, out: text.false, log, changes: message.changes ?? new Map() });
     });
@@ -144,11 +146,12 @@ async function generate(kept) {
     }
   }
   project = place;
-  typing(true);
   const html = new TextDecoder().decode(program.disk_read(`${project}/out/sector.html`));
   // a new element each time: no extra Back step, and the browser frees the old map
   frame.replaceWith(frame = Object.assign(frame.cloneNode(), { srcdoc: html }));
   show(frame);
+  await new Promise(done => { frame.onload = done; }); // the map of a big sector takes seconds
+  typing(true);
   $('result').hidden = false;
   status('Done.');
 }
@@ -179,7 +182,7 @@ $('all').onclick = async () => {
 };
 for (const name of ['sector.html', 'sector.json', 'sector.md']) $('result').append(make('button', { type: 'button', onclick: () => download({ path: `${project}/out/${name}` }) }, name));
 $('show-map').onclick = () => show(frame);
-$('stop').onclick = () => { if (!program) return; end(); typing(true); if (!project) show(); status('Stopped.'); };
+$('stop').onclick = () => { if (!program) return; end(); $('busy').hidden = true; typing(true); if (!project) show(); status('Stopped.'); };
 $('roll').onclick = () => { roll(); generate(); };
 settings.onsubmit = e => { e.preventDefault(); generate(); };
 commands.onsubmit = e => { e.preventDefault(); runLine(); };
