@@ -1,9 +1,8 @@
 //! §EX1..§EX8 EXPORT runtime: the chosen output folder, the standalone-system
 //! export form, the cached `render-markdown` preview, and the last error.
 //!
-//! Unlike SEARCH / SEGMENTUM this runtime is fully **synchronous** — every
-//! export is a direct `sectorforge::write_*` / `export_sector` call over the
-//! live in-memory sector, so there is no off-thread job to track. The
+//! The bundle and "Export everything" run as an [`ExportJob`]. A single overlay
+//! and the standalone system are written at once. The
 //! per-format / bitmap / HTML knobs (§EX1..§EX4) are *not* duplicated here:
 //! they edit the project's own [`sectorforge::config::OutputConfig`] in
 //! `BuilderState::config.outputs` directly, so they round-trip to
@@ -13,14 +12,17 @@
 use std::sync::mpsc::TryRecvError;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
-use sectorforge::config::OutputConfig;
+use sectorforge::briefing::{self, AudiencePreset};
+use sectorforge::config::{AppConfig, OutputFormat};
 use sectorforge::sector_model::GeneratedSector;
-use sectorforge::ExportProgress;
+use sectorforge::{ExportProgress, SectorError};
 use sectorforge_gui_core::human_bytes;
 use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
+
+use super::DataCatalogs;
 
 /// Result the async bundle-export worker posts back over the channel.
 #[derive(Serialize, Deserialize)]
@@ -37,14 +39,172 @@ impl sectorforge_gui_core::jobs::FromJobPanic for ExportJobResult {
     }
 }
 
-/// Writes `sector` under `outputs` into `dir`.
+/// §EX7 per-overlay writers, mirroring the CLI subcommands of the same name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    History,
+    Personae,
+    Hooks,
+    Prose,
+    Relations,
+    Regions,
+    Economy,
+    Interestingness,
+    Briefing,
+    Missions,
+    Sites,
+    Analyze,
+}
+
+pub const OVERLAYS: &[Overlay] = &[
+    Overlay::History,
+    Overlay::Personae,
+    Overlay::Hooks,
+    Overlay::Prose,
+    Overlay::Relations,
+    Overlay::Regions,
+    Overlay::Economy,
+    Overlay::Interestingness,
+    Overlay::Briefing,
+    Overlay::Missions,
+    Overlay::Sites,
+    Overlay::Analyze,
+];
+
+impl Overlay {
+    pub fn label(self) -> &'static str {
+        match self {
+            Overlay::History => "history",
+            Overlay::Personae => "personae",
+            Overlay::Hooks => "hooks",
+            Overlay::Prose => "prose (gazetteer)",
+            Overlay::Relations => "relations",
+            Overlay::Regions => "regions",
+            Overlay::Economy => "economy",
+            Overlay::Interestingness => "interestingness",
+            Overlay::Briefing => "briefing",
+            Overlay::Missions => "missions",
+            Overlay::Sites => "sites",
+            Overlay::Analyze => "analyze",
+        }
+    }
+
+    /// Base name(s) the writer drops into the output folder (for the success
+    /// message). Each overlay writes `<base>.md` + `<base>.json`.
+    pub fn artefact(self) -> &'static str {
+        match self {
+            Overlay::History => "history",
+            Overlay::Personae => "personae",
+            Overlay::Hooks => "hooks",
+            Overlay::Prose => "gazetteer",
+            Overlay::Relations => "relations",
+            Overlay::Regions => "regions",
+            Overlay::Economy => "economy",
+            Overlay::Interestingness => "interestingness",
+            Overlay::Briefing => "briefing-gm_full_truth",
+            Overlay::Missions => "missions",
+            Overlay::Sites => "sites",
+            Overlay::Analyze => "analysis",
+        }
+    }
+}
+
+/// Derive the requested overlay over `sector` (using the loaded catalog config, or its
+/// default) and write its `.md` + `.json` into `dir`.
+pub fn write_overlay(
+    sector: &GeneratedSector,
+    config: &AppConfig,
+    cats: &DataCatalogs,
+    dir: &Utf8Path,
+    overlay: Overlay,
+) -> Result<(), SectorError> {
+    match overlay {
+        Overlay::History => {
+            let mut cfg = cats
+                .history
+                .clone()
+                .unwrap_or_else(|| config.history.clone());
+            cfg.enabled = true;
+            let report = sectorforge::derive_history_with(sector, &cfg);
+            sectorforge::write_history(dir, &report, &cfg)
+        }
+        Overlay::Personae => {
+            let cfg = cats.personae.clone().unwrap_or_default();
+            let report = sectorforge::derive_personae_with(sector, &cfg);
+            sectorforge::write_personae(dir, &report)
+        }
+        Overlay::Hooks => {
+            let cfg = cats.hooks.clone().unwrap_or_default();
+            let report = sectorforge::derive_hooks_with(sector, &cfg);
+            sectorforge::write_hooks(dir, &report, &cfg)
+        }
+        Overlay::Prose => {
+            let cfg = cats.prose.clone().unwrap_or_default();
+            let report = sectorforge::derive_prose_with(sector, &cfg);
+            sectorforge::write_prose(dir, &report)
+        }
+        Overlay::Relations => {
+            let report = sectorforge::relations::RelationsReport {
+                sector_id: sector.id.to_string(),
+                seed: sector.seed.to_string(),
+                matrix: (*sector.relations).clone(),
+            };
+            sectorforge::write_relations(dir, &report)
+        }
+        Overlay::Regions => sectorforge::write_regions(dir, &sector.id, &sector.regions),
+        Overlay::Economy => sectorforge::write_economy(dir, &sector.id, &sector.economy),
+        Overlay::Interestingness => {
+            let cfg = sectorforge::interestingness::InterestingnessConfig::default();
+            let report = sectorforge::derive_interestingness_with(sector, &cfg);
+            sectorforge::write_interestingness(dir, &report)
+        }
+        Overlay::Briefing => {
+            let profile = briefing::preset(AudiencePreset::GmFullTruth);
+            let pack = sectorforge::apply_briefing(sector, &profile);
+            sectorforge::write_briefing(dir, &pack, &profile)
+        }
+        Overlay::Missions => {
+            let cfg = cats.missions.clone().unwrap_or_default();
+            let report = sectorforge::derive_missions_with(sector, &cfg);
+            sectorforge::write_missions(dir, &report, &cfg)
+        }
+        Overlay::Sites => {
+            let cfg = cats.sites.clone().unwrap_or_default();
+            let report = sectorforge::derive_sites_with(sector, &cfg);
+            sectorforge::write_sites(dir, &report, &cfg)
+        }
+        Overlay::Analyze => {
+            let report = sectorforge::analyze_sector_with(sector, &config.analyze);
+            sectorforge::write_analysis(dir, &report)
+        }
+    }
+}
+
+/// Writes `sector` under `config.outputs` into `dir`.
 #[derive(Serialize, Deserialize)]
 pub struct ExportJob {
     pub sector: Arc<GeneratedSector>,
-    pub outputs: OutputConfig,
+    pub config: AppConfig,
+    /// §EX8: also write every overlay, derived with these catalogs.
+    pub reports: Option<DataCatalogs>,
     pub dir: Utf8PathBuf,
-    /// The success message.
-    pub summary: String,
+}
+
+impl ExportJob {
+    /// Writes every overlay and returns how that went. One that fails does not stop the rest.
+    fn write_reports(&self, cats: &DataCatalogs, job_ctx: &JobContext) -> String {
+        let mut failures = Vec::new();
+        for overlay in OVERLAYS {
+            job_ctx.set_status(format!("writing {}…", overlay.label()));
+            let written = write_overlay(&self.sector, &self.config, cats, &self.dir, *overlay);
+            failures.extend(written.err().map(|e| format!("{}: {e}", overlay.label())));
+        }
+        let written = OVERLAYS.len() - failures.len();
+        match failures.first() {
+            None => format!("{written} overlay group(s)"),
+            Some(e) => format!("{written} overlay group(s); first overlay failure — {e}"),
+        }
+    }
 }
 
 impl Job for ExportJob {
@@ -53,6 +213,8 @@ impl Job for ExportJob {
 
     fn run(self, job_ctx: &JobContext) -> ExportJobResult {
         job_ctx.set_progress(0.02);
+        let reports = self.reports.as_ref();
+        let reports = reports.map(|cats| self.write_reports(cats, job_ctx));
         job_ctx.set_status("writing sector.json…");
         let mut on_progress = |ev: ExportProgress| match ev {
             ExportProgress::FormatStarted { format } => {
@@ -75,13 +237,19 @@ impl Job for ExportJob {
         };
         match sectorforge::export_sector_with_progress(
             &self.sector,
-            &self.outputs,
+            &self.config.outputs,
             &self.dir,
             &mut on_progress,
         ) {
             Ok(()) => {
                 job_ctx.set_progress(1.0);
-                ExportJobResult::Done(self.summary)
+                let formats = self.config.outputs.formats.iter();
+                let formats: Vec<_> = formats.map(OutputFormat::as_slug).collect();
+                let (formats, dir) = (formats.join(", "), &self.dir);
+                ExportJobResult::Done(match reports {
+                    None => format!("Wrote bundle ({formats}) to {dir}"),
+                    Some(n) => format!("Exported everything ({n} + bundle: {formats}) to {dir}"),
+                })
             }
             Err(e) => ExportJobResult::Failed(format!("Bundle export failed: {e}")),
         }
@@ -91,7 +259,7 @@ impl Job for ExportJob {
 /// Per-frame EXPORT state owned by [`crate::builder::BuilderState`]. In-memory
 /// only — never serialised into `sector.json` or the `.sgforge` session.
 ///
-/// The bundle / "everything" writers now run **off-thread** through
+/// The bundle / "everything" writers run **off-thread** through
 /// [`ExportState::spawn_bundle`] so a large `sector.json` write streams live
 /// byte progress instead of freezing the UI (mirrors [`super::random_run`]).
 /// The per-overlay and standalone-system writers stay synchronous (small).
@@ -162,18 +330,9 @@ impl ExportState {
         self.job.as_ref().and_then(JobHandle::status)
     }
 
-    /// Dispatch an async bundle export of `sector` under `outputs` into `dir`,
-    /// streaming [`ExportProgress`] so the UI stays responsive during a large
-    /// `sector.json` write. `summary` is the success message shown on
-    /// completion. Cancels any prior job first.
-    pub fn spawn_bundle(
-        &mut self,
-        ctx: &egui::Context,
-        sector: Arc<GeneratedSector>,
-        outputs: OutputConfig,
-        dir: Utf8PathBuf,
-        summary: String,
-    ) {
+    /// Dispatch an async export, streaming [`ExportProgress`] so the UI stays
+    /// responsive during a large `sector.json` write. Cancels any prior job first.
+    pub fn spawn_bundle(&mut self, ctx: &egui::Context, job: ExportJob) {
         self.revision = self.revision.wrapping_add(1);
         self.error = None;
         if let Some(job) = self.job.take() {
@@ -184,12 +343,7 @@ impl ExportState {
             self.revision,
             "Exporting bundle…",
             ctx,
-            ExportJob {
-                sector,
-                outputs,
-                dir,
-                summary,
-            },
+            job,
         ));
     }
 
@@ -233,6 +387,45 @@ impl ExportState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builder::BuilderState;
+
+    #[test]
+    fn overlay_list_has_twelve_distinct_entries() {
+        assert_eq!(OVERLAYS.len(), 12);
+        for (i, a) in OVERLAYS.iter().enumerate() {
+            for b in &OVERLAYS[i + 1..] {
+                assert_ne!(a.label(), b.label());
+            }
+        }
+    }
+
+    #[test]
+    fn write_overlay_emits_md_and_json_for_every_overlay() {
+        let state = BuilderState::new_blank("ex", "Export Test", "seed-ex", 6, 4);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        for overlay in OVERLAYS {
+            write_overlay(
+                &state.sector,
+                &state.config,
+                &state.data_catalogs,
+                dir,
+                *overlay,
+            )
+            .expect("overlay export should succeed");
+            let base = overlay.artefact();
+            assert!(
+                dir.join(format!("{base}.json")).exists(),
+                "{base}.json missing for {}",
+                overlay.label()
+            );
+            assert!(
+                dir.join(format!("{base}.md")).exists(),
+                "{base}.md missing for {}",
+                overlay.label()
+            );
+        }
+    }
 
     #[test]
     fn defaults_are_unset_with_index_one() {

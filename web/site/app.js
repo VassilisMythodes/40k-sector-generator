@@ -14,7 +14,6 @@ const kept = new Set(); // paths that this browser stores
 const unsent = new Map(); // changes that could not be stored yet
 let persistent = false; // whether the browser was asked not to delete the files by itself
 let failing = false; // whether the page says that the last changes are not stored
-let exported = false; // something in `/Downloads` waits to leave
 
 export const make = (tag, props, ...inside) => {
   const element = Object.assign(document.createElement(tag), props);
@@ -84,7 +83,7 @@ let database;
 
 const finished = request => new Promise((done, failed) => {
   request.onsuccess = request.oncomplete = () => done(request.result);
-  request.onerror = request.onabort = () => failed(request.error);
+  request.onerror = request.onabort = () => failed(request.error ?? Error('the browser gave no reason'));
 });
 
 async function stored() {
@@ -104,12 +103,12 @@ async function stored() {
 /** Stores what the program changed, and hands over what it exported. False if storing failed. */
 export function keep() {
   const changes = program.disk_changes();
+  let exported = false;
   for (const [path, record] of changes) if (TEMPORARY.test(path)) {
     exported ||= record && path.startsWith('/Downloads/');
     changes.delete(path);
   }
-  // The builder writes the reports of an export at once and the maps in a job. All leave together.
-  if (exported && ![...jobs.values()].some(({ name }) => name.endsWith('-export'))) handOver();
+  if (exported) handOver();
   if (!changes.size) return true;
   others.postMessage(changes);
   for (const [path, record] of changes) {
@@ -148,7 +147,6 @@ const list = () => JSON.parse(program.disk_list());
 
 /** Everything in `/Downloads` leaves the page: a file as it is, a folder as a `.zip`. */
 function handOver() {
-  exported = false;
   const found = list().filter(({ path }) => /^\/Downloads\/[^/]+$/.test(path));
   let links;
   try {
@@ -197,7 +195,7 @@ export function work(call, args, hear) {
 
 // ── What the programs with a window call (`gui-core/src/web.rs`, `gui-core/src/dialogs.rs`) ──
 
-const jobs = new Map();
+const jobs = new Map(); // key to a function that stops the job
 let unsaved = false;
 let shown; // the project in the window
 
@@ -211,16 +209,15 @@ const page = {
     queueMicrotask(keep);
   },
   start_job(key, name, input) {
-    const stop = work('run_job', [name, input], ({ progress, output, error }) => {
+    jobs.set(key, work('run_job', [name, input], ({ progress, output, error }) => {
       if (progress) return program.job_progress(key, ...progress);
       jobs.delete(key);
       if (error) program.job_failed(key, error);
       else program.job_done(key, output);
-    });
-    jobs.set(key, { name, stop });
+    }));
   },
   stop_job(key) {
-    jobs.get(key)?.stop();
+    jobs.get(key)?.();
     jobs.delete(key);
   },
   ask_path: (question, suggested) => prompt(question, suggested) ?? undefined,

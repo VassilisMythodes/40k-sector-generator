@@ -34,7 +34,6 @@
 use camino::Utf8Path;
 use egui::{Color32, RichText, Ui};
 
-use sectorforge::briefing::{self, AudiencePreset};
 use sectorforge::config::{HtmlTheme, OutputFormat};
 use sectorforge::heatmap::HeatmapMode;
 use sectorforge::sector_model::HexCoord;
@@ -44,7 +43,7 @@ use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
-use crate::builder::export_run::ExportJobResult;
+use crate::builder::export_run::{write_overlay, ExportJob, ExportJobResult, Overlay, OVERLAYS};
 use crate::builder::{BuilderState, ModalKind};
 
 const HTML_THEMES: &[HtmlTheme] = &[HtmlTheme::Dark, HtmlTheme::Parchment, HtmlTheme::Hololithic];
@@ -57,76 +56,6 @@ const FORMATS: &[(OutputFormat, &str)] = &[
     (OutputFormat::Svg, "svg"),
     (OutputFormat::Html, "html"),
 ];
-
-/// §EX7 per-overlay writers, mirroring the CLI subcommands of the same name.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Overlay {
-    History,
-    Personae,
-    Hooks,
-    Prose,
-    Relations,
-    Regions,
-    Economy,
-    Interestingness,
-    Briefing,
-    Missions,
-    Sites,
-    Analyze,
-}
-
-const OVERLAYS: &[Overlay] = &[
-    Overlay::History,
-    Overlay::Personae,
-    Overlay::Hooks,
-    Overlay::Prose,
-    Overlay::Relations,
-    Overlay::Regions,
-    Overlay::Economy,
-    Overlay::Interestingness,
-    Overlay::Briefing,
-    Overlay::Missions,
-    Overlay::Sites,
-    Overlay::Analyze,
-];
-
-impl Overlay {
-    fn label(self) -> &'static str {
-        match self {
-            Overlay::History => "history",
-            Overlay::Personae => "personae",
-            Overlay::Hooks => "hooks",
-            Overlay::Prose => "prose (gazetteer)",
-            Overlay::Relations => "relations",
-            Overlay::Regions => "regions",
-            Overlay::Economy => "economy",
-            Overlay::Interestingness => "interestingness",
-            Overlay::Briefing => "briefing",
-            Overlay::Missions => "missions",
-            Overlay::Sites => "sites",
-            Overlay::Analyze => "analyze",
-        }
-    }
-
-    /// Base name(s) the writer drops into the output folder (for the success
-    /// message). Each overlay writes `<base>.md` + `<base>.json`.
-    fn artefact(self) -> &'static str {
-        match self {
-            Overlay::History => "history",
-            Overlay::Personae => "personae",
-            Overlay::Hooks => "hooks",
-            Overlay::Prose => "gazetteer",
-            Overlay::Relations => "relations",
-            Overlay::Regions => "regions",
-            Overlay::Economy => "economy",
-            Overlay::Interestingness => "interestingness",
-            Overlay::Briefing => "briefing-gm_full_truth",
-            Overlay::Missions => "missions",
-            Overlay::Sites => "sites",
-            Overlay::Analyze => "analysis",
-        }
-    }
-}
 
 pub fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Export");
@@ -215,7 +144,7 @@ fn show_folder_row(ui: &mut Ui, state: &mut BuilderState) {
             .on_hover_text("Write every ticked format (plus the manifest) for the current sector")
             .clicked()
         {
-            run_bundle(state, ui.ctx());
+            run_bundle(state, ui.ctx(), false);
         }
         // §BEAUTY §6.6: the marquee action gets the bespoke brass primary button.
         // `add_enabled_ui` fades the custom painter when disabled.
@@ -227,7 +156,7 @@ fn show_folder_row(ui: &mut Ui, state: &mut BuilderState) {
             .on_hover_text("Write the format bundle and every lore & report file in one pass")
             .clicked()
         {
-            run_everything(state, ui.ctx());
+            run_bundle(state, ui.ctx(), true);
         }
     });
     if let Some(dir) = state.export.output_dir.as_ref() {
@@ -646,7 +575,8 @@ fn show_markdown_preview(ui: &mut Ui, state: &mut BuilderState) {
 
 // ── actions ─────────────────────────────────────────────────────────────────
 
-fn run_bundle(state: &mut BuilderState, ctx: &egui::Context) {
+/// Writes the bundle, and with `reports` every report too.
+fn run_bundle(state: &mut BuilderState, ctx: &egui::Context, reports: bool) {
     let Some(dir) = state.export.output_dir.clone() else {
         return;
     };
@@ -658,33 +588,26 @@ fn run_bundle(state: &mut BuilderState, ctx: &egui::Context) {
         state.export.error = Some(reason);
         return;
     }
-    let formats = formats_label(state);
-    let summary = format!("Wrote bundle ({formats}) to {dir}");
-    let sector = state.sector.share();
-    let outputs = state.config.outputs.clone();
-    state
-        .export
-        .spawn_bundle(ctx, sector, outputs, dir, summary);
-}
-
-/// Comma-joined slug list of the project's enabled bundle formats, for status
-/// / completion messages.
-fn formats_label(state: &BuilderState) -> String {
-    state
-        .config
-        .outputs
-        .formats
-        .iter()
-        .map(OutputFormat::as_slug)
-        .collect::<Vec<_>>()
-        .join(", ")
+    let job = ExportJob {
+        sector: state.sector.share(),
+        config: state.config.clone(),
+        reports: reports.then(|| state.data_catalogs.clone()),
+        dir,
+    };
+    state.export.spawn_bundle(ctx, job);
 }
 
 fn run_overlay(state: &mut BuilderState, overlay: Overlay) {
     let Some(dir) = state.export.output_dir.clone() else {
         return;
     };
-    match write_overlay(state, dir.as_path(), overlay) {
+    match write_overlay(
+        &state.sector,
+        &state.config,
+        &state.data_catalogs,
+        &dir,
+        overlay,
+    ) {
         Ok(()) => {
             state.export.error = None;
             state.feedback.modal = Some(ModalKind::Message(format!(
@@ -694,119 +617,6 @@ fn run_overlay(state: &mut BuilderState, overlay: Overlay) {
         }
         Err(e) => {
             state.export.error = Some(format!("{} export failed: {e}", overlay.label()));
-        }
-    }
-}
-
-fn run_everything(state: &mut BuilderState, ctx: &egui::Context) {
-    let Some(dir) = state.export.output_dir.clone() else {
-        return;
-    };
-    // Refresh sector.json's relations / chronicle like a save (as in `run_bundle`).
-    state.refresh_for_save();
-    // §V6 — same refuse-on-error gate as the §EX1 bundle: do not write a full
-    // export (bundle + every overlay) for an invalid sector.
-    if let Some(reason) = state.export_block_reason() {
-        state.export.error = Some(reason);
-        return;
-    }
-    // The per-overlay writers are small and read `state`, so run them inline on
-    // the UI thread; only the heavy sector bundle goes off-thread (with live
-    // progress) via `spawn_bundle` below.
-    let mut first_error: Option<String> = None;
-    let mut written = 0u32;
-    for overlay in OVERLAYS {
-        match write_overlay(state, dir.as_path(), *overlay) {
-            Ok(()) => written += 1,
-            Err(e) => {
-                if first_error.is_none() {
-                    first_error = Some(format!("{}: {e}", overlay.label()));
-                }
-            }
-        }
-    }
-
-    let formats = formats_label(state);
-    let overlays_note = match &first_error {
-        None => format!("{written} overlay group(s)"),
-        Some(err) => format!("{written} overlay group(s); first overlay failure — {err}"),
-    };
-    let summary = format!("Exported everything ({overlays_note} + bundle: {formats}) to {dir}");
-    let sector = state.sector.share();
-    let outputs = state.config.outputs.clone();
-    state
-        .export
-        .spawn_bundle(ctx, sector, outputs, dir, summary);
-}
-
-/// Derive the requested overlay over the live sector (using the loaded catalog
-/// config, or its default) and write its `.md` + `.json` into `dir`. Reads
-/// `state` immutably so callers can mutate messaging fields afterwards.
-fn write_overlay(
-    state: &BuilderState,
-    dir: &Utf8Path,
-    overlay: Overlay,
-) -> Result<(), SectorError> {
-    let sector = &state.sector;
-    let cats = &state.data_catalogs;
-    match overlay {
-        Overlay::History => {
-            let mut cfg = cats
-                .history
-                .clone()
-                .unwrap_or_else(|| state.config.history.clone());
-            cfg.enabled = true;
-            let report = sectorforge::derive_history_with(sector, &cfg);
-            sectorforge::write_history(dir, &report, &cfg)
-        }
-        Overlay::Personae => {
-            let cfg = cats.personae.clone().unwrap_or_default();
-            let report = sectorforge::derive_personae_with(sector, &cfg);
-            sectorforge::write_personae(dir, &report)
-        }
-        Overlay::Hooks => {
-            let cfg = cats.hooks.clone().unwrap_or_default();
-            let report = sectorforge::derive_hooks_with(sector, &cfg);
-            sectorforge::write_hooks(dir, &report, &cfg)
-        }
-        Overlay::Prose => {
-            let cfg = cats.prose.clone().unwrap_or_default();
-            let report = sectorforge::derive_prose_with(sector, &cfg);
-            sectorforge::write_prose(dir, &report)
-        }
-        Overlay::Relations => {
-            let report = sectorforge::relations::RelationsReport {
-                sector_id: sector.id.to_string(),
-                seed: sector.seed.to_string(),
-                matrix: (*sector.relations).clone(),
-            };
-            sectorforge::write_relations(dir, &report)
-        }
-        Overlay::Regions => sectorforge::write_regions(dir, &sector.id, &sector.regions),
-        Overlay::Economy => sectorforge::write_economy(dir, &sector.id, &sector.economy),
-        Overlay::Interestingness => {
-            let cfg = sectorforge::interestingness::InterestingnessConfig::default();
-            let report = sectorforge::derive_interestingness_with(sector, &cfg);
-            sectorforge::write_interestingness(dir, &report)
-        }
-        Overlay::Briefing => {
-            let profile = briefing::preset(AudiencePreset::GmFullTruth);
-            let pack = sectorforge::apply_briefing(sector, &profile);
-            sectorforge::write_briefing(dir, &pack, &profile)
-        }
-        Overlay::Missions => {
-            let cfg = cats.missions.clone().unwrap_or_default();
-            let report = sectorforge::derive_missions_with(sector, &cfg);
-            sectorforge::write_missions(dir, &report, &cfg)
-        }
-        Overlay::Sites => {
-            let cfg = cats.sites.clone().unwrap_or_default();
-            let report = sectorforge::derive_sites_with(sector, &cfg);
-            sectorforge::write_sites(dir, &report, &cfg)
-        }
-        Overlay::Analyze => {
-            let report = sectorforge::analyze_sector_with(sector, &state.config.analyze);
-            sectorforge::write_analysis(dir, &report)
         }
     }
 }
@@ -875,37 +685,6 @@ mod tests {
     }
 
     #[test]
-    fn overlay_list_has_twelve_distinct_entries() {
-        assert_eq!(OVERLAYS.len(), 12);
-        for (i, a) in OVERLAYS.iter().enumerate() {
-            for b in &OVERLAYS[i + 1..] {
-                assert_ne!(a.label(), b.label());
-            }
-        }
-    }
-
-    #[test]
-    fn write_overlay_emits_md_and_json_for_every_overlay() {
-        let state = blank_state();
-        let tmp = tempdir().unwrap();
-        let dir = Utf8Path::from_path(tmp.path()).unwrap();
-        for overlay in OVERLAYS {
-            write_overlay(&state, dir, *overlay).expect("overlay export should succeed");
-            let base = overlay.artefact();
-            assert!(
-                dir.join(format!("{base}.json")).exists(),
-                "{base}.json missing for {}",
-                overlay.label()
-            );
-            assert!(
-                dir.join(format!("{base}.md")).exists(),
-                "{base}.md missing for {}",
-                overlay.label()
-            );
-        }
-    }
-
-    #[test]
     fn bundle_writes_enabled_formats() {
         let mut state = blank_state();
         state.config.outputs.formats = vec![OutputFormat::Json, OutputFormat::Markdown];
@@ -914,7 +693,7 @@ mod tests {
         let dir = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
         state.export.output_dir = Some(dir.clone());
         let ctx = egui::Context::default();
-        run_bundle(&mut state, &ctx);
+        run_bundle(&mut state, &ctx, false);
         // Export now runs off-thread; block on the worker before asserting.
         let result = state
             .export

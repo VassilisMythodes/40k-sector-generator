@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use sectorforge::config::{OutputConfig, OutputFormat};
+use sectorforge::config::OutputFormat;
 use sectorforge::random_sector::SectorSize;
 use sectorforge::search::{Constraint, SearchConfig, WishesFile};
 use sectorforge::segmentum::SegmentumFile;
@@ -17,6 +17,7 @@ use super::random_run::RandomJob;
 use super::search_run::{SearchJob, SearchJobResult};
 use super::segmentum_run::{ComposeJob, ComposeJobResult};
 use super::state::{IterativeJobResult, PrefixJob};
+use super::DataCatalogs;
 
 fn examples() -> Utf8PathBuf {
     Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples")
@@ -98,18 +99,17 @@ fn writing_jobs_write_their_files_in_a_worker() {
     let dir = Utf8Path::from_path(tmp.path()).unwrap();
 
     let sector = sectorforge::generate_sector(project()).unwrap().into();
-    let outputs = OutputConfig {
-        formats: vec![OutputFormat::Markdown],
-        ..project().config.outputs
-    };
+    let mut config = project().config;
+    config.outputs.formats = vec![OutputFormat::Markdown];
     let export = in_worker(&ExportJob {
         sector,
-        outputs,
+        config,
+        reports: Some(DataCatalogs::default()),
         dir: dir.join("export"),
-        summary: "written".into(),
     });
-    assert!(matches!(export, ExportJobResult::Done(s) if s == "written"));
+    assert!(matches!(export, ExportJobResult::Done(s) if s.contains("(12 overlay group(s) + ")));
     assert!(dir.join("export/sector.md").is_file());
+    assert!(dir.join("export/personae.json").is_file());
 
     let text = std::fs::read_to_string(examples().join("segmentum_example.toml")).unwrap();
     let mut file: SegmentumFile = toml::from_str(&text).unwrap();

@@ -246,7 +246,7 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &PersonaeConfig) -> PersonaeRe
         .map(|f| (f.id.as_str(), f.kind.as_slug()))
         .collect();
     let mut out: Vec<Persona> = Vec::new();
-    let mut used_names: BTreeSet<String> = BTreeSet::new();
+    let mut names = Names::default();
 
     for sys in sector.systems.iter() {
         // System-slot personae.
@@ -269,7 +269,7 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &PersonaeConfig) -> PersonaeRe
                     sys,
                     world: None,
                 },
-                &mut used_names,
+                &mut names,
             );
             out.push(p);
         }
@@ -307,7 +307,7 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &PersonaeConfig) -> PersonaeRe
                         sys,
                         world: Some(world),
                     },
-                    &mut used_names,
+                    &mut names,
                 );
                 out.push(persona);
                 world_count += 1;
@@ -317,7 +317,7 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &PersonaeConfig) -> PersonaeRe
 
     // Organizational-leadership personae (overall / sub-faction / force heads).
     if cfg.faction_leaders {
-        out.extend(derive_faction_leaders(sector, cfg, &mut used_names));
+        out.extend(derive_faction_leaders(sector, cfg, &mut names));
     }
 
     out.extend(cfg.manual.clone());
@@ -360,7 +360,7 @@ fn system_slot_factions(sys: &GeneratedSystem) -> Vec<(SystemSlot, crate::ids::F
 fn derive_faction_leaders(
     sector: &GeneratedSector,
     cfg: &PersonaeConfig,
-    used: &mut BTreeSet<String>,
+    names: &mut Names,
 ) -> Vec<Persona> {
     let min = cfg.min_faction_presence as usize;
     let mut out: Vec<Persona> = Vec::new();
@@ -389,7 +389,7 @@ fn derive_faction_leaders(
                         tier: FactionTier::Overall,
                     },
                 },
-                used,
+                names,
             ));
         }
 
@@ -413,7 +413,7 @@ fn derive_faction_leaders(
                             tier: FactionTier::Subfaction,
                         },
                     },
-                    used,
+                    names,
                 ));
             }
 
@@ -437,7 +437,7 @@ fn derive_faction_leaders(
                                 tier: FactionTier::Force,
                             },
                         },
-                        used,
+                        names,
                     ));
                 }
             }
@@ -457,7 +457,7 @@ struct FactionLeaderParams<'a> {
     anchor: PersonaAnchor,
 }
 
-fn build_faction_leader(params: FactionLeaderParams, used: &mut BTreeSet<String>) -> Persona {
+fn build_faction_leader(params: FactionLeaderParams, names: &mut Names) -> Persona {
     let FactionLeaderParams {
         sector,
         cfg,
@@ -476,7 +476,7 @@ fn build_faction_leader(params: FactionLeaderParams, used: &mut BTreeSet<String>
     let mut rng = stage_rng(&sector.seed, "personae", &format!("{faction_id}:{disc}"));
 
     let pools = resolve_pools(cfg, kind);
-    let name = generate_name(&mut rng, &pools, used);
+    let name = generate_name(&mut rng, &pools, names);
     let title = match tier_titles(kind, tier).choose(&mut rng) {
         Some(t) => (*t).to_string(),
         None => pick(&pools.titles, &mut rng).unwrap_or_default(),
@@ -598,7 +598,7 @@ struct PersonaParams<'a> {
     world: Option<&'a crate::sector_model::GeneratedWorld>,
 }
 
-fn build_persona(params: PersonaParams, used: &mut BTreeSet<String>) -> Persona {
+fn build_persona(params: PersonaParams, names: &mut Names) -> Persona {
     let PersonaParams {
         sector,
         cfg,
@@ -626,7 +626,7 @@ fn build_persona(params: PersonaParams, used: &mut BTreeSet<String>) -> Persona 
 
     let pools = resolve_pools(cfg, kind);
 
-    let name = generate_name(&mut rng, &pools, used);
+    let name = generate_name(&mut rng, &pools, names);
     let title = pick(&pools.titles, &mut rng).unwrap_or_default();
     let traits = pick_traits(&pools.traits, &mut rng, world);
     let agenda = build_agenda(kind, faction_id, world, sys);
@@ -670,12 +670,21 @@ fn anchor_id(a: &PersonaAnchor) -> String {
     }
 }
 
-fn generate_name(rng: &mut impl Rng, pools: &KindPools, used: &mut BTreeSet<String>) -> String {
+/// The names given so far.
+#[derive(Default)]
+struct Names {
+    used: BTreeSet<String>,
+    /// The last number of an "Unnamed Persona". A large sector has thousands of them, so
+    /// counting up from 1 for each took most of a minute.
+    unnamed: u32,
+}
+
+fn generate_name(rng: &mut impl Rng, pools: &KindPools, names: &mut Names) -> String {
     // Prefer single names, then a personal name (root + suffix, with rank
     // honorifics dropped so they don't echo the title), then — only to keep
     // the name unique — the honorific-prefixed form, then a numeral fallback.
     if !pools.single_names.is_empty() {
-        if let Some(s) = pick_unique(&pools.single_names, rng, used) {
+        if let Some(s) = pick_unique(&pools.single_names, rng, &mut names.used) {
             return s;
         }
     }
@@ -692,20 +701,19 @@ fn generate_name(rng: &mut impl Rng, pools: &KindPools, used: &mut BTreeSet<Stri
                 if candidate.is_empty() {
                     break;
                 }
-                if used.insert(candidate.clone()) {
+                if names.used.insert(candidate.clone()) {
                     return candidate;
                 }
             }
         }
     }
     // Numeral fallback — guaranteed unique.
-    let mut n = 1u32;
     loop {
-        let candidate = format!("Unnamed Persona {n}");
-        if used.insert(candidate.clone()) {
+        names.unnamed += 1;
+        let candidate = format!("Unnamed Persona {}", names.unnamed);
+        if names.used.insert(candidate.clone()) {
             return candidate;
         }
-        n += 1;
     }
 }
 
