@@ -17,8 +17,9 @@ pub fn start(canvas: HtmlCanvasElement, args: Vec<String>) -> Result<String, Str
     diagnostics::install_panic_hook("builder");
     let args = std::iter::once("sectorforge-builder".to_string()).chain(args);
     let cli = crate::Cli::try_parse_from(args).map_err(|e| e.to_string())?;
-    web::start(canvas, crate::open(&cli)?, |app| {
-        app.workspace.iter().any(|(_, s)| s.has_unsaved_changes())
+    web::start(canvas, crate::open(&cli)?, |app| web::Status {
+        unsaved: app.workspace.iter().any(|(_, s)| s.has_unsaved_changes()),
+        project: app.workspace.active().open_folder(),
     });
     Ok(crate::TITLE.into())
 }

@@ -329,6 +329,14 @@ impl App {
         beside.or_else(|| Some(project()?.join("out")))
     }
 
+    /// The sector file to open again after a restart. A sector of an open segmentum is not one,
+    /// because it would come back without its segmentum.
+    #[must_use]
+    pub fn open_file(&self) -> Option<String> {
+        let alone = self.segmentum.is_none();
+        self.editor.loaded_from.clone().filter(|_| alone)
+    }
+
     /// Whether leaving now loses edits.
     #[must_use]
     pub fn has_unsaved_changes(&self) -> bool {

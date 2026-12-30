@@ -382,7 +382,11 @@ pub fn take_changes() -> Vec<(String, Option<Vec<u8>>)> {
 pub fn put_record(path: &str, record: Option<&[u8]>, report: bool) {
     let mut disk = disk();
     match record.and_then(from_record) {
-        Some(entry) => drop(disk.entries.insert(path.to_string(), entry)),
+        Some(entry) => {
+            // Its folder may have been removed here while the sender was still writing into it.
+            let _ = disk.insert(path.rsplit_once('/').map_or("", |(folder, _)| folder), None);
+            disk.entries.insert(path.to_string(), entry);
+        }
         None => drop(disk.entries.remove(path)),
     }
     if report {
@@ -607,6 +611,12 @@ mod tests {
         }
         assert!(metadata("/rec").unwrap().is_dir());
         assert_eq!(read_to_string("/rec/one.txt").unwrap(), "one");
+
+        // A file can arrive after its folder was removed.
+        let (path, record) = &changes[2];
+        remove_dir_all("/rec").unwrap();
+        put_record(path, record.as_deref(), false);
+        assert_eq!(read_dir("/rec").unwrap().count(), 1);
     }
 
     #[test]

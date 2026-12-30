@@ -13,10 +13,9 @@ extern "C" {
     /// Shows why the program stopped or could not start.
     #[wasm_bindgen(js_namespace = page)]
     pub(crate) fn crashed(message: &str);
-    /// Stores the files that changed. `unsaved` decides whether leaving the page needs a
-    /// question.
+    /// Stores the files that changed. See [`Status`].
     #[wasm_bindgen(js_namespace = page)]
-    fn after_frame(unsaved: bool);
+    fn after_frame(unsaved: bool, project: Option<String>);
     #[wasm_bindgen(js_namespace = page)]
     fn start_job(key: u32, name: &str, input: Vec<u8>);
     #[wasm_bindgen(js_namespace = page)]
@@ -36,24 +35,37 @@ pub(crate) fn repaint() {
     CONTEXT.with_borrow(|ctx| ctx.iter().for_each(egui::Context::request_repaint));
 }
 
+/// What the page wants to know after every frame.
+pub struct Status {
+    /// Whether leaving the page needs a question.
+    pub unsaved: bool,
+    /// What a reload should open again, as the value of `--project`.
+    pub project: Option<String>,
+}
+
 struct Page<A> {
     app: A,
-    unsaved: fn(&A) -> bool,
+    status: fn(&A) -> Status,
 }
 
 impl<A: eframe::App> eframe::App for Page<A> {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.app.update(ctx, frame);
-        after_frame((self.unsaved)(&self.app));
+        let Status { unsaved, project } = (self.status)(&self.app);
+        after_frame(unsaved, project);
     }
 }
 
 /// Shows `app` in `canvas`.
-pub fn start<A: eframe::App + 'static>(canvas: HtmlCanvasElement, app: A, unsaved: fn(&A) -> bool) {
+pub fn start<A: eframe::App + 'static>(
+    canvas: HtmlCanvasElement,
+    app: A,
+    status: fn(&A) -> Status,
+) {
     let create: eframe::AppCreator<'static> = Box::new(move |cc| {
         crate::fonts::install(&cc.egui_ctx);
         CONTEXT.set(Some(cc.egui_ctx.clone()));
-        Ok(Box::new(Page { app, unsaved }))
+        Ok(Box::new(Page { app, status }))
     });
     wasm_bindgen_futures::spawn_local(async move {
         let runner = eframe::WebRunner::new();

@@ -12,6 +12,8 @@ let program, engine, glue; // the program, its compiled code, and the address of
 let included = {}; // presets and examples: path to text
 const kept = new Set(); // paths that this browser stores
 const unsent = new Map(); // changes that could not be stored yet
+let persistent = false; // whether the browser was asked not to delete the files by itself
+let exported = false; // something in `/Downloads` waits to leave
 
 export const make = (tag, props, ...inside) => {
   const element = Object.assign(document.createElement(tag), props);
@@ -39,7 +41,7 @@ export async function load(name) {
   [program, engine] = await Promise.all([import(glue), WebAssembly.compileStreaming(get(address('_bg.wasm')))]);
   await program.default({ module_or_path: engine });
   included = site.files;
-  writeIncluded('/');
+  writeOriginals('');
   program.disk_changes(); // what comes with the site needs no storing
   note();
   for (const changes of [await stored(), ...early]) receive(changes);
@@ -47,9 +49,12 @@ export async function load(name) {
   return program;
 }
 
-function writeIncluded(folder) {
+/** The presets and examples at `path` or inside it. */
+const originals = path => Object.keys(included).filter(file => file === path || file.startsWith(path + '/'));
+
+function writeOriginals(path) {
   const encoder = new TextEncoder();
-  for (const [path, text] of Object.entries(included)) if (path.startsWith(folder)) program.disk_write(path, encoder.encode(text));
+  for (const file of originals(path)) program.disk_write(file, encoder.encode(included[file]));
 }
 
 function receive(changes) {
@@ -96,12 +101,12 @@ async function stored() {
 /** Stores what the program changed, and hands over what it exported. False if storing failed. */
 export function keep() {
   const changes = program.disk_changes();
-  let exported = false;
-  for (const path of changes.keys()) if (TEMPORARY.test(path)) {
-    exported ||= path.startsWith('/Downloads/');
+  for (const [path, record] of changes) if (TEMPORARY.test(path)) {
+    exported ||= record && path.startsWith('/Downloads/');
     changes.delete(path);
   }
-  if (exported) handOver();
+  // The builder writes the reports of an export at once and the maps in a job. All leave together.
+  if (exported && ![...jobs.values()].some(({ name }) => name.endsWith('-export'))) handOver();
   if (!changes.size) return true;
   others.postMessage(changes);
   for (const [path, record] of changes) {
@@ -115,8 +120,10 @@ async function store() {
   const batch = [...unsent];
   try {
     if (!database) throw Error('storage is switched off');
-    // Without this a browser that runs out of space may delete the files.
-    if (batch.some(([path]) => path.startsWith('/Projects/'))) navigator.storage?.persist?.();
+    if (!persistent && batch.some(([path]) => path.startsWith('/Projects/'))) {
+      persistent = true; // only once, because some browsers ask the visitor
+      navigator.storage?.persist?.().catch(() => {});
+    }
     const change = database.transaction('files', 'readwrite'), files = change.objectStore('files');
     for (const [path, record] of batch) files.put(record, path); // `null` marks a deleted file
     await finished(change);
@@ -134,6 +141,7 @@ const list = () => JSON.parse(program.disk_list());
 
 /** Everything in `/Downloads` leaves the page: a file as it is, a folder as a `.zip`. */
 function handOver() {
+  exported = false;
   const found = list().filter(({ path }) => /^\/Downloads\/[^/]+$/.test(path));
   let links;
   try {
@@ -184,23 +192,28 @@ export function work(call, args, hear) {
 
 const jobs = new Map();
 let unsaved = false;
+let shown; // the project in the window
 
 const page = {
   crashed,
-  after_frame(now) {
+  after_frame(now, project = '') {
     unsaved = now;
+    // The address follows, so that a reload opens the same project again.
+    if (project && shown !== undefined && shown !== project) history.replaceState(null, '', '#' + new URLSearchParams({ project }));
+    shown = project;
     queueMicrotask(keep);
   },
   start_job(key, name, input) {
-    jobs.set(key, work('run_job', [name, input], ({ progress, output, error }) => {
+    const stop = work('run_job', [name, input], ({ progress, output, error }) => {
       if (progress) return program.job_progress(key, ...progress);
       jobs.delete(key);
       if (error) program.job_failed(key, error);
       else program.job_done(key, output);
-    }));
+    });
+    jobs.set(key, { name, stop });
   },
   stop_job(key) {
-    jobs.get(key)?.();
+    jobs.get(key)?.stop();
     jobs.delete(key);
   },
   ask_path: (question, suggested) => prompt(question, suggested) ?? undefined,
@@ -226,7 +239,8 @@ function crashed(why, heading = 'The program stopped') {
 }
 
 window.addEventListener('error', e => { if (e.error instanceof WebAssembly.RuntimeError || /\.wasm/.test(e.filename)) crashed(e.error); });
-window.addEventListener('beforeunload', e => { if (unsaved) { e.preventDefault(); e.returnValue = ''; } });
+// Also while the browser is still storing: leaving now would lose that.
+window.addEventListener('beforeunload', e => { if (unsaved || unsent.size) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('hashchange', () => { if (!down) location.reload(); }); // a link to something else to open
 // Keys that the programs use and the browser wants too.
 window.addEventListener('keydown', e => {
@@ -257,29 +271,33 @@ function openFiles(question) {
   dialog.showModal();
 }
 
-/** Folders that a program can open, or the files with one extension, or the visitor's own files. */
+/**
+ * Folders that a program can open, or the files with one extension, or the visitor's own files.
+ * `changed` is when the visitor last changed something there, 0 for what comes with the page.
+ */
 function choices() {
-  const all = list().filter(({ path }) => !TEMPORARY.test(path) && !path.includes('/.'));
-  const mine = path => kept.has(path) || [...kept].some(own => own.startsWith(path + '/'));
-  const files = all.filter(({ dir }) => !dir);
+  const files = list().filter(({ path, dir }) => !dir && !TEMPORARY.test(path) && !path.includes('/.'));
   const has = new Set(files.map(({ path }) => path));
-  if (asked.extension) return files.filter(({ path }) => path.endsWith('.' + asked.extension)).map(file => ({ ...file, mine: mine(file.path) }));
+  const original = path => path in included && new TextDecoder().decode(program.disk_read(path)) === included[path];
+  const own = files.filter(({ path }) => kept.has(path) && !original(path));
+  const changed = place => Math.max(0, ...own.filter(({ path }) => path === place || path.startsWith(place + '/')).map(({ time }) => time));
+  const file = ({ path }) => ({ path, changed: changed(path), sector: path.endsWith('.json') });
+  if (asked.extension) return files.filter(({ path }) => path.endsWith('.' + asked.extension)).map(file);
   const folders = new Map();
   const inFolder = path => [...folders.keys()].some(folder => path.startsWith(folder + '/'));
-  for (const [name, kind] of Object.entries(KINDS)) for (const { path, time } of files) {
+  for (const [name, kind] of Object.entries(KINDS)) for (const { path } of files) {
     const folder = path.slice(0, -name.length - 1);
     // A preset has only some of its files. The programs make projects from it.
-    if (folder && path.endsWith('/' + name) && !inFolder(path) && !path.startsWith('/presets/')) folders.set(folder, { path: folder, kind, time, mine: mine(folder), sector: has.has(`${folder}/out/sector.json`) || has.has(`${folder}/sector.json`) });
+    if (folder && path.endsWith('/' + name) && !inFolder(path) && !path.startsWith('/presets/')) folders.set(folder, { path: folder, kind, changed: changed(folder), sector: has.has(`${folder}/out/sector.json`) || has.has(`${folder}/sector.json`) });
   }
   if (asked.title) return [...folders.values()].filter(({ kind }) => kind === 'Project');
-  const loose = files.filter(({ path }) => kept.has(path) && !inFolder(path));
-  return [...folders.values(), ...loose.map(file => ({ ...file, mine: true, sector: file.path.endsWith('.json') }))];
+  return [...folders.values(), ...own.filter(({ path }) => !inFolder(path)).map(file)];
 }
 
 function showFiles() {
   const wanted = filter.value.toLowerCase();
   const found = choices().filter(({ path }) => path.toLowerCase().includes(wanted));
-  found.sort((a, b) => b.mine - a.mine || (a.mine ? b.time - a.time : 0));
+  found.sort((a, b) => b.changed - a.changed);
   heading.textContent = asked.title ?? 'Files';
   rows.replaceChildren(...found.slice(0, LONGEST).map(row));
   more.textContent = found.length > LONGEST ? `${found.length - LONGEST} more. Use the filter to find them.` : found.length ? '' : 'Nothing found.';
@@ -287,7 +305,7 @@ function showFiles() {
 
 export const exists = path => list().some(entry => entry.path === path);
 
-function row({ path, kind, time, mine, sector }) {
+function row({ path, kind, changed, sector }) {
   const open = (name, flag, target) => make('a', { href: `${name.toLowerCase()}.html#${new URLSearchParams({ [flag]: target })}` }, `Open in ${name}`);
   const actions = [];
   if (asked.title) actions.push(button('Choose', () => { dialog.close(); program.chosen(asked.title, path); }));
@@ -296,9 +314,9 @@ function row({ path, kind, time, mine, sector }) {
     if (kind === 'Segmentum') actions.push(open('Viewer', 'segmentum', `${path}/segmentum.json`));
     else if (sector) actions.push(open('Viewer', 'project', path));
     actions.push(button('Download', () => download(path, kind)));
-    if (mine) actions.push(button('Delete', () => remove(path)));
+    if (changed) actions.push(button(originals(path).length ? 'Undo changes' : 'Delete', () => remove(path)));
   }
-  const about = [kind, mine ? new Date(time).toLocaleString() : 'comes with this page'].filter(Boolean).join(', ');
+  const about = [kind, changed ? new Date(changed).toLocaleString() : 'comes with this page'].filter(Boolean).join(', ');
   return make('li', {}, make('span', {}, make('b', {}, path), ' ', about), make('span', {}, ...actions.flatMap(action => [action, ' '])));
 }
 
@@ -309,10 +327,9 @@ export function download(path, dir) {
 }
 
 function remove(path) {
-  const original = Object.keys(included).some(file => file.startsWith(path + '/'));
-  if (!confirm(original ? `Undo all your changes in ${path}?` : `Delete ${path}? This cannot be undone.`)) return;
+  if (!confirm(`${originals(path).length ? 'Undo all your changes in' : 'Delete'} ${path}? This cannot be taken back.`)) return;
   program.disk_remove(path);
-  writeIncluded(path + '/');
+  writeOriginals(path);
   keep();
   showFiles();
 }

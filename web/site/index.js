@@ -7,7 +7,7 @@ const { settings, commands } = document.forms;
 const article = document.querySelector('article');
 let frame = document.querySelector('iframe');
 let program;
-let project; // where the sector on the page is, until the visitor keeps it
+let project; // where the sector on the page is, until the visitor keeps it. None while it is made
 let copy; // where they keep it
 
 // `$P` is the sector on the page.
@@ -105,6 +105,7 @@ function view(path) {
   return type === 'md' ? markdown(text) : make('pre', {}, text);
 }
 
+/** Shows the map or the article, or neither. */
 function show(part) {
   frame.hidden = part !== frame;
   article.hidden = part !== article;
@@ -118,25 +119,29 @@ async function generate() {
   const { preset, size = 0, seed } = Object.fromEntries(new FormData(settings));
   history.replaceState(null, '', '#' + new URLSearchParams({ preset, size, seed }));
   stop();
+  project = copy = null;
   $('result').hidden = true;
   status('Generating…');
   if (exists('/tmp')) program.disk_remove('/tmp');
-  project = '/tmp/' + [preset, +size || 'preset', seed].join('-').replace(/[^\w.-]+/g, '-');
-  copy = null;
+  const place = '/tmp/' + [preset, +size || 'preset', seed].join('-').replace(/[^\w.-]+/g, '-');
   const formats = '--formats=html,json,markdown';
   const steps = +size
-    ? [['random', `--baseline=${preset}`, `--width=${size}`, `--seed=${seed}`, `--out=${project}`, formats]]
-    : [['new', `--preset=${preset}`, `--seed=${seed}`, `--out=${project}`], ['generate', `--project=${project}`, '--allow-warnings', formats]];
+    ? [['random', `--baseline=${preset}`, `--width=${size}`, `--seed=${seed}`, `--out=${place}`, formats]]
+    : [['new', `--preset=${preset}`, `--seed=${seed}`, `--out=${place}`], ['generate', `--project=${place}`, '--allow-warnings', formats]];
   for (const step of steps) {
     const { code, out, log } = await run(step);
-    if (code) return status(`Failed: ${log.trim().split('\n').pop() || out}`);
+    if (code) {
+      show();
+      return status(`Failed: ${log.trim().split('\n').pop() || out}`);
+    }
   }
+  project = place;
   const html = new TextDecoder().decode(program.disk_read(`${project}/out/sector.html`));
   // a new element each time: no extra Back step, and the browser frees the old map
   frame.replaceWith(frame = Object.assign(frame.cloneNode(), { srcdoc: html }));
   show(frame);
   $('result').hidden = false;
-  commands.ready.value = '';
+  if (commands.ready.value) commands.line.value = commands.ready.value = ''; // it names the old sector
   status('Done.');
 }
 
@@ -165,13 +170,14 @@ $('all').onclick = async () => {
 };
 for (const name of ['sector.html', 'sector.json', 'sector.md']) $('result').append(make('button', { type: 'button', onclick: () => download(`${project}/out/${name}`) }, name));
 $('show-map').onclick = () => show(frame);
-$('stop').onclick = () => { stop(); status('Stopped.'); };
+$('stop').onclick = () => { stop(); if (!project) show(); status('Stopped.'); };
 $('roll').onclick = () => { roll(); generate(); };
 settings.onsubmit = e => { e.preventDefault(); generate(); };
 commands.onsubmit = e => { e.preventDefault(); runLine(); };
 commands.ready.append(make('option', { value: '' }), ...Object.entries(READY).map(([group, lines]) =>
   make('optgroup', { label: group }, ...Object.entries(lines).map(([name, line]) => make('option', { value: line }, name)))));
 commands.ready.onchange = () => {
+  if (!project && commands.ready.value.includes('$P')) return status('Generate a sector first.');
   commands.line.value = commands.ready.value.replaceAll('$P', project);
   if (commands.ready.value) runLine();
 };

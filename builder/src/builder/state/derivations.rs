@@ -47,6 +47,12 @@ impl BuilderState {
         self.feedback.validation_dirty_since = Some(Instant::now());
     }
 
+    /// The folder of the open project, to open again after a restart.
+    #[must_use]
+    pub fn open_folder(&self) -> Option<String> {
+        self.project_path.as_ref().map(ToString::to_string)
+    }
+
     /// Whether leaving now loses edits.
     #[must_use]
     pub fn has_unsaved_changes(&self) -> bool {
