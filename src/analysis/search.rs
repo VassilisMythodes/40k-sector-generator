@@ -343,7 +343,7 @@ pub struct SearchProgress {
 /// [`SectorError::ConfigParse`] if the TOML is malformed.
 pub fn load_wishes(path: impl AsRef<Utf8Path>) -> Result<WishesFile, SectorError> {
     let p = path.as_ref();
-    let text = std::fs::read_to_string(p).map_err(|e| SectorError::io(p.as_str(), e))?;
+    let text = crate::fs::read_to_string(p).map_err(|e| SectorError::io(p.as_str(), e))?;
     toml::from_str(&text).map_err(|e| SectorError::config_parse(p.as_str(), e.to_string()))
 }
 
@@ -982,16 +982,13 @@ pub fn run_search_with_progress(
     let mut winning: Option<CandidateReport> = None;
 
     for slot in slots {
-        match slot {
-            Slot::Skipped => {}
-            Slot::Report(r) => {
-                if r.passed && winning.is_none() {
-                    winning = Some(*r);
-                } else if !r.passed {
-                    insert_top_n(&mut near_misses, *r, report_top);
-                }
-            }
+        let Slot::Report(r) = slot else { continue };
+        if r.passed {
+            winning = Some(*r);
+            // Which later candidates were evaluated depends on the threads.
+            break;
         }
+        insert_top_n(&mut near_misses, *r, report_top);
     }
 
     // Match sequential semantics: serial code increments `evaluated` once per

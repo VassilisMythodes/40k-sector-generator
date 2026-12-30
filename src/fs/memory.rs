@@ -1,0 +1,645 @@
+//! A file tree in memory with the calls of `std::fs`, for the web page.
+//!
+//! Every file is held compressed. The maps of one default export are 2 GB of nearly
+//! empty pixels, which would not fit in a page, and the same compressed bytes go
+//! unchanged into a `.zip` download.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::io::{self, Error, ErrorKind, Read as _, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression, Crc};
+
+/// The content of one file, compressed the way a `.zip` stores it.
+#[derive(Clone)]
+struct Packed {
+    len: u64,
+    crc: u32,
+    data: Arc<[u8]>,
+}
+
+#[derive(Clone)]
+struct Entry {
+    /// Time of the last change, in milliseconds since 1970.
+    time: u64,
+    /// `None` for a folder.
+    file: Option<Packed>,
+}
+
+/// Paths look like `/Projects/alpha/sectorforge.toml`. The root is the empty string and
+/// has no entry of its own. Relative paths start at the root.
+struct Disk {
+    entries: BTreeMap<String, Entry>,
+    changed: BTreeSet<String>,
+}
+
+static DISK: Mutex<Disk> = Mutex::new(Disk {
+    entries: BTreeMap::new(),
+    changed: BTreeSet::new(),
+});
+
+fn disk() -> MutexGuard<'static, Disk> {
+    DISK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn key(path: &Path) -> io::Result<String> {
+    let text = path.to_str().ok_or(ErrorKind::InvalidInput)?;
+    let mut parts = Vec::new();
+    for part in text.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            _ => parts.push(part),
+        }
+    }
+    Ok(parts.iter().map(|p| format!("/{p}")).collect())
+}
+
+fn now() -> u64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+impl Disk {
+    /// Adds or replaces one entry, and adds the folders above it that are missing.
+    fn insert(&mut self, key: &str, file: Option<Packed>) -> io::Result<()> {
+        if key.is_empty() {
+            return file.map_or(Ok(()), |_| Err(ErrorKind::IsADirectory.into()));
+        }
+        let folders = key.match_indices('/').skip(1).map(|(end, _)| &key[..end]);
+        for folder in folders.chain(file.is_none().then_some(key)) {
+            match self.entries.get(folder) {
+                None => self.set(folder, None),
+                Some(Entry { file: None, .. }) => {}
+                Some(_) => return Err(ErrorKind::NotADirectory.into()),
+            }
+        }
+        if file.is_some() {
+            if matches!(self.entries.get(key), Some(Entry { file: None, .. })) {
+                return Err(ErrorKind::IsADirectory.into());
+            }
+            self.set(key, file);
+        }
+        Ok(())
+    }
+
+    fn set(&mut self, key: &str, file: Option<Packed>) {
+        let entry = Entry { time: now(), file };
+        self.entries.insert(key.to_string(), entry);
+        self.changed.insert(key.to_string());
+    }
+
+    fn get(&self, key: &str) -> io::Result<Entry> {
+        if key.is_empty() {
+            return Ok(Entry {
+                time: 0,
+                file: None,
+            });
+        }
+        let entry = self.entries.get(key).cloned();
+        entry.ok_or_else(|| ErrorKind::NotFound.into())
+    }
+
+    /// `key` itself and everything inside it.
+    fn tree(&self, key: &str) -> Vec<(String, Entry)> {
+        let inside = format!("{key}/");
+        let own = self.entries.get_key_value(key);
+        let children = self
+            .entries
+            .range(inside.clone()..)
+            .take_while(|(k, _)| k.starts_with(&inside));
+        own.into_iter()
+            .chain(children)
+            .map(|(k, e)| (k.clone(), e.clone()))
+            .collect()
+    }
+
+    fn remove(&mut self, key: &str) {
+        for (k, _) in self.tree(key) {
+            self.entries.remove(&k);
+            self.changed.insert(k);
+        }
+    }
+}
+
+// ── The calls of `std::fs` ──────────────────────────────────────────────────
+
+/// A file being written. It appears on the disk, complete, when it is dropped.
+pub struct File {
+    key: String,
+    crc: Crc,
+    out: DeflateEncoder<Vec<u8>>,
+}
+
+impl File {
+    pub fn create(path: impl AsRef<Path>) -> io::Result<Self> {
+        let mut file = Self {
+            key: key(path.as_ref())?,
+            crc: Crc::new(),
+            out: DeflateEncoder::new(Vec::new(), Compression::fast()),
+        };
+        // Reports a bad path here, as `std::fs` does, and not silently in `drop`.
+        let empty = file.pack()?;
+        disk().insert(&file.key, Some(empty))?;
+        Ok(file)
+    }
+
+    fn pack(&mut self) -> io::Result<Packed> {
+        let done = std::mem::replace(
+            &mut self.out,
+            DeflateEncoder::new(Vec::new(), Compression::fast()),
+        );
+        Ok(Packed {
+            len: done.total_in(),
+            crc: self.crc.sum(),
+            data: done.finish()?.into(),
+        })
+    }
+}
+
+impl Write for File {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let n = self.out.write(bytes)?;
+        self.crc.update(&bytes[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for File {
+    fn drop(&mut self) {
+        if let Ok(packed) = self.pack() {
+            let _ = disk().insert(&self.key, Some(packed));
+        }
+    }
+}
+
+pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    File::create(path)?.write_all(bytes.as_ref())
+}
+
+pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    let entry = disk().get(&key(path.as_ref())?)?;
+    let packed = entry.file.ok_or(ErrorKind::IsADirectory)?;
+    let mut bytes = Vec::with_capacity(packed.len as usize);
+    DeflateDecoder::new(&packed.data[..]).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
+    String::from_utf8(read(path)?).map_err(|e| Error::new(ErrorKind::InvalidData, e))
+}
+
+pub fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
+    disk().insert(&key(path.as_ref())?, None)
+}
+
+pub fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
+    let mut disk = disk();
+    let entry = disk.get(&key(from.as_ref())?)?;
+    let packed = entry.file.ok_or(ErrorKind::InvalidInput)?;
+    let len = packed.len;
+    disk.insert(&key(to.as_ref())?, Some(packed))?;
+    Ok(len)
+}
+
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    let (from, to) = (key(from.as_ref())?, key(to.as_ref())?);
+    let mut disk = disk();
+    disk.get(&from)?;
+    if from != to {
+        let tree = disk.tree(&from);
+        disk.remove(&from);
+        for (k, entry) in tree {
+            disk.insert(&format!("{to}{}", &k[from.len()..]), entry.file)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
+    let key = key(path.as_ref())?;
+    let mut disk = disk();
+    disk.get(&key)?.file.ok_or(ErrorKind::IsADirectory)?;
+    disk.remove(&key);
+    Ok(())
+}
+
+pub fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
+    let key = key(path.as_ref())?;
+    let mut disk = disk();
+    disk.get(&key)?;
+    disk.remove(&key);
+    Ok(())
+}
+
+pub struct Metadata {
+    len: u64,
+    dir: bool,
+    time: u64,
+}
+
+impl Metadata {
+    fn of(entry: &Entry) -> Self {
+        Self {
+            len: entry.file.as_ref().map_or(0, |f| f.len),
+            dir: entry.file.is_none(),
+            time: entry.time,
+        }
+    }
+
+    #[allow(clippy::len_without_is_empty)] // `std::fs::Metadata` has none either
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn is_dir(&self) -> bool {
+        self.dir
+    }
+
+    pub fn is_file(&self) -> bool {
+        !self.dir
+    }
+
+    pub fn modified(&self) -> io::Result<SystemTime> {
+        Ok(SystemTime::UNIX_EPOCH + Duration::from_millis(self.time))
+    }
+
+    /// Time of the last change, in milliseconds since 1970.
+    pub fn millis(&self) -> u64 {
+        self.time
+    }
+}
+
+pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
+    Ok(Metadata::of(&disk().get(&key(path.as_ref())?)?))
+}
+
+pub struct DirEntry {
+    path: PathBuf,
+    entry: Entry,
+}
+
+impl DirEntry {
+    pub fn path(&self) -> PathBuf {
+        self.path.clone()
+    }
+
+    pub fn file_name(&self) -> OsString {
+        self.path.file_name().unwrap_or_default().to_os_string()
+    }
+
+    pub fn file_type(&self) -> io::Result<Metadata> {
+        self.metadata()
+    }
+
+    pub fn metadata(&self) -> io::Result<Metadata> {
+        Ok(Metadata::of(&self.entry))
+    }
+}
+
+pub fn read_dir(path: impl AsRef<Path>) -> io::Result<impl Iterator<Item = io::Result<DirEntry>>> {
+    let path = path.as_ref();
+    let folder = key(path)?;
+    let disk = disk();
+    if disk.get(&folder)?.file.is_some() {
+        return Err(ErrorKind::NotADirectory.into());
+    }
+    let mut out = Vec::new();
+    for (k, entry) in disk.tree(&folder) {
+        let name = k[folder.len()..].trim_start_matches('/');
+        if !name.is_empty() && !name.contains('/') {
+            let path = path.join(name);
+            out.push(Ok(DirEntry { path, entry }));
+        }
+    }
+    Ok(out.into_iter())
+}
+
+// ── Moving files in and out of the page ─────────────────────────────────────
+
+/// One entry as the page stores it: its time, then for a file its length, checksum and
+/// compressed content.
+fn to_record(entry: &Entry) -> Vec<u8> {
+    let mut out = entry.time.to_le_bytes().to_vec();
+    if let Some(file) = &entry.file {
+        out.extend_from_slice(&file.len.to_le_bytes());
+        out.extend_from_slice(&file.crc.to_le_bytes());
+        out.extend_from_slice(&file.data);
+    }
+    out
+}
+
+fn from_record(record: &[u8]) -> Option<Entry> {
+    let (time, rest) = record.split_first_chunk()?;
+    let file = match rest.split_first_chunk() {
+        None => None,
+        Some((len, rest)) => {
+            let (crc, data) = rest.split_first_chunk()?;
+            Some(Packed {
+                len: u64::from_le_bytes(*len),
+                crc: u32::from_le_bytes(*crc),
+                data: data.into(),
+            })
+        }
+    };
+    Some(Entry {
+        time: u64::from_le_bytes(*time),
+        file,
+    })
+}
+
+pub fn list() -> Vec<(String, Metadata)> {
+    let disk = disk();
+    let all = disk.entries.iter();
+    all.map(|(k, e)| (k.clone(), Metadata::of(e))).collect()
+}
+
+/// Everything on the disk.
+pub fn records() -> Vec<(String, Vec<u8>)> {
+    let disk = disk();
+    let all = disk.entries.iter();
+    all.map(|(k, e)| (k.clone(), to_record(e))).collect()
+}
+
+/// What changed since the last call. `None` marks an entry that is gone.
+pub fn take_changes() -> Vec<(String, Option<Vec<u8>>)> {
+    let mut disk = disk();
+    let changed = std::mem::take(&mut disk.changed);
+    let record = |k: &String| disk.entries.get(k).map(to_record);
+    changed.iter().map(|k| (k.clone(), record(k))).collect()
+}
+
+/// Puts back what [`records`] or [`take_changes`] returned. The change is reported by
+/// [`take_changes`] only if `report` is set.
+pub fn put_record(path: &str, record: Option<&[u8]>, report: bool) {
+    let mut disk = disk();
+    match record.and_then(from_record) {
+        Some(entry) => drop(disk.entries.insert(path.to_string(), entry)),
+        None => drop(disk.entries.remove(path)),
+    }
+    if report {
+        disk.changed.insert(path.to_string());
+    }
+}
+
+const LOCAL: u32 = 0x0403_4b50;
+const CENTRAL: u32 = 0x0201_4b50;
+const END: u32 = 0x0605_4b50;
+
+fn bad_zip(why: &str) -> Error {
+    Error::new(ErrorKind::InvalidData, why)
+}
+
+/// The folder at `path` as a `.zip`. The names in it start with the folder's own name.
+pub fn zip(path: &str) -> io::Result<Vec<u8>> {
+    let folder = key(Path::new(path))?;
+    let above = folder.rfind('/').map_or(0, |at| at + 1);
+    let (mut out, mut central, mut count) = (Vec::new(), Vec::new(), 0u16);
+    for (k, entry) in disk().tree(&folder) {
+        let name = &k[above..];
+        let (name, file) = match entry.file {
+            Some(file) => (name.to_string(), file),
+            None => (format!("{name}/"), pack(b"")?),
+        };
+        let too_big = |_| bad_zip("too large for a .zip file");
+        let mut head = Vec::new();
+        for n in [20u16, 0x0800, 8, 0, 0x21] {
+            head.extend_from_slice(&n.to_le_bytes()); // version, UTF-8 names, deflate, 1980-01-01
+        }
+        head.extend_from_slice(&file.crc.to_le_bytes());
+        for n in [file.data.len() as u64, file.len, name.len() as u64] {
+            head.extend_from_slice(&u32::try_from(n).map_err(too_big)?.to_le_bytes());
+        }
+        let offset = u32::try_from(out.len()).map_err(too_big)?;
+        count = count
+            .checked_add(1)
+            .ok_or_else(|| bad_zip("too many files for a .zip file"))?;
+        out.extend_from_slice(&LOCAL.to_le_bytes());
+        out.extend_from_slice(&head);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&file.data);
+        central.extend_from_slice(&CENTRAL.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&head);
+        central.extend_from_slice(&[0; 10]); // no comment, disk 0, no attributes
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let offset = u32::try_from(out.len()).map_err(|_| bad_zip("too large for a .zip file"))?;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&END.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&offset.to_le_bytes());
+    out.extend_from_slice(&[0; 2]);
+    Ok(out)
+}
+
+fn pack(bytes: &[u8]) -> io::Result<Packed> {
+    let mut out = DeflateEncoder::new(Vec::new(), Compression::fast());
+    out.write_all(bytes)?;
+    let mut crc = Crc::new();
+    crc.update(bytes);
+    Ok(Packed {
+        len: bytes.len() as u64,
+        crc: crc.sum(),
+        data: out.finish()?.into(),
+    })
+}
+
+/// Unpacks a `.zip` into the folder `into`. Nothing is written if any part of it is bad.
+pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
+    let broken = || bad_zip("this is not a complete .zip file");
+    let part = |at: usize, len: usize| {
+        let end = at.checked_add(len).ok_or_else(broken)?;
+        bytes.get(at..end).ok_or_else(broken)
+    };
+    let u16_at = |at: usize| {
+        Ok::<_, Error>(usize::from(u16::from_le_bytes([
+            part(at, 2)?[0],
+            part(at, 2)?[1],
+        ])))
+    };
+    let u32_at = |at: usize| Ok::<_, Error>(u16_at(at)? | (u16_at(at + 2)? << 16));
+
+    let end = (0..=bytes.len().saturating_sub(22))
+        .rev()
+        .take(1 << 16)
+        .find(|at| bytes[*at..].starts_with(&END.to_le_bytes()))
+        .ok_or_else(broken)?;
+    let into = key(Path::new(into))?;
+    let (count, mut at) = (u16_at(end + 10)?, u32_at(end + 16)?);
+    let mut files = Vec::new();
+    for _ in 0..count {
+        if u32_at(at)? != CENTRAL as usize {
+            return Err(broken()); // also a .zip above 4 GB, which has a different layout
+        }
+        if u16_at(at + 8)? & 1 != 0 {
+            return Err(bad_zip("this .zip file has a password"));
+        }
+        let (method, crc) = (u16_at(at + 10)?, u32_at(at + 16)? as u32);
+        let (packed_len, len) = (u32_at(at + 20)?, u32_at(at + 24)?);
+        let (name_len, start) = (u16_at(at + 28)?, u32_at(at + 42)?);
+        // Some Windows programs write the wrong kind of slash.
+        let name = String::from_utf8_lossy(part(at + 46, name_len)?).replace('\\', "/");
+        at += 46 + name_len + u16_at(at + 30)? + u16_at(at + 32)?;
+        if name.starts_with("__MACOSX/") {
+            continue;
+        }
+        if name.split('/').any(|p| p == "..") {
+            return Err(bad_zip("this .zip file points outside its own folder"));
+        }
+        let path = key(Path::new(&format!("{into}/{name}")))?;
+        if name.ends_with('/') {
+            files.push((path, None));
+            continue;
+        }
+        let start = start + 30 + u16_at(start + 26)? + u16_at(start + 28)?;
+        let data = part(start, packed_len)?;
+        let packed = match method {
+            0 => pack(data)?,
+            8 => Packed {
+                len: len as u64,
+                crc,
+                data: data.into(),
+            },
+            _ => {
+                return Err(bad_zip(
+                    "this .zip file uses an unknown kind of compression",
+                ))
+            }
+        };
+        let mut check = flate2::CrcReader::new(DeflateDecoder::new(&packed.data[..]));
+        let read = io::copy(&mut check, &mut io::sink())?;
+        if read != len as u64 || check.crc().sum() != crc {
+            return Err(bad_zip("this .zip file is damaged"));
+        }
+        files.push((path, Some(packed)));
+    }
+    let mut disk = disk();
+    for (path, file) in files {
+        disk.insert(&path, file)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The disk is shared by all tests, so each one stays in its own folder.
+
+    #[test]
+    fn behaves_like_std_fs() {
+        assert_eq!(read("/std/none").unwrap_err().kind(), ErrorKind::NotFound);
+        write("/std/a/./b/../one.txt", "one").unwrap();
+        assert_eq!(read_to_string("std/a/one.txt").unwrap(), "one");
+        assert!(metadata("/std/a").unwrap().is_dir());
+        assert_eq!(metadata("/std/a/one.txt").unwrap().len(), 3);
+        create_dir_all("/std/a/empty").unwrap();
+
+        let mut names: Vec<_> = read_dir("/std/a")
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["empty", "one.txt"]);
+        let not_a_folder = read_dir("/std/a/one.txt").err().unwrap();
+        assert_eq!(not_a_folder.kind(), ErrorKind::NotADirectory);
+        let under_a_file = write("/std/a/one.txt/two", "").unwrap_err();
+        assert_eq!(under_a_file.kind(), ErrorKind::NotADirectory);
+        assert_eq!(
+            write("/std/a", "").unwrap_err().kind(),
+            ErrorKind::IsADirectory
+        );
+
+        copy("/std/a/one.txt", "/std/a/two.txt").unwrap();
+        rename("/std/a", "/std/b").unwrap();
+        assert!(metadata("/std/a").is_err());
+        assert_eq!(read_to_string("/std/b/two.txt").unwrap(), "one");
+        remove_file("/std/b/two.txt").unwrap();
+        assert!(metadata("/std/b/two.txt").is_err());
+        remove_dir_all("/std/b").unwrap();
+        assert!(metadata("/std/b/one.txt").is_err());
+    }
+
+    #[test]
+    fn a_file_with_a_similar_name_is_not_inside_a_folder() {
+        write("/near/map/a", "").unwrap();
+        write("/near/map-2/b", "").unwrap();
+        remove_dir_all("/near/map").unwrap();
+        assert!(metadata("/near/map-2/b").is_ok());
+    }
+
+    #[test]
+    fn records_carry_files_folders_and_removals() {
+        write("/rec/one.txt", "one").unwrap();
+        write("/rec/gone.txt", "").unwrap();
+        remove_file("/rec/gone.txt").unwrap();
+        let mut changes = take_changes();
+        changes.retain(|(path, _)| path.starts_with("/rec"));
+        let paths: Vec<_> = changes
+            .iter()
+            .map(|(p, r)| (p.as_str(), r.is_some()))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("/rec", true),
+                ("/rec/gone.txt", false),
+                ("/rec/one.txt", true)
+            ]
+        );
+
+        remove_dir_all("/rec").unwrap();
+        for (path, record) in &changes {
+            put_record(path, record.as_deref(), false);
+        }
+        assert!(metadata("/rec").unwrap().is_dir());
+        assert_eq!(read_to_string("/rec/one.txt").unwrap(), "one");
+    }
+
+    #[test]
+    fn a_zip_comes_back_unchanged() {
+        write("/zip/alpha/data/ü.toml", "x = 1\n".repeat(1000)).unwrap();
+        create_dir_all("/zip/alpha/empty").unwrap();
+        let bytes = zip("/zip/alpha").unwrap();
+        assert!(bytes.len() < 1000);
+        unzip(&bytes, "/zip/copy").unwrap();
+        assert_eq!(
+            read("/zip/copy/alpha/data/ü.toml").unwrap(),
+            read("/zip/alpha/data/ü.toml").unwrap()
+        );
+        assert!(metadata("/zip/copy/alpha/empty").unwrap().is_dir());
+
+        // Cut short or damaged at any byte, it must report an error or still be right.
+        for at in 0..bytes.len() {
+            assert!(unzip(&bytes[..at], "/zip/cut").is_err());
+            let mut bad = bytes.clone();
+            bad[at] ^= 0x55;
+            let _ = unzip(&bad, "/zip/bad");
+        }
+        assert!(metadata("/zip/cut").is_err());
+    }
+
+    #[test]
+    fn a_zip_cannot_write_outside_its_folder() {
+        write("/escape/aa/evil.txt", "x").unwrap();
+        let mut bytes = zip("/escape/aa").unwrap();
+        while let Some(at) = bytes.windows(3).position(|w| w == b"aa/") {
+            bytes[at..at + 2].copy_from_slice(b"..");
+        }
+        assert!(unzip(&bytes, "/escape/in").is_err());
+        assert!(metadata("/escape/evil.txt").is_err());
+    }
+}

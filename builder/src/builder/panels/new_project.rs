@@ -7,9 +7,9 @@
 //! the command bus — a new project is a session boundary, not a single
 //! undo-able command.
 
-use camino::Utf8PathBuf;
 use egui::RichText;
 
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::ui_kit::labeled;
 
 use crate::builder::project_io::{new_project, NewProjectOptions};
@@ -135,36 +135,30 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if ui
-            .button("📁  Choose folder & create…")
+            .button(dialogs::CREATE_LABEL)
             .on_hover_text("Pick where to save the project, then scaffold and open it")
             .clicked()
         {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("New project folder")
-                .pick_folder()
-            {
-                if let Ok(dest) = Utf8PathBuf::from_path_buf(folder) {
-                    let dest = dest.join(&name);
-                    let opts = NewProjectOptions {
-                        dest: dest.clone(),
-                        id: name.clone(),
-                        title: title.clone(),
-                        seed: seed.clone(),
-                        width,
-                        height,
-                        preset: None,
-                    };
-                    match new_project(opts) {
-                        Ok(new_state) => {
-                            *state = new_state;
-                            create = true;
-                            close = true;
-                        }
-                        Err(e) => {
-                            state.feedback.modal =
-                                Some(ModalKind::Message(format!("New project failed: {e}")));
-                            return;
-                        }
+            if let Some(parent) = dialogs::new_project_parent("New project folder") {
+                let opts = NewProjectOptions {
+                    dest: parent.join(&name),
+                    id: name.clone(),
+                    title: title.clone(),
+                    seed: seed.clone(),
+                    width,
+                    height,
+                    preset: None,
+                };
+                match new_project(opts) {
+                    Ok(new_state) => {
+                        *state = new_state;
+                        create = true;
+                        close = true;
+                    }
+                    Err(e) => {
+                        state.feedback.modal =
+                            Some(ModalKind::Message(format!("New project failed: {e}")));
+                        return;
                     }
                 }
             }

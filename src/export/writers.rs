@@ -1,6 +1,5 @@
 //! Sector export: JSON, Markdown, manifest. All file-creating code lives here.
 
-use std::fs;
 use std::io::{self, BufWriter, Write as _};
 
 use camino::Utf8Path;
@@ -8,6 +7,7 @@ use serde::Serialize;
 
 use crate::config::{OutputConfig, OutputFormat};
 use crate::errors::SectorError;
+use crate::fs;
 use crate::render;
 use crate::sector_model::GeneratedSector;
 

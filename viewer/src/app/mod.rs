@@ -3,9 +3,10 @@
 //! §1.1 NEW.md: Unified sector/system view with feature tabs.
 //! §15.2 GUIDE.md: App architecture and state management.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use sectorforge::fs;
 
 use crate::dashboard::DashboardState;
 use crate::data_editor::DataEditor;
@@ -14,10 +15,11 @@ use crate::heatmap::HeatmapCache;
 use crate::preset_gallery::PresetGalleryState;
 use crate::route_planner::RoutePlannerState;
 use crate::segmentum_view::SegmentumBundle;
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use sectorforge::heatmap::HeatmapMode;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::subsectors::Subsector;
+use sectorforge_gui_core::dialogs;
 
 use super::{dashboard, editor, info_panel, palette, preset_gallery};
 
@@ -34,6 +36,7 @@ mod segmentum;
 mod system_view;
 
 mod export_ui;
+pub use export_ui::ExportJob;
 mod factions_view;
 mod regions_view;
 mod relations_view;
@@ -103,7 +106,6 @@ pub struct App {
     /// Consumed by the App-level read views + the live map render; kept as an
     /// `Arc` so those reads clone cheaply into render closures.
     pub(super) sector: Option<Arc<GeneratedSector>>,
-    pub(super) sector_source_path: Option<PathBuf>,
     /// Last `editor.revision` the derived `sector` snapshot was rebuilt from.
     pub(super) synced_revision: u64,
     pub(super) subsectors: Vec<Subsector>,
@@ -152,7 +154,6 @@ impl Default for App {
     fn default() -> Self {
         Self {
             sector: None,
-            sector_source_path: None,
             synced_revision: 0,
             subsectors: Vec::new(),
             view: View::Sector,
@@ -307,36 +308,31 @@ impl App {
     }
 }
 
-use rfd::FileDialog;
-
 impl App {
-    fn open_sector_dialog(&mut self) {
-        let mut dialog = FileDialog::new().add_filter("Sector JSON", &["json"]);
-        if let Some(dir) = self
-            .sector_source_path
-            .as_ref()
-            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-            .or_else(|| self.project_dir.as_ref().map(|p| p.join("out")))
-        {
-            dialog = dialog.set_directory(dir);
+    fn open_sector_dialog(&mut self, clicked: bool) {
+        let (dir, filter) = (self.sector_dir(), ("Sector JSON", "json"));
+        let picked = dialogs::open_file("Open sector.json", filter, dir.as_deref(), clicked);
+        let Some(path) = picked else {
+            return;
+        };
+        match sectorforge::load_sector_json(&path) {
+            Ok(sector) => self.set_loaded_sector(sector, Some(path.into_string())),
+            Err(e) => self.export_status = format!("load failed: {e}"),
         }
-        if let Some(path) = dialog.pick_file() {
-            let utf8_path = match Utf8PathBuf::from_path_buf(path.clone()) {
-                Ok(p) => p,
-                Err(orig) => {
-                    self.export_status = format!("path is not UTF-8: {}", orig.display());
-                    return;
-                }
-            };
-            match sectorforge::load_sector_json(&utf8_path) {
-                Ok(sector) => {
-                    self.set_loaded_sector(sector, Some(path.to_string_lossy().to_string()));
-                }
-                Err(e) => {
-                    self.export_status = format!("load failed: {e}");
-                }
-            }
-        }
+    }
+
+    /// Where to look for sector files: beside the open one, or in the project.
+    fn sector_dir(&self) -> Option<Utf8PathBuf> {
+        let open = self.editor.loaded_from.as_deref().map(Utf8Path::new);
+        let project = || Utf8Path::from_path(self.project_dir.as_deref()?);
+        let beside = open.and_then(Utf8Path::parent).map(Utf8Path::to_path_buf);
+        beside.or_else(|| Some(project()?.join("out")))
+    }
+
+    /// Whether leaving now loses edits.
+    #[must_use]
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.editor.dirty || self.data_editor.dirty
     }
 }
 

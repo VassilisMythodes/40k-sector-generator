@@ -6,13 +6,12 @@
 //! seed-lock toggle plus deterministic re-roll (§G2), the live debounced
 //! preview pipeline (§G3, §G4), per-subsector partial regeneration (§G5),
 //! and the "New sector from preset" launcher (§G6) that scaffolds a fresh
-//! project on disk and pushes it onto a [`super::super::BuilderWorkspace`]
-//! tab when one is provided.
+//! project on disk and opens it in a new [`super::super::BuilderWorkspace`]
+//! tab.
 //!
 //! Hosted from [`super::project::show`] as a collapsing header so the §N1
 //! tab list (locked at 24 tabs) stays stable.
 
-use camino::Utf8PathBuf;
 use egui::{RichText, Ui};
 
 use sectorforge::sector_model::HexCoord;
@@ -38,16 +37,7 @@ fn subhead(ui: &mut Ui, text: &str) {
 }
 
 /// §6 entry point. Renders every G1..G6 surface.
-///
-/// `workspace` is optional — when supplied the §G6 button pushes the new
-/// state onto it. Hosts that have not yet adopted [`BuilderWorkspace`] can
-/// pass `None` and the §G6 button will scaffold but report that no host
-/// workspace is available.
-pub(crate) fn show(
-    ui: &mut Ui,
-    state: &mut BuilderState,
-    workspace: Option<&mut BuilderWorkspace>,
-) {
+pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     show_g1_parameters(ui, state);
     ui.add_space(6.0);
     show_g2_seed_lock(ui, state);
@@ -56,7 +46,7 @@ pub(crate) fn show(
     ui.add_space(6.0);
     show_g5_partial_regen(ui, state);
     ui.add_space(6.0);
-    show_g6_new_from_preset(ui, state, workspace);
+    show_g6_new_from_preset(ui, state);
 }
 
 // ── G1 ──────────────────────────────────────────────────────────────────────
@@ -544,129 +534,103 @@ fn show_g5_partial_regen(ui: &mut Ui, state: &mut BuilderState) {
 
 // ── G6 ──────────────────────────────────────────────────────────────────────
 
-fn show_g6_new_from_preset(
-    ui: &mut Ui,
-    state: &mut BuilderState,
-    mut workspace: Option<&mut BuilderWorkspace>,
-) {
+fn show_g6_new_from_preset(ui: &mut Ui, state: &mut BuilderState) {
     ui_kit::collapsing_section(
         ui,
         "gen_new_from_preset",
         "Start a new sector from a preset",
         false,
         |ui| {
-            if workspace.is_none() {
-                ui.colored_label(
-                    palette::warning(),
-                    "No second tab available — the new sector will replace this one.",
-                );
-            }
-            let mut modal = match state.feedback.modal.clone() {
-                Some(ModalKind::NewFromPreset {
-                    preset_id,
-                    dest,
-                    seed,
-                }) => (preset_id, dest, seed, true),
-                _ => (
-                    "embattled-frontier".to_string(),
-                    Utf8PathBuf::from("./new-sector"),
-                    state.config.generation.seed.clone(),
-                    false,
-                ),
-            };
             if ui
                 .button("🚀  Open preset launcher")
                 .on_hover_text("Pick a preset, a folder, and a seed for a brand-new sector")
                 .clicked()
             {
-                modal.3 = true;
-            }
-            if modal.3 {
-                labeled(
-                    ui,
-                    "Preset",
-                    "Which starting preset to scaffold from (schema: preset id).",
-                    |ui| {
-                        ui.text_edit_singleline(&mut modal.0);
-                    },
-                );
-                labeled(
-                    ui,
-                    "Save to folder",
-                    "Where the new project files will be written (schema: destination path).",
-                    |ui| {
-                        let mut dest_str = modal.1.to_string();
-                        if ui.text_edit_singleline(&mut dest_str).changed() {
-                            modal.1 = Utf8PathBuf::from(dest_str);
-                        }
-                    },
-                );
-                labeled(
-                    ui,
-                    "Seed",
-                    "Starting seed for the new sector (schema: seed).",
-                    |ui| {
-                        ui.text_edit_singleline(&mut modal.2);
-                    },
-                );
-                let mut persist_modal = true;
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .button("🚀  Create and open")
-                        .on_hover_text("Scaffold the project on disk and open it in a new tab")
-                        .clicked()
-                    {
-                        let opts = NewProjectOptions {
-                            dest: modal.1.clone(),
-                            id: modal.1.file_name().unwrap_or("new-sector").to_string(),
-                            title: modal.1.file_name().unwrap_or("New Sector").to_string(),
-                            seed: modal.2.clone(),
-                            width: state.config.generation.sector_width,
-                            height: state.config.generation.sector_height,
-                            preset: Some(modal.0.clone()),
-                        };
-                        match new_project(opts) {
-                            Ok(new_state) => {
-                                state.feedback.modal = None;
-                                persist_modal = false;
-                                if let Some(ws) = workspace.as_mut() {
-                                    ws.push(new_state);
-                                } else {
-                                    *state = new_state;
-                                }
-                            }
-                            Err(e) => {
-                                state.feedback.modal = Some(ModalKind::Message(format!(
-                                    "Couldn't create the new sector: {e}"
-                                )));
-                                persist_modal = false;
-                            }
-                        }
-                    }
-                    if ui
-                        .button("Cancel")
-                        .on_hover_text("Close the launcher without creating anything")
-                        .clicked()
-                    {
-                        state.feedback.modal = None;
-                        persist_modal = false;
-                    }
+                let folder = if cfg!(target_arch = "wasm32") {
+                    "/Projects/new-sector"
+                } else {
+                    "./new-sector"
+                };
+                state.feedback.modal = Some(ModalKind::NewFromPreset {
+                    preset_id: "embattled-frontier".to_string(),
+                    dest: folder.into(),
+                    seed: state.config.generation.seed.clone(),
                 });
-                // Persist edits back to the modal state for the next frame.
-                if persist_modal
-                    && (matches!(state.feedback.modal, Some(ModalKind::NewFromPreset { .. }))
-                        || modal.3)
-                {
-                    state.feedback.modal = Some(ModalKind::NewFromPreset {
-                        preset_id: modal.0,
-                        dest: modal.1,
-                        seed: modal.2,
-                    });
-                }
             }
         },
     );
+}
+
+/// The contents of the preset launcher's window.
+pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace) {
+    let state = workspace.active_mut();
+    let Some(ModalKind::NewFromPreset {
+        preset_id,
+        dest,
+        seed,
+    }) = &mut state.feedback.modal
+    else {
+        return;
+    };
+    labeled(
+        ui,
+        "Preset",
+        "Which starting preset to scaffold from (schema: preset id).",
+        |ui| {
+            ui.text_edit_singleline(preset_id);
+        },
+    );
+    labeled(
+        ui,
+        "Save to folder",
+        "Where the new project files will be written (schema: destination path).",
+        |ui| {
+            let mut text = dest.to_string();
+            if ui.text_edit_singleline(&mut text).changed() {
+                *dest = text.into();
+            }
+        },
+    );
+    labeled(
+        ui,
+        "Seed",
+        "Starting seed for the new sector (schema: seed).",
+        |ui| {
+            ui.text_edit_singleline(seed);
+        },
+    );
+    ui.add_space(4.0);
+    let create = ui
+        .button("🚀  Create and open")
+        .on_hover_text("Scaffold the project on disk and open it in a new tab")
+        .clicked();
+    let cancel = ui
+        .button("Cancel")
+        .on_hover_text("Close the launcher without creating anything")
+        .clicked();
+    if create {
+        let opts = NewProjectOptions {
+            dest: dest.clone(),
+            id: dest.file_name().unwrap_or("new-sector").to_string(),
+            title: dest.file_name().unwrap_or("New Sector").to_string(),
+            seed: seed.clone(),
+            width: state.config.generation.sector_width,
+            height: state.config.generation.sector_height,
+            preset: Some(preset_id.clone()),
+        };
+        match new_project(opts) {
+            Ok(new_state) => {
+                state.feedback.modal = None;
+                workspace.push(new_state);
+            }
+            Err(e) => {
+                let message = format!("Couldn't create the new sector: {e}");
+                state.feedback.modal = Some(ModalKind::Message(message));
+            }
+        }
+    } else if cancel {
+        state.feedback.modal = None;
+    }
 }
 
 #[cfg(test)]

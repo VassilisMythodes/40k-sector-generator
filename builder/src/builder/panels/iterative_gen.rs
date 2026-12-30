@@ -71,7 +71,7 @@ use sectorforge::config::StabilityTargets;
 use sectorforge::factions::{display_name_from_id, FactionDef, FactionsFile};
 use sectorforge::ids::FactionId;
 use sectorforge::regions::{ConditionEntry, RegionConditionKind};
-use sectorforge::SectorProgress;
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::sector_view::{SectorGeom, SectorView};
 use sectorforge_gui_core::ui_kit::{self, labeled};
@@ -120,7 +120,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             ui.colored_label(palette::danger(), format!("⚠ {err}"));
             ui.add_space(2.0);
         }
-        show_step_form(ui, state);
+        // An edit would start a new preview and so drop the commit.
+        let committing = state.iterative_gen.as_ref().is_some_and(|s| s.committing);
+        ui.add_enabled_ui(!committing, |ui| show_step_form(ui, state));
         ui.separator();
         show_preview(ui, state);
     });
@@ -1311,8 +1313,7 @@ fn show_preview(ui: &mut Ui, state: &mut BuilderState) {
                         .animate(true),
                 );
                 let detail = session
-                    .progress_snapshot()
-                    .map(progress_detail)
+                    .status_text()
                     .unwrap_or_else(|| "Starting…".to_string());
                 ui.label(
                     RichText::new(detail)
@@ -1489,94 +1490,30 @@ fn cancel(state: &mut BuilderState) {
 /// 1. ensure a destination folder is chosen (rfd picker, mirroring the random
 ///    wizard) — required to write into;
 /// 2. hand off to [`BuilderState::commit_new_project`], which runs the **full**
-///    pipeline synchronously through `Stage::LAST` with the session nonces,
-///    writes the project tree (config + catalogs + `out/sector.json`) to `dest`,
-///    then `open_project(&dest)` → `*state = new_state` — a **session boundary**,
+///    pipeline off-thread through `Stage::LAST` with the session nonces. When the
+///    sector arrives, `pump_prefix` writes the project tree (config + catalogs +
+///    `out/sector.json`) to `dest`, then `open_project(&dest)` →
+///    `*state = new_state` — a **session boundary**,
 ///    so **no `BuilderCommand`** (invariant #5 carve-out), exactly like
 ///    `generate_random.rs::apply_result`;
 /// 3. the reopened state has `iterative_gen == None`, so the wizard is cleared by
 ///    the replacement itself.
 ///
-/// The synchronous full run can take a moment on large grids; that is acceptable
-/// for the explicit Commit gesture (the spec permits a synchronous
-/// `generate_prefix(Stage::LAST)` here), and the button is disabled while a
-/// preview run is in flight. On failure the session is left intact and the error
-/// is surfaced so the user can retry.
+/// The button is disabled while a run is in flight. On failure the session is
+/// left intact and the error is surfaced so the user can retry.
 fn commit(state: &mut BuilderState, ui: &mut Ui) {
     // Ensure a destination is chosen — the commit needs a folder to write into.
-    let needs_dest = state
-        .iterative_gen
-        .as_ref()
-        .is_some_and(|s| s.dest.is_none());
-    if needs_dest {
-        if let Some(folder) = rfd::FileDialog::new()
-            .set_title("Iterative sector parent folder")
-            .pick_folder()
-        {
-            if let Ok(parent) = camino::Utf8PathBuf::from_path_buf(folder) {
-                if let Some(session) = state.iterative_gen.as_mut() {
-                    let slug = sectorforge::random_sector::dir_slug(&session.root_seed);
-                    session.dest = Some(parent.join(format!("iterative-{slug}")));
-                }
-            }
-        } else {
-            // User dismissed the picker — nothing to do.
-            return;
-        }
+    if let Some(session) = state.iterative_gen.as_mut().filter(|s| s.dest.is_none()) {
+        let Some(parent) = dialogs::new_project_parent("Iterative sector parent folder") else {
+            return; // the user closed the picker
+        };
+        let slug = sectorforge::random_sector::dir_slug(&session.root_seed);
+        session.dest = Some(parent.join(format!("iterative-{slug}")));
     }
 
-    // Full-run → write → reopen. This is a session boundary (`*state =
-    // new_state`); on success `state.iterative_gen` is `None` and the panel
-    // falls back to its no-session placeholder next frame.
-    match state.commit_new_project() {
-        Ok(()) => {
-            // Clear any lingering preview-error so it does not leak onto the
-            // freshly opened project.
-            state.feedback.last_command_error = None;
-        }
-        Err(message) => {
-            state.feedback.last_command_error = Some(message);
-        }
-    }
+    // Full-run → write → reopen: `pump_prefix` finishes this in a later frame.
+    state.feedback.last_command_error = state.commit_new_project(ui.ctx()).err();
     ui.ctx().request_repaint();
-}
-
-/// One-line detail for the progress bar, derived from the latest
-/// [`SectorProgress`] event. The enum is `#[non_exhaustive]`, so the catch-all
-/// arm keeps this compiling as the engine grows new events.
-fn progress_detail(p: SectorProgress) -> String {
-    match p {
-        SectorProgress::WorldPoolBuilt { candidates, .. } => {
-            format!("World pool — {candidates} candidates")
-        }
-        SectorProgress::SystemsPlaced { total, .. } => format!("Placed {total} systems"),
-        SectorProgress::RegionsBuilt { count } => format!("Grew {count} warp regions"),
-        SectorProgress::SystemBuilt { current, total, .. } => {
-            format!("Building systems — {current}/{total}")
-        }
-        SectorProgress::FactionsAssigned { catalog_rows } => {
-            format!("Assigning factions — {catalog_rows} rows")
-        }
-        SectorProgress::FactionsAggregated { factions } => {
-            format!("Aggregated {factions} factions")
-        }
-        SectorProgress::RoutesGenerated { routes } => format!("Generated {routes} routes"),
-        SectorProgress::ManifestBuilt {
-            systems,
-            worlds,
-            routes,
-        } => format!("Manifest — {systems} systems, {worlds} worlds, {routes} routes"),
-        SectorProgress::ChronicleComplete { events } => format!("Chronicle — {events} events"),
-        SectorProgress::Complete {
-            systems,
-            worlds,
-            routes,
-        } => format!("Complete — {systems} systems, {worlds} worlds, {routes} routes"),
-        SectorProgress::StageStarted { name } | SectorProgress::OverlayDerived { name } => {
-            name.to_string()
-        }
-        _ => "Generating…".to_string(),
-    }
 }
 
 #[cfg(test)]

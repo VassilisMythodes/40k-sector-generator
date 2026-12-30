@@ -5,12 +5,11 @@
 //! scaffolder copies the tree into a fresh destination, optionally overriding
 //! the seed. Determinism is preserved — presets only feed inputs.
 
-use std::fs;
-
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::errors::SectorError;
+use crate::fs;
 
 /// One line per preset in `sectorforge list-presets` output.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,7 +50,7 @@ pub fn list(presets_dir: &Utf8Path) -> Result<Vec<PresetEntry>, SectorError> {
     for entry in entries {
         let entry = entry.map_err(|e| SectorError::io(presets_dir.as_str(), e))?;
         let path = entry.path();
-        if !path.is_dir() {
+        if !fs::is_dir(&path) {
             continue;
         }
         let name = match path.file_name().and_then(|s| s.to_str()) {
@@ -63,7 +62,7 @@ pub fn list(presets_dir: &Utf8Path) -> Result<Vec<PresetEntry>, SectorError> {
             continue;
         }
         let meta = read_meta(&presets_dir.join(&name))?;
-        if !path.join("sectorforge.toml").exists() && meta.inherits.is_none() {
+        if !fs::exists(path.join("sectorforge.toml")) && meta.inherits.is_none() {
             continue;
         }
         out.push(PresetEntry {
@@ -80,7 +79,7 @@ pub fn list(presets_dir: &Utf8Path) -> Result<Vec<PresetEntry>, SectorError> {
 
 fn read_meta(preset_dir: &Utf8Path) -> Result<PresetMeta, SectorError> {
     let meta_path = preset_dir.join("preset.toml");
-    if !meta_path.exists() {
+    if !fs::exists(&meta_path) {
         return Ok(PresetMeta::default());
     }
     let text = fs::read_to_string(meta_path.as_path())
@@ -109,8 +108,8 @@ pub fn scaffold(
 ) -> Result<(), SectorError> {
     let src = presets_dir.join(preset_id);
     let meta = read_meta(&src)?;
-    let has_own_toml = src.join("sectorforge.toml").exists();
-    if !src.is_dir() {
+    let has_own_toml = fs::exists(src.join("sectorforge.toml"));
+    if !fs::is_dir(&src) {
         return Err(SectorError::InvalidConfig(format!(
             "preset '{preset_id}' not found under {presets_dir} (expected {src}/)"
         )));
@@ -120,7 +119,7 @@ pub fn scaffold(
             "preset '{preset_id}' has neither a sectorforge.toml nor an `inherits` base"
         )));
     }
-    if dest.exists() {
+    if fs::exists(dest) {
         return Err(SectorError::InvalidConfig(format!(
             "destination {dest} already exists; choose a fresh path"
         )));
@@ -129,7 +128,7 @@ pub fn scaffold(
 
     if let Some(base_rel) = &meta.inherits {
         let base = presets_dir.join(base_rel);
-        if !base.is_dir() {
+        if !fs::is_dir(&base) {
             return Err(SectorError::InvalidConfig(format!(
                 "preset '{preset_id}' inherits from '{base_rel}' but that path does not exist"
             )));
@@ -138,7 +137,7 @@ pub fn scaffold(
     }
     copy_dir_recursive(src.as_path(), dest, &|name| name != "preset.toml")?;
 
-    if !dest.join("sectorforge.toml").exists() {
+    if !fs::exists(dest.join("sectorforge.toml")) {
         return Err(SectorError::InvalidConfig(format!(
             "preset '{preset_id}' produced no sectorforge.toml after overlay; check `inherits`"
         )));
@@ -219,13 +218,13 @@ fn rewrite_seed(text: &str, new_seed: &str) -> String {
 #[must_use]
 pub fn default_presets_dir() -> Utf8PathBuf {
     let local = Utf8PathBuf::from("presets");
-    if local.is_dir() {
+    if fs::is_dir(&local) {
         return local;
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
             if let Ok(p) = Utf8PathBuf::from_path_buf(parent.join("presets")) {
-                if p.is_dir() {
+                if fs::is_dir(&p) {
                     return p;
                 }
             }

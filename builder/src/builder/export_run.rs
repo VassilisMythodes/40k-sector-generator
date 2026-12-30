@@ -14,13 +14,16 @@ use std::sync::mpsc::TryRecvError;
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
+use serde::{Deserialize, Serialize};
+
 use sectorforge::config::OutputConfig;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::ExportProgress;
 use sectorforge_gui_core::human_bytes;
-use sectorforge_gui_core::jobs::{spawn_job, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
 
 /// Result the async bundle-export worker posts back over the channel.
+#[derive(Serialize, Deserialize)]
 pub enum ExportJobResult {
     /// Export succeeded; carries the success message for the completion modal.
     Done(String),
@@ -31,6 +34,57 @@ pub enum ExportJobResult {
 impl sectorforge_gui_core::jobs::FromJobPanic for ExportJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
         Some(Self::Failed(format!("export panicked: {message}")))
+    }
+}
+
+/// Writes `sector` under `outputs` into `dir`.
+#[derive(Serialize, Deserialize)]
+pub struct ExportJob {
+    pub sector: Arc<GeneratedSector>,
+    pub outputs: OutputConfig,
+    pub dir: Utf8PathBuf,
+    /// The success message.
+    pub summary: String,
+}
+
+impl Job for ExportJob {
+    const NAME: &'static str = "builder-export";
+    type Output = ExportJobResult;
+
+    fn run(self, job_ctx: &JobContext) -> ExportJobResult {
+        job_ctx.set_progress(0.02);
+        job_ctx.set_status("writing sector.json…");
+        let mut on_progress = |ev: ExportProgress| match ev {
+            ExportProgress::FormatStarted { format } => {
+                job_ctx.set_status(format!("writing {format}…"));
+            }
+            ExportProgress::JsonProgress { bytes_written } => {
+                job_ctx.set_progress(0.1);
+                job_ctx.set_status(format!(
+                    "writing sector.json… {}",
+                    human_bytes(bytes_written)
+                ));
+            }
+            ExportProgress::PerSystemJson { current, total } => {
+                job_ctx.set_status(format!("per-system json {current}/{total}"));
+            }
+            ExportProgress::FormatComplete { format, bytes } => {
+                job_ctx.set_status(format!("wrote {format} ({})", human_bytes(bytes)));
+            }
+            _ => {}
+        };
+        match sectorforge::export_sector_with_progress(
+            &self.sector,
+            &self.outputs,
+            &self.dir,
+            &mut on_progress,
+        ) {
+            Ok(()) => {
+                job_ctx.set_progress(1.0);
+                ExportJobResult::Done(self.summary)
+            }
+            Err(e) => ExportJobResult::Failed(format!("Bundle export failed: {e}")),
+        }
     }
 }
 
@@ -125,46 +179,16 @@ impl ExportState {
         if let Some(job) = self.job.take() {
             job.cancel();
         }
-        let revision = self.revision;
-        self.job = Some(spawn_job(
-            "builder-export",
-            revision,
+        self.job = Some(start_job(
+            ExportJob::NAME,
+            self.revision,
             "Exporting bundle…",
-            ctx.clone(),
-            move |job_ctx| {
-                job_ctx.set_progress(0.02);
-                job_ctx.set_status("writing sector.json…");
-                let mut on_progress = |ev: ExportProgress| match ev {
-                    ExportProgress::FormatStarted { format } => {
-                        job_ctx.set_status(format!("writing {format}…"));
-                    }
-                    ExportProgress::JsonProgress { bytes_written } => {
-                        job_ctx.set_progress(0.1);
-                        job_ctx.set_status(format!(
-                            "writing sector.json… {}",
-                            human_bytes(bytes_written)
-                        ));
-                    }
-                    ExportProgress::PerSystemJson { current, total } => {
-                        job_ctx.set_status(format!("per-system json {current}/{total}"));
-                    }
-                    ExportProgress::FormatComplete { format, bytes } => {
-                        job_ctx.set_status(format!("wrote {format} ({})", human_bytes(bytes)));
-                    }
-                    _ => {}
-                };
-                match sectorforge::export_sector_with_progress(
-                    &sector,
-                    &outputs,
-                    &dir,
-                    &mut on_progress,
-                ) {
-                    Ok(()) => {
-                        job_ctx.set_progress(1.0);
-                        ExportJobResult::Done(summary)
-                    }
-                    Err(e) => ExportJobResult::Failed(format!("Bundle export failed: {e}")),
-                }
+            ctx,
+            ExportJob {
+                sector,
+                outputs,
+                dir,
+                summary,
             },
         ));
     }

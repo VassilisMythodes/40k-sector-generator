@@ -2735,7 +2735,9 @@ dependencies = [
  "criterion",
  "dhat",
  "env_logger",
+ "flate2",
  "image",
+ "js-sys",
  "log",
  "proptest",
  "rand 0.8.8",
@@ -2747,6 +2749,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "toml",
+ "wasm-bindgen",
  "web-time",
 ]
 
@@ -2759,7 +2762,6 @@ dependencies = [
  "criterion",
  "eframe",
  "egui",
- "rfd",
  "sectorforge",
  "sectorforge-gui-core",
  "serde",
@@ -2767,6 +2769,8 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "toml",
+ "wasm-bindgen",
+ "web-time",
 ]
 
 [[package]]
@@ -2774,10 +2778,17 @@ name = "sectorforge-gui-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "camino",
  "criterion",
+ "eframe",
  "egui",
  "image",
+ "rfd",
  "sectorforge",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -2788,23 +2799,12 @@ dependencies = [
  "clap",
  "eframe",
  "egui",
- "rfd",
  "sectorforge",
  "sectorforge-gui-core",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
- "toml",
-]
-
-[[package]]
-name = "sectorforge-web"
-version = "0.1.0"
-dependencies = [
- "camino",
- "sectorforge",
- "serde_json",
  "toml",
  "wasm-bindgen",
 ]

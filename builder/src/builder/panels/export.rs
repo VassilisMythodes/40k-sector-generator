@@ -31,7 +31,7 @@
 //! transient bits (output folder, standalone-system form, markdown preview)
 //! live on [`crate::builder::export_run::ExportState`].
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use egui::{Color32, RichText, Ui};
 
 use sectorforge::briefing::{self, AudiencePreset};
@@ -39,6 +39,7 @@ use sectorforge::config::{HtmlTheme, OutputFormat};
 use sectorforge::heatmap::HeatmapMode;
 use sectorforge::sector_model::HexCoord;
 use sectorforge::SectorError;
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
@@ -198,20 +199,15 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_folder_row(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
-        if ui
-            .button("📂  Choose folder")
-            .on_hover_text("Pick the folder all exports are written into")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Choose export output folder")
-                .pick_folder()
-            {
-                if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                    state.export.output_dir = Some(path);
-                }
-            }
-        }
+        let web_dir = format!("/Downloads/{}", state.sector.id);
+        dialogs::export_folder_button(
+            ui,
+            &mut state.export.output_dir,
+            &web_dir,
+            "📂  Choose folder",
+            "Pick the folder all exports are written into",
+            "Choose export output folder",
+        );
         let has_dir = state.export.output_dir.is_some();
         let busy = state.export.is_running();
         if ui
@@ -863,7 +859,7 @@ fn generate_and_write_system(
     if state.export.sys_markdown {
         let md = sectorforge::render_system_markdown(&system);
         let md_path = dir.join(format!("{id}.md"));
-        std::fs::write(&md_path, md).map_err(|e| SectorError::io(md_path.as_str(), e))?;
+        sectorforge::fs::write(&md_path, md).map_err(|e| SectorError::io(md_path.as_str(), e))?;
     }
     Ok(id)
 }
@@ -871,6 +867,7 @@ fn generate_and_write_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use camino::Utf8PathBuf;
     use tempfile::tempdir;
 
     fn blank_state() -> BuilderState {

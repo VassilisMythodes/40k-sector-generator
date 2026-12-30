@@ -128,5 +128,5 @@ pub fn write_sector_svg_to_with(
     opts: &RenderOptions,
 ) -> Result<(), SectorError> {
     let body = render_sector_svg(sector, subsectors, opts);
-    std::fs::write(path.as_std_path(), body).map_err(|e| SectorError::io(path.as_str(), e))
+    crate::fs::write(path.as_std_path(), body).map_err(|e| SectorError::io(path.as_str(), e))
 }

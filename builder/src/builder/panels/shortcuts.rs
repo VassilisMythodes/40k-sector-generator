@@ -18,6 +18,11 @@ use crate::builder::{BuilderState, ModalKind};
 
 pub fn handle(ctx: &egui::Context, state: &mut BuilderState) {
     let (undo, redo, nav_back, nav_forward, palette) = ctx.input_mut(|i| {
+        // First, because the pattern for undo ignores an extra Shift.
+        let redo_shift = i.consume_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::Z,
+        ));
         let undo = i.consume_shortcut(&egui::KeyboardShortcut::new(
             egui::Modifiers::COMMAND,
             egui::Key::Z,
@@ -25,10 +30,6 @@ pub fn handle(ctx: &egui::Context, state: &mut BuilderState) {
         let redo_y = i.consume_shortcut(&egui::KeyboardShortcut::new(
             egui::Modifiers::COMMAND,
             egui::Key::Y,
-        ));
-        let redo_shift = i.consume_shortcut(&egui::KeyboardShortcut::new(
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-            egui::Key::Z,
         ));
         let nav_back = i.consume_shortcut(&egui::KeyboardShortcut::new(
             egui::Modifiers::ALT,

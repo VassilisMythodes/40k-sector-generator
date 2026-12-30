@@ -27,11 +27,11 @@
 //!        sticks on `BuilderState::briefing_panel.export_dir` so a follow-up
 //!        export to the same target needs no second pick.
 
-use camino::Utf8PathBuf;
 use egui::{Color32, RichText, Ui};
 
 use sectorforge::briefing::{self, AudiencePreset, BriefingProfile};
 use sectorforge::ids::FactionId;
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
@@ -269,20 +269,14 @@ fn build_profile(state: &BuilderState) -> BriefingProfile {
 
 fn show_export_row(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
-        if ui
-            .button("📂  Choose folder…")
-            .on_hover_text("Pick the folder the .md and .json files are written to")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Choose briefing export folder")
-                .pick_folder()
-            {
-                if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                    state.briefing_panel.export_dir = Some(path);
-                }
-            }
-        }
+        dialogs::export_folder_button(
+            ui,
+            &mut state.briefing_panel.export_dir,
+            "/Downloads/briefing",
+            "📂  Choose folder…",
+            "Pick the folder the .md and .json files are written to",
+            "Choose briefing export folder",
+        );
         let has_pack = state.briefing_panel.preview_pack.is_some();
         let has_dir = state.briefing_panel.export_dir.is_some();
         if ui

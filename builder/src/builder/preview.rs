@@ -13,13 +13,17 @@
 
 use std::sync::mpsc::TryRecvError;
 
+use serde::{Deserialize, Serialize};
+
+use sectorforge::input::ProjectInput;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::{SectorError, SectorProgress};
 
-use sectorforge_gui_core::jobs::{spawn_job, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
 
 /// Outcome the worker posts back. Mirrors the legacy editor's variant.
 #[allow(clippy::large_enum_variant)]
+#[derive(Serialize, Deserialize)]
 pub enum PreviewJobResult {
     Ready(GeneratedSector),
     Cancelled,
@@ -113,7 +117,7 @@ impl PreviewState {
         &mut self,
         ctx: &egui::Context,
         now: f64,
-        build_input: impl FnOnce() -> Option<sectorforge::input::ProjectInput>,
+        build_input: impl FnOnce() -> Option<ProjectInput>,
     ) -> bool {
         if let Some(due) = self.timer {
             if now >= due {
@@ -122,13 +126,12 @@ impl PreviewState {
                     if let Some(job) = &self.job {
                         job.cancel();
                     }
-                    let revision = self.revision;
-                    self.job = Some(spawn_job(
-                        "builder-preview",
-                        revision,
+                    self.job = Some(start_job(
+                        PreviewJob::NAME,
+                        self.revision,
                         "Generating preview...",
-                        ctx.clone(),
-                        move |job_ctx| run_preview_worker(input, job_ctx),
+                        ctx,
+                        PreviewJob { input },
                     ));
                 } else {
                     self.error =
@@ -158,19 +161,27 @@ impl PreviewState {
     }
 }
 
-fn run_preview_worker(
-    input: sectorforge::input::ProjectInput,
-    job_ctx: sectorforge_gui_core::jobs::JobContext,
-) -> PreviewJobResult {
-    let result = sectorforge::generate_sector_with_progress_and_cancel(
-        input,
-        |event| job_ctx.set_progress(preview_progress(&event)),
-        || job_ctx.is_cancelled(),
-    );
-    match result {
-        Ok(sector) => PreviewJobResult::Ready(sector),
-        Err(SectorError::GenerationCancelled) => PreviewJobResult::Cancelled,
-        Err(err) => PreviewJobResult::Failed(format!("preview failed: {err}")),
+/// Generates the sector of `input` without storing it.
+#[derive(Serialize, Deserialize)]
+pub struct PreviewJob {
+    pub input: ProjectInput,
+}
+
+impl Job for PreviewJob {
+    const NAME: &'static str = "builder-preview";
+    type Output = PreviewJobResult;
+
+    fn run(self, job_ctx: &JobContext) -> PreviewJobResult {
+        let result = sectorforge::generate_sector_with_progress_and_cancel(
+            self.input,
+            |event| job_ctx.set_progress(preview_progress(&event)),
+            || job_ctx.is_cancelled(),
+        );
+        match result {
+            Ok(sector) => PreviewJobResult::Ready(sector),
+            Err(SectorError::GenerationCancelled) => PreviewJobResult::Cancelled,
+            Err(err) => PreviewJobResult::Failed(format!("preview failed: {err}")),
+        }
     }
 }
 

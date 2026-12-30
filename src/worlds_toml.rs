@@ -40,12 +40,12 @@
 //! as bare TOML keys.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::fs;
 use crate::worlds::{GenerationRow, NotableFeature, StarColour, WorldType};
 
 /// Default filename for the native worlds config inside a project's
@@ -152,7 +152,7 @@ impl WorldsConfig {
 }
 
 /// Feature pool with parsed map keys (post-validation).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ResolvedFeaturePool {
     pub global: Vec<WeightedFeatureEntry>,
     pub by_world_type: BTreeMap<WorldType, Vec<WeightedFeatureEntry>>,

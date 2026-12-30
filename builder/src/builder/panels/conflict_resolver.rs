@@ -8,9 +8,6 @@
 //!
 //! The modal lives in [`crate::builder::ModalKind::ConflictResolver`].
 
-use std::fs;
-use std::path::Path;
-
 use crate::builder::{BuilderState, ModalKind};
 
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
@@ -28,7 +25,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         if ui.button("Reload from disk").clicked() {
             if let Some(root) = state.project_path.clone() {
                 let abs = root.join(&rel_path);
-                if let Ok(text) = fs::read_to_string(Path::new(abs.as_str())) {
+                if let Ok(text) = sectorforge::fs::read_to_string(&abs) {
                     match crate::builder::project_io::reload_catalog(state, &rel_path, &text) {
                         Ok(()) => state.feedback.last_catalog_error = None,
                         Err(e) => state.feedback.last_catalog_error = Some(e.to_string()),

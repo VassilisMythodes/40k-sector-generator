@@ -2435,12 +2435,21 @@ mod iterative_gen_session {
     // so the user can fix the problem and retry (no half-applied session
     // boundary).
 
+    /// Commits as the panel does and waits for the generated sector.
+    fn commit(state: &mut BuilderState) -> Result<(), String> {
+        state.commit_new_project(&egui::Context::default())?;
+        while !state.pump_prefix() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        state.feedback.last_command_error.take().map_or(Ok(()), Err)
+    }
+
     #[test]
     fn commit_without_session_is_an_error() {
         // No active wizard ⇒ nothing to commit; reported as an error, no panic.
         let mut state = BuilderState::new_blank("t", "T", "seed", 8, 8);
         assert!(state.iterative_gen.is_none());
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(
             err.contains("No iterative session"),
             "unexpected message: {err}"
@@ -2454,7 +2463,7 @@ mod iterative_gen_session {
         let mut state = BuilderState::new_blank("t", "T", "seed", 8, 8);
         state.iterative_gen = Some(new_session(8));
         assert!(state.iterative_gen.as_ref().unwrap().dest.is_none());
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("destination"), "unexpected message: {err}");
         assert!(
             state.iterative_gen.is_some(),
@@ -2475,7 +2484,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("worlds catalog"), "unexpected message: {err}");
         assert!(state.iterative_gen.is_some(), "session survives the error");
         assert_eq!(
@@ -2535,9 +2544,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        state
-            .commit_new_project()
-            .expect("commit must succeed once the wizard is seeded from _base");
+        commit(&mut state).expect("commit must succeed once the wizard is seeded from _base");
 
         // The commit is a session boundary: the wizard is cleared and the freshly
         // written project is reopened in place.
@@ -2837,7 +2844,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("exceeds the maximum"), "unexpected: {err}");
         assert!(
             state.iterative_gen.is_some(),
@@ -2865,7 +2872,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("too dense"), "unexpected: {err}");
         assert!(state.iterative_gen.is_some(), "session survives");
         assert!(!dest.as_std_path().exists(), "nothing written");
@@ -2882,7 +2889,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("inverted"), "unexpected: {err}");
         assert!(!dest.as_std_path().exists());
     }

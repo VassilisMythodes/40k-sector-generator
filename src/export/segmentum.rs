@@ -19,7 +19,6 @@
 //! bytes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::{BufWriter, Write as _};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -27,6 +26,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::errors::SectorError;
+use crate::fs;
 use crate::rng;
 use crate::sector_model::{GeneratedSector, RouteStability, RouteType};
 

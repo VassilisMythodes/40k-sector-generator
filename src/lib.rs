@@ -65,6 +65,7 @@ pub(crate) type FxSet<T> = rustc_hash::FxHashSet<T>;
 
 pub mod analysis;
 pub mod export;
+pub mod fs;
 pub mod gen;
 pub mod loading;
 pub mod model;
@@ -187,7 +188,6 @@ pub fn human_bytes(n: u64) -> String {
 }
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::io::{BufWriter, Write as _};
 
 use camino::Utf8Path;

@@ -61,7 +61,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
                         worlds_editor::show(ui, state)
                     });
                     ui_kit::collapsing_section(ui, "proj_generation", "Generation", false, |ui| {
-                        generation::show(ui, state, None)
+                        generation::show(ui, state)
                     });
                 });
         }
@@ -169,7 +169,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             save_project::show(ui, state);
             // Single "Save all" — flush every dirty editor buffer, then run the
             // full project save.
-            let any_dirty = state.dirty || !state.dirty_files.is_empty();
+            let any_dirty = state.has_unsaved_changes();
             if ui
                 .add_enabled(
                     state.project_path.is_some() && any_dirty,
@@ -266,7 +266,7 @@ fn show_metadata(ui: &mut egui::Ui, state: &mut BuilderState) {
                 ui.label(RichText::new(path).monospace());
             },
         );
-        if state.dirty || !state.dirty_files.is_empty() {
+        if state.has_unsaved_changes() {
             ui.label(RichText::new("● unsaved changes").color(palette::warning()));
         }
     });

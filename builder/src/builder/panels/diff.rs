@@ -12,6 +12,7 @@ use egui::{Color32, RichText};
 
 use sectorforge::diff::SectorDiff;
 use sectorforge::sector_model::GeneratedSector;
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
@@ -150,23 +151,16 @@ fn slot_picker(
                 }
             }
             SlotKind::File => {
-                if ui
+                let clicked = ui
                     .button("📂  Choose file…")
                     .on_hover_text("Load a saved sector (sector.json) from disk")
-                    .clicked()
-                {
-                    if let Some(picked) = rfd::FileDialog::new()
-                        .set_title("Load sector.json")
-                        .add_filter("sector json", &["json"])
-                        .pick_file()
-                    {
-                        match Utf8PathBuf::from_path_buf(picked) {
-                            Ok(path) => match load_sector_file(path) {
-                                Ok(loaded) => *file = Some(loaded),
-                                Err(e) => error = Some(e),
-                            },
-                            Err(_) => error = Some("That file path isn't valid text.".to_string()),
-                        }
+                    .clicked();
+                let title = format!("Load sector.json ({id_salt})");
+                let filter = ("sector json", "json");
+                if let Some(path) = dialogs::open_file(&title, filter, None, clicked) {
+                    match load_sector_file(path) {
+                        Ok(loaded) => *file = Some(loaded),
+                        Err(e) => error = Some(e),
                     }
                 }
                 match file.as_ref() {
@@ -193,7 +187,8 @@ fn slot_kind_label(kind: SlotKind) -> &'static str {
 }
 
 fn load_sector_file(path: Utf8PathBuf) -> Result<LoadedFile, String> {
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("Couldn't open {path}: {e}"))?;
+    let text =
+        sectorforge::fs::read_to_string(&path).map_err(|e| format!("Couldn't open {path}: {e}"))?;
     let sector: GeneratedSector = serde_json::from_str(&text)
         .map_err(|e| format!("{path} isn't a valid sector file: {e}"))?;
     Ok(LoadedFile { path, sector })
@@ -282,20 +277,14 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             state.diff.before_snapshot = Some(name);
         }
         ui.separator();
-        if ui
-            .button("📂  Choose folder…")
-            .on_hover_text("Pick where to save the exported diff files")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Choose diff export folder")
-                .pick_folder()
-            {
-                if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                    state.diff.export_dir = Some(path);
-                }
-            }
-        }
+        dialogs::export_folder_button(
+            ui,
+            &mut state.diff.export_dir,
+            "/Downloads/diff",
+            "📂  Choose folder…",
+            "Pick where to save the exported diff files",
+            "Choose diff export folder",
+        );
         let has_report = state.diff.report.is_some();
         let has_dir = state.diff.export_dir.is_some();
         if ui

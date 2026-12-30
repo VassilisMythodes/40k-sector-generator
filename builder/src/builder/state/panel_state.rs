@@ -11,9 +11,10 @@
 //! [`crate::builder::session::SessionFile::into_state`]) previously used.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use camino::Utf8PathBuf;
+use web_time::Instant;
 
 use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::sector_model::{HexCoord, RouteStability, RouteType};

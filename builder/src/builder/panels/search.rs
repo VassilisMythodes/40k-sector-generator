@@ -14,14 +14,14 @@ use std::collections::BTreeSet;
 
 use egui::{Color32, RichText};
 
-use sectorforge::search::{Constraint, WishesFile};
+use sectorforge::search::{Constraint, SearchProgress, WishesFile};
 use sectorforge::worlds::WorldType;
 use sectorforge_gui_core::card;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
-use crate::builder::search_run::NewConstraintKind;
+use crate::builder::search_run::{progress_label, NewConstraintKind};
 use crate::builder::state::BuilderTab;
 use crate::builder::BuilderState;
 
@@ -328,27 +328,17 @@ fn show_run_controls(
     });
 
     // §SR2: progress while a worker is in flight.
-    if state.search.is_running() {
-        let snap = state.search.progress_snapshot();
-        let (tried, passed, best, budget) = match snap {
-            Some(p) => (p.tried, p.passed, p.best_miss, p.budget),
-            None => (0, 0, None, budget_hint),
-        };
-        let frac = if budget == 0 {
-            0.0
-        } else {
-            tried as f32 / budget as f32
-        };
-        ui.add(egui::ProgressBar::new(frac).show_percentage());
-        let best_txt = best
-            .map(|m| format!("{m:.3}"))
-            .unwrap_or_else(|| "—".to_string());
-        ui.label(
-            RichText::new(format!(
-                "tried {tried}/{budget} · passed {passed} · best near-miss {best_txt}"
-            ))
-            .monospace(),
-        );
+    if let Some(job) = &state.search.job {
+        ui.add(egui::ProgressBar::new(job.progress()).show_percentage());
+        let status = job.status().unwrap_or_else(|| {
+            progress_label(SearchProgress {
+                tried: 0,
+                passed: 0,
+                best_miss: None,
+                budget: budget_hint,
+            })
+        });
+        ui.label(RichText::new(status).monospace());
     }
 
     if cancel_clicked {

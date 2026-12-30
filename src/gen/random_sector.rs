@@ -31,6 +31,7 @@
 
 use camino::Utf8Path;
 use rand::Rng;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{
     AppConfig, BitmapConfig, GenerationConfig, HtmlConfig, InputConfig, OutputConfig, OutputFormat,
@@ -62,7 +63,7 @@ pub const MAX_CUSTOM_DIM: u32 = 80;
 /// (RANDOM.md §5.2 / the square-sector invariant). The side length maps to a
 /// cell count; `system_count` and every other structural knob are rolled from
 /// the seed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SectorSize {
     /// 8 × 8 = 64 cells.
     Small,
@@ -282,7 +283,7 @@ fn emit(
 #[must_use]
 pub fn mint_seed() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use web_time::{SystemTime, UNIX_EPOCH};
     // Per-process monotonic tie-breaker so two mints in the same nanosecond
     // still produce different seeds (coarse clocks collide under tight loops).
     static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -290,7 +291,12 @@ pub fn mint_seed() -> String {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let pid = u128::from(std::process::id());
+    // `process::id` panics in a browser, where every page is its own program anyway.
+    let pid = if cfg!(target_arch = "wasm32") {
+        0
+    } else {
+        u128::from(std::process::id())
+    };
     let counter = SEED_COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"sectorforge:random-seed-mint:");
@@ -527,31 +533,6 @@ fn patch_regions_toml(text: &str, count: u32, mean_size: u32) -> String {
     out
 }
 
-/// The scaffold + roll + load steps of [`generate_random_sector_from_with_progress`]
-/// without a disk: `read` serves the baseline's data tree.
-pub fn load_random_project(
-    size: SectorSize,
-    seed: &str,
-    read: &dyn Fn(&Utf8Path) -> std::io::Result<String>,
-) -> Result<ProjectInput, SectorError> {
-    let mut rng = crate::rng::stage_rng(seed, "config", "");
-    let (config, count, mean_size) = build_random_config_inner(seed, size, &mut rng);
-    let toml_text = toml::to_string_pretty(&config).map_err(|e| {
-        SectorError::InvalidConfig(format!("serialising random sectorforge.toml: {e}"))
-    })?;
-    crate::input::load_project_with(Utf8Path::new(""), &|p| {
-        if p.ends_with("sectorforge.toml") {
-            return Ok(toml_text.clone());
-        }
-        let text = read(p)?;
-        Ok(if p.ends_with("regions.toml") {
-            patch_regions_toml(&text, count, mean_size)
-        } else {
-            text
-        })
-    })
-}
-
 /// [`generate_random_sector_from_with_progress`] with a no-op progress
 /// callback; see it for the baseline semantics.
 ///
@@ -622,14 +603,14 @@ pub fn generate_random_sector_from_with_progress(
         SectorError::InvalidConfig(format!("serialising random sectorforge.toml: {e}"))
     })?;
     let cfg_path = dest.join("sectorforge.toml");
-    std::fs::write(&cfg_path, toml_text).map_err(|e| SectorError::io(cfg_path.as_str(), e))?;
+    crate::fs::write(&cfg_path, toml_text).map_err(|e| SectorError::io(cfg_path.as_str(), e))?;
 
     // 3. Scale the regions overlay to the grid (keeps `enabled = true`).
     let regions_path = dest.join("data/routes/regions.toml");
-    let regions_text = std::fs::read_to_string(&regions_path)
+    let regions_text = crate::fs::read_to_string(&regions_path)
         .map_err(|e| SectorError::io(regions_path.as_str(), e))?;
     let patched = patch_regions_toml(&regions_text, region_count, region_mean_size);
-    std::fs::write(&regions_path, patched)
+    crate::fs::write(&regions_path, patched)
         .map_err(|e| SectorError::io(regions_path.as_str(), e))?;
 
     // 4. Load + validate the freshly written project.

@@ -4,11 +4,11 @@
 //! `[inputs] world_data_dir = "..."` entry that points at a folder
 //! containing `worlds.toml`).
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use sectorforge::fs;
 use sectorforge::worlds::{
     Atmosphere, Biosphere, GenerationRow, Government, NotableFeature, Population, StarColour,
     TechLevel, Temperature, WorldType,
@@ -45,7 +45,7 @@ impl DataEditor {
         let data_dir = project_dir.join(&data_rel);
         let toml_path = data_dir.join(WORLDS_TOML_FILENAME);
 
-        let worlds_toml = if toml_path.exists() {
+        let worlds_toml = if fs::exists(&toml_path) {
             let text = fs::read_to_string(&toml_path)?;
             let cfg = WorldsConfig::from_str(&text)
                 .map_err(|e| DataEditorError::Config(format!("worlds.toml: {e}")))?;

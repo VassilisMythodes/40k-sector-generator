@@ -100,10 +100,10 @@ pub(crate) fn cap_per_anchor<T: WeightedAnchored>(items: &mut Vec<T>, cap: u32) 
 pub(crate) fn load_toml_or_default<T: DeserializeOwned + Default>(
     path: &Utf8Path,
 ) -> Result<T, SectorError> {
-    if !path.exists() {
+    if !crate::fs::exists(path) {
         return Ok(T::default());
     }
-    let text = std::fs::read_to_string(path).map_err(|e| SectorError::io(path.as_str(), e))?;
+    let text = crate::fs::read_to_string(path).map_err(|e| SectorError::io(path.as_str(), e))?;
     toml::from_str(&text).map_err(|e| SectorError::config_parse(path.as_str(), e.to_string()))
 }
 

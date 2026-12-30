@@ -15,18 +15,19 @@
 //!     composed, or loaded from a prior `segmentum.json` — and can be
 //!     re-exported.
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use egui::{Color32, RichText, Ui};
 
 use sectorforge::ids::SystemId;
 use sectorforge::sector_model::{RouteStability, RouteType};
 use sectorforge::segmentum::{BorderOrientation, ChildEntry, FactionMode, InterSectorLink};
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
 use crate::builder::project_io;
-use crate::builder::segmentum_run::{progress_label, SegmentumState};
+use crate::builder::segmentum_run::SegmentumState;
 use crate::builder::state::{ConfirmAction, ModalKind};
 use crate::builder::BuilderState;
 
@@ -108,32 +109,22 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) {
             state.segmentum.error = None;
         }
 
-        if ui
+        let clicked = ui
             .button("📂  Open segmentum.toml…")
             .on_hover_text("Load a saved segmentum layout to edit and compose")
-            .clicked()
-        {
-            if let Some(picked) = rfd::FileDialog::new()
-                .add_filter("segmentum", &["toml"])
-                .set_title("Open segmentum.toml")
-                .pick_file()
-            {
-                load_toml(state, picked);
-            }
+            .clicked();
+        let filter = ("segmentum", "toml");
+        if let Some(path) = dialogs::open_file("Open segmentum.toml", filter, None, clicked) {
+            load_toml(state, path);
         }
 
-        if ui
+        let clicked = ui
             .button("📂  Open composed segmentum.json…")
             .on_hover_text("Load an already-composed segmentum to view or re-export")
-            .clicked()
-        {
-            if let Some(picked) = rfd::FileDialog::new()
-                .add_filter("segmentum", &["json"])
-                .set_title("Open composed segmentum.json")
-                .pick_file()
-            {
-                load_composed_json(state, picked);
-            }
+            .clicked();
+        let (title, filter) = ("Open composed segmentum.json", ("segmentum", "json"));
+        if let Some(path) = dialogs::open_file(title, filter, None, clicked) {
+            load_composed_json(state, &path);
         }
 
         let can_save = state.segmentum.file.is_some() && !state.segmentum.is_running();
@@ -163,28 +154,20 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) {
     }
 }
 
-fn load_toml(state: &mut BuilderState, picked: std::path::PathBuf) {
-    let Ok(path) = Utf8PathBuf::from_path_buf(picked) else {
-        state.segmentum.error = Some("path is not valid UTF-8".to_string());
-        return;
-    };
+fn load_toml(state: &mut BuilderState, path: Utf8PathBuf) {
     match sectorforge::load_segmentum_file(&path) {
         Ok(file) => {
             state.segmentum.file = Some(file);
-            state.segmentum.file_path = Some(path.clone());
             state.segmentum.composed = None;
             state.segmentum.error = Some(format!("loaded {path}"));
+            state.segmentum.file_path = Some(path);
         }
         Err(e) => state.segmentum.error = Some(format!("load failed: {e}")),
     }
 }
 
-fn load_composed_json(state: &mut BuilderState, picked: std::path::PathBuf) {
-    let Ok(path) = Utf8PathBuf::from_path_buf(picked) else {
-        state.segmentum.error = Some("path is not valid UTF-8".to_string());
-        return;
-    };
-    match sectorforge::load_segmentum_json(&path) {
+fn load_composed_json(state: &mut BuilderState, path: &Utf8Path) {
+    match sectorforge::load_segmentum_json(path) {
         Ok(seg) => {
             state.segmentum.composed = Some(seg);
             state.segmentum.error = Some(format!("loaded composed {path}"));
@@ -198,16 +181,11 @@ fn save_toml(state: &mut BuilderState) {
         return;
     };
     // Resolve a target path: reuse the loaded path, else prompt.
-    let target = match state.segmentum.file_path.clone() {
-        Some(p) => Some(p),
-        None => rfd::FileDialog::new()
-            .add_filter("segmentum", &["toml"])
-            .set_file_name("segmentum.toml")
-            .set_title("Save segmentum.toml")
-            .save_file()
-            .and_then(|p| Utf8PathBuf::from_path_buf(p).ok()),
+    let ask = || {
+        let filter = ("segmentum", "toml");
+        dialogs::save_file("Save segmentum.toml", filter, "segmentum.toml", None)
     };
-    let Some(target) = target else {
+    let Some(target) = state.segmentum.file_path.clone().or_else(ask) else {
         return;
     };
     match toml::to_string_pretty(&file) {
@@ -423,19 +401,13 @@ fn sg_children_section(
                             if ui.text_edit_singleline(&mut proj).changed() {
                                 child.project = Utf8PathBuf::from(proj);
                             }
-                            if ui
+                            let clicked = ui
                                 .button("📂  Pick…")
                                 .on_hover_text("Browse for the child project folder")
-                                .clicked()
-                            {
-                                if let Some(p) = rfd::FileDialog::new()
-                                    .set_title("Pick child project folder")
-                                    .pick_folder()
-                                {
-                                    if let Ok(u) = Utf8PathBuf::from_path_buf(p) {
-                                        child.project = u;
-                                    }
-                                }
+                                .clicked();
+                            let title = format!("Pick the project folder of child {}", i + 1);
+                            if let Some(folder) = dialogs::open_folder(&title, clicked) {
+                                child.project = folder;
                             }
                         },
                     );
@@ -552,19 +524,17 @@ fn grid_preview(ui: &mut Ui, file: &sectorforge::segmentum::SegmentumFile) {
 fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Compose (§SG2)");
 
-    if ui
-        .button("📂  Choose output folder…")
-        .on_hover_text("Where the composed segmentum and its reports will be written")
-        .clicked()
-    {
-        if let Some(folder) = rfd::FileDialog::new()
-            .set_title("Choose segmentum output folder")
-            .pick_folder()
-        {
-            if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                state.segmentum.output_dir = Some(path);
-            }
-        }
+    if let Some(file) = &state.segmentum.file {
+        // Not `/Downloads`: the viewer opens the segmentum from here.
+        let web_dir = format!("/Projects/{}", file.segmentum.id);
+        dialogs::export_folder_button(
+            ui,
+            &mut state.segmentum.output_dir,
+            &web_dir,
+            "📂  Choose output folder…",
+            "Where the composed segmentum and its reports will be written",
+            "Choose segmentum output folder",
+        );
     }
     match &state.segmentum.output_dir {
         Some(dir) => {
@@ -620,14 +590,9 @@ fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
     }
 
     // §SG2: live per-child progress while a worker is in flight.
-    if state.segmentum.is_running() {
-        let frac = state.segmentum.job.as_ref().map_or(0.0, |j| j.progress());
-        ui.add(egui::ProgressBar::new(frac).show_percentage());
-        let label = state
-            .segmentum
-            .progress_snapshot()
-            .map(|p| progress_label(&p))
-            .unwrap_or_else(|| "starting…".to_string());
+    if let Some(job) = &state.segmentum.job {
+        ui.add(egui::ProgressBar::new(job.progress()).show_percentage());
+        let label = job.status().unwrap_or_else(|| "starting…".to_string());
         ui.label(RichText::new(label).monospace());
     }
 

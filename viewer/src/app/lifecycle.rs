@@ -1,12 +1,11 @@
-use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
-use rfd::FileDialog;
+use camino::{Utf8Path, Utf8PathBuf};
 
+use sectorforge::fs;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::subsectors::{build_subsectors, SubsectorConfig};
+use sectorforge_gui_core::dialogs;
 
 use super::App;
 
@@ -50,7 +49,6 @@ impl App {
         sector: GeneratedSector,
         source_path: Option<String>,
     ) {
-        self.sector_source_path = source_path.as_ref().map(PathBuf::from);
         let (subs, sub_err) = Self::build_display_subsectors(&sector);
         self.subsectors = subs;
         if let Some(e) = sub_err {
@@ -73,18 +71,10 @@ impl App {
         self.sector_overview_cache.invalidate();
 
         // Auto-detect project dir if we're loading a sector from an "out/" folder
-        if let Some(sp) = &self.sector_source_path {
-            if let Some(parent) = sp.parent() {
-                if parent
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n == "out")
-                    .unwrap_or(false)
-                {
-                    if let Some(project_root) = parent.parent() {
-                        self.project_dir = Some(project_root.to_path_buf());
-                    }
-                }
+        let folder = source_path.as_deref().map(Utf8Path::new);
+        if let Some(parent) = folder.and_then(Utf8Path::parent) {
+            if parent.file_name() == Some("out") {
+                self.project_dir = parent.parent().map(Into::into);
             }
         }
 
@@ -118,37 +108,23 @@ impl App {
     }
 
     pub(super) fn save_sector_to_source(&mut self) {
-        if let Some(path) = self.sector_source_path.clone() {
-            self.write_sector_to_path(path);
+        if let Some(path) = self.editor.loaded_from.clone() {
+            self.write_sector_to_path(Utf8Path::new(&path));
         } else {
             self.save_sector_as();
         }
     }
 
     pub(super) fn save_sector_as(&mut self) {
-        let Some(sector) = self.editor.sector.as_ref() else {
+        if self.editor.sector.is_none() {
             self.export_status = "no sector to save".into();
             return;
-        };
-        let mut dialog = FileDialog::new()
-            .add_filter("Sector JSON", &["json"])
-            .set_file_name("sector.json");
-        if let Some(dir) = self
-            .sector_source_path
-            .as_ref()
-            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-            .or_else(|| self.project_dir.as_ref().map(|p| p.join("out")))
-        {
-            dialog = dialog.set_directory(dir);
         }
-        let Some(path) = dialog.save_file() else {
-            return;
-        };
-        if path.file_name().is_none() {
-            self.export_status = format!("save failed: invalid path for {}", sector.id);
-            return;
+        let (dir, filter) = (self.sector_dir(), ("Sector JSON", "json"));
+        let title = "Save sector.json";
+        if let Some(path) = dialogs::save_file(title, filter, "sector.json", dir.as_deref()) {
+            self.write_sector_to_path(&path);
         }
-        self.write_sector_to_path(path);
     }
 
     pub(super) fn load_project_path(&mut self, path: Utf8PathBuf) {
@@ -160,7 +136,7 @@ impl App {
             Ok(input) => {
                 // Check if sector.json exists
                 let sector_path = path.join("out").join("sector.json");
-                if sector_path.exists() {
+                if fs::exists(&sector_path) {
                     match sectorforge::load_sector_json(&sector_path) {
                         Ok(sector) => {
                             self.set_loaded_sector(sector, Some(sector_path.to_string()));
@@ -177,7 +153,7 @@ impl App {
                             // (a doomed write would otherwise mask its cause)
                             // and skip the write, but still load in-memory.
                             let out_dir = path.join("out");
-                            if let Err(e) = std::fs::create_dir_all(&out_dir) {
+                            if let Err(e) = fs::create_dir_all(&out_dir) {
                                 self.export_status = format!("failed to create {out_dir}: {e}");
                             } else if let Err(e) =
                                 sectorforge::write_sector_json(&sector_path, &sector)
@@ -214,7 +190,7 @@ impl App {
         serde_json::to_string_pretty(sector)
     }
 
-    pub(super) fn write_sector_to_path(&mut self, path: PathBuf) {
+    pub(super) fn write_sector_to_path(&mut self, path: &Utf8Path) {
         // Serialize the single source of truth (F-S1).
         let Some(sector) = self.editor.sector.as_mut() else {
             self.export_status = "save failed: no sector to save".into();
@@ -229,19 +205,18 @@ impl App {
         };
         if let Some(parent) = path.parent() {
             if let Err(e) = fs::create_dir_all(parent) {
-                self.export_status = format!("save failed: mkdir {}: {}", parent.display(), e);
+                self.export_status = format!("save failed: mkdir {parent}: {e}");
                 return;
             }
         }
-        match fs::write(&path, text) {
+        match fs::write(path, text) {
             Ok(()) => {
-                self.sector_source_path = Some(path.clone());
                 self.editor.dirty = false;
-                self.editor.loaded_from = Some(path.to_string_lossy().to_string());
-                self.export_status = format!("saved {}", path.display());
+                self.editor.loaded_from = Some(path.to_string());
+                self.export_status = format!("saved {path}");
             }
             Err(e) => {
-                self.export_status = format!("save failed: write {}: {}", path.display(), e);
+                self.export_status = format!("save failed: write {path}: {e}");
             }
         }
     }

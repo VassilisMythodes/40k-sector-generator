@@ -70,6 +70,23 @@ fn search_is_deterministic_for_same_inputs() {
     assert_eq!(aj, bj);
 }
 
+// A fast thread may finish candidates after the winner that a slow one skips.
+#[test]
+fn search_reports_no_near_miss_after_the_winner() {
+    let input = sectorforge::load_project(fixture_project()).unwrap();
+    // Candidate 2 has the largest share, so there are misses on both sides of it.
+    let constraint = Constraint::FactionShareMin {
+        faction_id: "imperial".into(),
+        min: 0.8,
+    };
+    let wishes = wishes("c", 6, 6, vec![constraint]);
+    let outcome = sectorforge::run_seed_search(&input, &wishes).unwrap();
+    assert_eq!(outcome.winning.map(|c| c.n), Some(2));
+    let mut misses: Vec<u32> = outcome.near_misses.iter().map(|c| c.n).collect();
+    misses.sort_unstable();
+    assert_eq!(misses, [0, 1]);
+}
+
 // #17: `run_search` enumerates candidate seeds with rayon's `into_par_iter`
 // (FIX.txt §13). The order-preserving `collect` is supposed to keep the whole
 // serialized `SearchOutcome` — crucially the `near_misses` set, which is filled

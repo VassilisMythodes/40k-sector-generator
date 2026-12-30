@@ -1,0 +1,153 @@
+//! A web worker shares no memory with its page, so a job and its result travel as JSON.
+//! These tests send every job of the builder on that trip.
+
+use std::collections::BTreeMap;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use sectorforge::config::{OutputConfig, OutputFormat};
+use sectorforge::random_sector::SectorSize;
+use sectorforge::search::{Constraint, SearchConfig, WishesFile};
+use sectorforge::segmentum::SegmentumFile;
+use sectorforge::{ProjectInput, RerollNonces, Stage};
+use sectorforge_gui_core::jobs::{run_received_job, start_job, Job};
+
+use super::export_run::{ExportJob, ExportJobResult};
+use super::preview::{PreviewJob, PreviewJobResult};
+use super::random_run::RandomJob;
+use super::search_run::{SearchJob, SearchJobResult};
+use super::segmentum_run::{ComposeJob, ComposeJobResult};
+use super::state::{IterativeJobResult, PrefixJob};
+
+fn examples() -> Utf8PathBuf {
+    Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples")
+}
+
+fn project() -> ProjectInput {
+    sectorforge::load_project(examples().join("m42_project")).unwrap()
+}
+
+/// Runs `job` as a worker does and returns what the page receives.
+fn in_worker<J: Job>(job: &J) -> J::Output {
+    let sent = run_received_job::<J>(&serde_json::to_vec(job).unwrap());
+    let received: J::Output = serde_json::from_slice(&sent).unwrap();
+    let again = serde_json::to_vec(&received).unwrap();
+    assert!(
+        again == sent,
+        "the result of {} changed on the way",
+        J::NAME
+    );
+    received
+}
+
+/// Like [`in_worker`], and compares the result with that of a thread.
+fn same_everywhere<J: Job>(job: J) -> J::Output {
+    let received = in_worker(&job);
+    let ctx = egui::Context::default();
+    let handle = start_job(J::NAME, 1, "test", &ctx, job);
+    let direct = serde_json::to_vec(&handle.receiver.recv().unwrap()).unwrap();
+    let received_json = serde_json::to_vec(&received).unwrap();
+    assert!(
+        direct == received_json,
+        "a worker runs {} differently",
+        J::NAME
+    );
+    received
+}
+
+#[test]
+fn generating_jobs_give_the_same_sector_in_a_worker() {
+    let input = project();
+    let preview = same_everywhere(PreviewJob {
+        input: input.clone(),
+    });
+    assert!(matches!(preview, PreviewJobResult::Ready(s) if !s.systems.is_empty()));
+
+    let mut nonces = RerollNonces::default();
+    nonces.bump(Stage::Systems);
+    let prefix = same_everywhere(PrefixJob {
+        input,
+        through: Stage::LAST,
+        nonces,
+    });
+    assert!(
+        matches!(prefix, IterativeJobResult::Done { sector, .. } if !sector.systems.is_empty())
+    );
+}
+
+#[test]
+fn a_search_gives_the_same_seeds_in_a_worker() {
+    let wishes = WishesFile {
+        search: SearchConfig {
+            base_seed: Some("worker".into()),
+            budget: 3,
+            report_top: 3,
+        },
+        constraints: vec![Constraint::FactionShareMin {
+            faction_id: "imperial_administration".into(),
+            min: 0.99,
+        }],
+    };
+    let input = project();
+    let result = same_everywhere(SearchJob { input, wishes });
+    assert!(matches!(result, SearchJobResult::Done(o) if o.near_misses.len() == 3));
+}
+
+#[test]
+fn writing_jobs_write_their_files_in_a_worker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = Utf8Path::from_path(tmp.path()).unwrap();
+
+    let sector = sectorforge::generate_sector(project()).unwrap().into();
+    let outputs = OutputConfig {
+        formats: vec![OutputFormat::Markdown],
+        ..project().config.outputs
+    };
+    let export = in_worker(&ExportJob {
+        sector,
+        outputs,
+        dir: dir.join("export"),
+        summary: "written".into(),
+    });
+    assert!(matches!(export, ExportJobResult::Done(s) if s == "written"));
+    assert!(dir.join("export/sector.md").is_file());
+
+    let text = std::fs::read_to_string(examples().join("segmentum_example.toml")).unwrap();
+    let mut file: SegmentumFile = toml::from_str(&text).unwrap();
+    file.children.truncate(1);
+    let compose = in_worker(&ComposeJob {
+        file,
+        base_dir: examples(),
+        output_dir: dir.join("segmentum"),
+    });
+    assert!(matches!(compose, ComposeJobResult::Done(s) if s.children.len() == 1));
+    assert!(dir.join("segmentum/children").is_dir());
+}
+
+/// This job finds its presets only when it runs in the folder of the workspace.
+#[test]
+fn a_random_sector_job_arrives_unchanged() {
+    let job = RandomJob {
+        size: SectorSize::Custom { dim: 4 },
+        baseline: "_full".into(),
+        seed: "worker".into(),
+        dest: "/Projects/random".into(),
+    };
+    let sent = serde_json::to_vec(&job).unwrap();
+    let received: RandomJob = serde_json::from_slice(&sent).unwrap();
+    assert!(serde_json::to_vec(&received).unwrap() == sent);
+}
+
+/// `web/site/worker.js` tells the jobs apart by name.
+#[test]
+fn every_job_has_its_own_name() {
+    let names = [
+        ComposeJob::NAME,
+        ExportJob::NAME,
+        PrefixJob::NAME,
+        PreviewJob::NAME,
+        RandomJob::NAME,
+        SearchJob::NAME,
+    ];
+    let distinct: BTreeMap<_, _> = names.iter().map(|n| (n, ())).collect();
+    assert_eq!(distinct.len(), names.len());
+}

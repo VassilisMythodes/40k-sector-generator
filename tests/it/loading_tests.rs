@@ -34,7 +34,6 @@ fn load_m42_with_bitmap_theme_file(theme_file_value: &str) -> Result<ProjectInpu
 
 #[test]
 fn read_relative_rejects_escaping_paths() {
-    // `..` first: `/abs/...` is not absolute on Windows, so that row fails there.
     for value in ["../escape.toml", "/abs/escape.toml"] {
         let err = load_m42_with_bitmap_theme_file(value)
             .expect_err("an escaping theme_file path must be rejected by the escape guard");

@@ -5,8 +5,6 @@
 //! sizes scale by an integer factor so the same renderer can produce a
 //! thumbnail or a ~4K-class poster.
 
-use std::fs;
-
 use camino::Utf8Path;
 use image::{Rgba, RgbaImage};
 
@@ -16,6 +14,7 @@ use crate::bitmap::{
 };
 use crate::errors::SectorError;
 use crate::faction_style::faction_style_rgb_by_id;
+use crate::fs;
 use crate::map_theme::MapTheme;
 use crate::sector_model::{GeneratedFaction, GeneratedSector, GeneratedSystem};
 

@@ -121,9 +121,8 @@ pub(crate) fn draw_top_bar(app: &mut App, ctx: &egui::Context) {
                 if ui.button("NEW").clicked() {
                     app.preset_gallery.open = true;
                 }
-                if ui.button("OPEN").clicked() {
-                    app.open_sector_dialog();
-                }
+                let clicked = ui.button("OPEN").clicked();
+                app.open_sector_dialog(clicked);
                 if ui
                     .add_enabled(app.sector.is_some(), egui::Button::new("SAVE"))
                     .clicked()
@@ -171,7 +170,7 @@ pub(crate) fn draw_top_bar(app: &mut App, ctx: &egui::Context) {
                     .add_enabled(export_ready, egui::Button::new("EXPORT BUNDLE"))
                     .clicked()
                 {
-                    app.export_sector_json(ctx);
+                    app.request_bundle();
                 }
                 if app.cancellable_export_running()
                     && ui.add(egui::Button::new("CANCEL EXPORT")).clicked()

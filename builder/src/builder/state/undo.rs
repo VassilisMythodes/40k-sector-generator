@@ -3,8 +3,9 @@
 //! [`BuilderState::run`], invariants re-check, the ring buffer trims, and the
 //! auto-save fires when configured.
 
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use super::super::command::BuilderCommand;
 use super::super::derivation_cache::DepClass;
@@ -210,7 +211,7 @@ impl BuilderState {
                 return;
             }
         };
-        match std::fs::write(Path::new(path.as_std_path()), text) {
+        match sectorforge::fs::write(path, text) {
             Ok(()) => {
                 self.dirty = false;
                 self.auto_save_pending = false;

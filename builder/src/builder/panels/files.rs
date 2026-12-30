@@ -84,7 +84,7 @@ fn ensure_selected_open(state: &mut BuilderState) {
         return;
     };
     let abs = root.join(&rel);
-    if let Ok(text) = std::fs::read_to_string(abs.as_std_path()) {
+    if let Ok(text) = sectorforge::fs::read_to_string(&abs) {
         state
             .toml_editor
             .open
@@ -311,7 +311,7 @@ fn resync_open_buffers(state: &mut BuilderState) {
     let rels: Vec<String> = state.toml_editor.open.keys().cloned().collect();
     for rel in rels {
         let abs = root.join(&rel);
-        if let Ok(text) = std::fs::read_to_string(abs.as_std_path()) {
+        if let Ok(text) = sectorforge::fs::read_to_string(&abs) {
             if let Some(b) = state.toml_editor.open.get_mut(&rel) {
                 *b = OpenTomlBuffer::new(text);
             }

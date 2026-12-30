@@ -458,7 +458,7 @@ fn save_theme_to_disk(state: &mut BuilderState) {
         }
     };
     let dir = root.join("data").join("map_themes");
-    if let Err(e) = std::fs::create_dir_all(&dir) {
+    if let Err(e) = sectorforge::fs::create_dir_all(&dir) {
         state.theme_panel.status = Some(format!("✗ Could not create folder: {e}"));
         return;
     }
@@ -480,7 +480,7 @@ fn load_theme_from_disk(state: &mut BuilderState) {
         .join("data")
         .join("map_themes")
         .join(format!("{name}.toml"));
-    let text = match std::fs::read_to_string(&path) {
+    let text = match sectorforge::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => {
             state.theme_panel.status = Some(format!("✗ Could not read file: {e}"));

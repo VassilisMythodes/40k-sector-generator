@@ -1,23 +1,157 @@
-//! Export UI: PNG export dialog + sector JSON bundle export. Split off
+//! Export UI: the PNG export dialog and the export job. Split off
 //! from `app/mod.rs` for readability; operates on the parent [`App`] state
 //! through `impl` blocks here.
 
-use std::{fs, path::PathBuf};
+use std::sync::Arc;
 
+use camino::Utf8PathBuf;
 use egui::RichText;
-use rfd::FileDialog;
+use serde::{Deserialize, Serialize};
 
-use sectorforge::export;
+use sectorforge::heatmap::HeatmapMode;
+use sectorforge::sector_model::{GeneratedSector, RouteViewMode};
+use sectorforge::{export, fs, map_theme, SectorError};
+use sectorforge_gui_core::dialogs;
 
 use super::super::palette;
 use super::{App, ExportJobResult, PendingExport};
+use crate::jobs::{Job, JobContext};
 
-const SECTOR_PNG_JOB_ID: &str = "export-sector-png";
 const ALL_SYSTEM_PNG_JOB_ID: &str = "export-all-system-pngs";
-const SYSTEM_PNG_JOB_ID: &str = "export-system-png";
-const SECTOR_SVG_JOB_ID: &str = "export-sector-svg";
-const SECTOR_HTML_JOB_ID: &str = "export-sector-html";
-const BUNDLE_JOB_ID: &str = "export-bundle";
+
+/// Writes `action` for `sector`.
+#[derive(Serialize, Deserialize)]
+pub struct ExportJob {
+    action: PendingExport,
+    sector: Arc<GeneratedSector>,
+    /// The file to write, or the folder when there are several files.
+    path: Utf8PathBuf,
+    scale: u32,
+    theme: String,
+    heatmap: HeatmapMode,
+    route_view_mode: RouteViewMode,
+}
+
+impl Job for ExportJob {
+    const NAME: &'static str = "viewer-export";
+    type Output = ExportJobResult;
+
+    fn run(self, job_ctx: &JobContext) -> ExportJobResult {
+        job_ctx.set_progress(0.05);
+        let status = self.write(job_ctx);
+        ExportJobResult(status.unwrap_or_else(|e| format!("export failed: {e}")))
+    }
+}
+
+impl ExportJob {
+    fn write(self, job_ctx: &JobContext) -> Result<String, SectorError> {
+        let (sector, path) = (&*self.sector, &self.path);
+        let theme = map_theme::resolve_map_theme(&map_theme::MapThemeConfig::named(&self.theme))
+            .unwrap_or_else(|_| map_theme::MapTheme::gm_dark());
+        let system_opts = sectorforge::system_map::SystemRenderOptions {
+            faction_fill: true,
+            theme: theme.clone(),
+        };
+        let sector_opts = sectorforge::bitmap::RenderOptions {
+            heatmap: self.heatmap,
+            theme,
+            route_view_mode: self.route_view_mode,
+        };
+        let subsectors = || App::build_display_subsectors(sector).0;
+        match self.action {
+            PendingExport::SectorPng => {
+                let subs = subsectors();
+                let subs = (!subs.is_empty()).then_some(subs.as_slice());
+                sectorforge::bitmap::write_sector_png_to_with(
+                    sector,
+                    path,
+                    self.scale,
+                    subs,
+                    sector_opts,
+                )?;
+            }
+            PendingExport::SectorSvg => {
+                let subs = subsectors();
+                let subs = (!subs.is_empty()).then_some(subs.as_slice());
+                sectorforge::svg_export::write_sector_svg_to_with(
+                    sector,
+                    path,
+                    subs,
+                    &sector_opts,
+                )?;
+            }
+            // §11 NEW.md. Uses the default [`HtmlConfig`] because the GUI does
+            // not expose theme/observer pickers yet.
+            PendingExport::SectorHtml => {
+                sectorforge::html_export::write_html_to(sector, path, &Default::default())?;
+            }
+            PendingExport::SystemPng(id) => {
+                let Some(sys) = sector.systems.iter().find(|s| s.id == id) else {
+                    return Ok(format!("system {id} not found"));
+                };
+                sectorforge::system_map::write_one_system_png(
+                    sys,
+                    &sector.factions,
+                    path,
+                    self.scale,
+                    system_opts,
+                )?;
+            }
+            PendingExport::AllSystemPngs => {
+                let dir = path.join("systems");
+                fs::create_dir_all(&dir).map_err(|e| SectorError::io(dir.as_str(), e))?;
+                let total = sector.systems.len();
+                for (idx, sys) in sector.systems.iter().enumerate() {
+                    if job_ctx.is_cancelled() {
+                        return Ok(format!(
+                            "cancelled all-system PNG export after {idx}/{total} systems"
+                        ));
+                    }
+                    sectorforge::system_map::write_one_system_png(
+                        sys,
+                        &sector.factions,
+                        &dir.join(format!("{}.png", sys.id)),
+                        self.scale,
+                        system_opts.clone(),
+                    )?;
+                    job_ctx.set_progress((idx + 1) as f32 / total as f32);
+                }
+                return Ok(format!("exported {total} system PNGs to {dir}"));
+            }
+            PendingExport::Bundle { data_dir } => {
+                job_ctx.set_status("writing sector.json…");
+                let mut on_progress = |ev: sectorforge::ExportProgress| {
+                    use sectorforge::ExportProgress as E;
+                    match ev {
+                        E::JsonProgress { bytes_written } => {
+                            job_ctx.set_progress(0.1);
+                            job_ctx.set_status(format!(
+                                "writing sector.json… {}",
+                                sectorforge_gui_core::human_bytes(bytes_written)
+                            ));
+                        }
+                        E::PerSystemJson { current, total } => {
+                            job_ctx.set_status(format!("per-system json {current}/{total}"));
+                        }
+                        _ => {}
+                    }
+                };
+                export::export_bundle_with_progress(
+                    sector,
+                    data_dir.as_deref(),
+                    path,
+                    &mut on_progress,
+                )?;
+                let data = match data_dir {
+                    Some(_) => "incl. data folder",
+                    None => "no data folder - project not loaded",
+                };
+                return Ok(format!("exported to {} ({data})", path.join(&*sector.id)));
+            }
+        }
+        Ok(format!("exported {path}"))
+    }
+}
 
 impl App {
     pub(super) fn draw_export_dialog(&mut self, ctx: &egui::Context) {
@@ -31,21 +165,15 @@ impl App {
         }
         // HTML and SVG export skip the resolution dialog; vector output has
         // no scale knob, and HTML has its own self-contained renderer.
-        if matches!(action, PendingExport::SectorHtml) {
-            self.execute_html_export(ctx);
-            self.pending_export = None;
-            return;
-        }
-        if matches!(action, PendingExport::SectorSvg) {
-            self.execute_svg_export(ctx);
-            self.pending_export = None;
-            return;
-        }
         let title = match &action {
             PendingExport::SectorPng => "Export Sector Map (PNG)".to_string(),
             PendingExport::AllSystemPngs => "Export All System Maps (PNG)".to_string(),
             PendingExport::SystemPng(id) => format!("Export System Map: {}", id),
-            PendingExport::SectorHtml | PendingExport::SectorSvg => unreachable!(),
+            PendingExport::SectorHtml | PendingExport::SectorSvg | PendingExport::Bundle { .. } => {
+                self.pending_export = None;
+                self.execute_export(ctx, action);
+                return;
+            }
         };
         let mut confirm = false;
         let mut cancel = false;
@@ -84,9 +212,8 @@ impl App {
                 });
             });
         if confirm {
-            let scale = self.export_scale.max(1);
-            self.execute_png_export(ctx, action, scale);
             self.pending_export = None;
+            self.execute_export(ctx, action);
         } else if cancel {
             self.pending_export = None;
         }
@@ -98,6 +225,9 @@ impl App {
                 .as_ref()
                 .and_then(|job| match job.receiver.try_recv() {
                     Ok(result) => Some(result),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) if job.is_cancelled() => {
+                        Some(ExportJobResult(format!("cancelled {}", job.description)))
+                    }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(ExportJobResult(
                         format!("export failed: worker disconnected ({})", job.description),
                     )),
@@ -133,348 +263,129 @@ impl App {
         }
     }
 
-    pub(super) fn execute_png_export(
-        &mut self,
-        ctx: &egui::Context,
-        action: PendingExport,
-        scale: u32,
-    ) {
+    fn execute_export(&mut self, ctx: &egui::Context, action: PendingExport) {
         let Some(sector) = self.sector.clone() else {
             self.export_status = "no sector to export".into();
             return;
         };
-        match action {
-            PendingExport::SectorPng => {
-                let default_name = format!("{}-sector.png", sector.id);
-                let Some(p) = self.require_utf8(
-                    FileDialog::new()
-                        .add_filter("PNG", &["png"])
-                        .set_file_name(&default_name)
-                        .save_file(),
-                ) else {
-                    return;
-                };
-                let subsectors = self.subsectors.clone();
-                let opts = sector_render_options(self);
-                let status_path = p.clone();
-                self.start_export_job(
-                    SECTOR_PNG_JOB_ID,
-                    "sector PNG export",
-                    ctx,
-                    move |job_ctx| {
-                        job_ctx.set_progress(0.05);
-                        let subs = if subsectors.is_empty() {
-                            None
-                        } else {
-                            Some(subsectors.as_slice())
-                        };
-                        match sectorforge::bitmap::write_sector_png_to_with(
-                            &sector, &p, scale, subs, opts,
-                        ) {
-                            Ok(()) => {
-                                job_ctx.set_progress(1.0);
-                                ExportJobResult(format!("exported {}", status_path))
-                            }
-                            Err(e) => ExportJobResult(format!("export failed: {}", e)),
-                        }
-                    },
-                );
-            }
-            PendingExport::AllSystemPngs => {
-                let Some(p) = self.require_utf8(FileDialog::new().pick_folder()) else {
-                    return;
-                };
-                let sys_opts = system_render_options(self);
-                let systems_dir = p.join("systems");
-                let status_dir = systems_dir.clone();
-                self.start_export_job(
-                    ALL_SYSTEM_PNG_JOB_ID,
-                    "all-system PNG export",
-                    ctx,
-                    move |job_ctx| {
-                        job_ctx.set_progress(0.0);
-                        if job_ctx.is_cancelled() {
-                            return ExportJobResult("cancelled all-system PNG export".into());
-                        }
-                        if let Err(e) = fs::create_dir_all(&systems_dir) {
-                            return ExportJobResult(format!(
-                                "export failed: create {}: {}",
-                                systems_dir, e
-                            ));
-                        }
-                        let total = sector.systems.len();
-                        if total == 0 {
-                            job_ctx.set_progress(1.0);
-                            return ExportJobResult(format!(
-                                "exported 0 system PNGs to {}",
-                                status_dir
-                            ));
-                        }
-                        for (idx, sys) in sector.systems.iter().enumerate() {
-                            if job_ctx.is_cancelled() {
-                                return ExportJobResult(format!(
-                                    "cancelled all-system PNG export after {}/{} systems",
-                                    idx, total
-                                ));
-                            }
-                            let path = systems_dir.join(format!("{}.png", sys.id));
-                            if let Err(e) = sectorforge::system_map::write_one_system_png(
-                                sys,
-                                &sector.factions,
-                                &path,
-                                scale,
-                                sys_opts.clone(),
-                            ) {
-                                return ExportJobResult(format!("export failed: {}", e));
-                            }
-                            job_ctx.set_progress((idx + 1) as f32 / total as f32);
-                        }
-                        ExportJobResult(format!("exported {} system PNGs to {}", total, status_dir))
-                    },
-                );
-            }
-            PendingExport::SystemPng(id) => {
-                let Some(sys) = sector.systems.iter().find(|s| s.id == id) else {
-                    self.export_status = format!("system {} not found", id);
-                    return;
-                };
-                let default_name = format!("{}.png", sys.id);
-                let Some(p) = self.require_utf8(
-                    FileDialog::new()
-                        .add_filter("PNG", &["png"])
-                        .set_file_name(&default_name)
-                        .save_file(),
-                ) else {
-                    return;
-                };
-                let sys_opts = system_render_options(self);
-                let status_path = p.clone();
-                self.start_export_job(
-                    SYSTEM_PNG_JOB_ID,
-                    "system PNG export",
-                    ctx,
-                    move |job_ctx| {
-                        job_ctx.set_progress(0.05);
-                        let Some(sys) = sector.systems.iter().find(|s| s.id == id) else {
-                            return ExportJobResult(format!("system {} not found", id));
-                        };
-                        match sectorforge::system_map::write_one_system_png(
-                            sys,
-                            &sector.factions,
-                            &p,
-                            scale,
-                            sys_opts,
-                        ) {
-                            Ok(()) => {
-                                job_ctx.set_progress(1.0);
-                                ExportJobResult(format!("exported {}", status_path))
-                            }
-                            Err(e) => ExportJobResult(format!("export failed: {}", e)),
-                        }
-                    },
-                );
-            }
-            PendingExport::SectorHtml | PendingExport::SectorSvg => unreachable!(),
-        }
-    }
-
-    pub(super) fn execute_svg_export(&mut self, ctx: &egui::Context) {
-        let Some(sector) = self.sector.clone() else {
-            self.export_status = "no sector to export".into();
+        let file = |kind, ext, name: String| {
+            dialogs::export_file(&format!("Export {kind}"), (kind, ext), &name)
+        };
+        let (id, description, path) = match &action {
+            PendingExport::SectorPng => (
+                "export-sector-png",
+                "sector PNG export",
+                file("PNG", "png", format!("{}-sector.png", sector.id)),
+            ),
+            PendingExport::SectorSvg => (
+                "export-sector-svg",
+                "sector SVG export",
+                file("SVG", "svg", format!("{}-sector.svg", sector.id)),
+            ),
+            PendingExport::SectorHtml => (
+                "export-sector-html",
+                "sector HTML export",
+                file("HTML", "html", format!("{}-sector.html", sector.id)),
+            ),
+            PendingExport::SystemPng(system) => (
+                "export-system-png",
+                "system PNG export",
+                file("PNG", "png", format!("{system}.png")),
+            ),
+            PendingExport::AllSystemPngs => (
+                ALL_SYSTEM_PNG_JOB_ID,
+                "all-system PNG export",
+                dialogs::export_folder("Export all system maps to folder"),
+            ),
+            PendingExport::Bundle { .. } => (
+                "export-bundle",
+                "sector bundle export",
+                dialogs::export_folder("Export bundle to folder"),
+            ),
+        };
+        let Some(path) = path else {
             return;
         };
-        let default_name = format!("{}-sector.svg", sector.id);
-        let Some(p) = self.require_utf8(
-            FileDialog::new()
-                .add_filter("SVG", &["svg"])
-                .set_file_name(&default_name)
-                .save_file(),
-        ) else {
-            return;
-        };
-        let subsectors = self.subsectors.clone();
-        let opts = sector_render_options(self);
-        let status_path = p.clone();
-        self.start_export_job(
-            SECTOR_SVG_JOB_ID,
-            "sector SVG export",
-            ctx,
-            move |job_ctx| {
-                job_ctx.set_progress(0.05);
-                let subs = if subsectors.is_empty() {
-                    None
-                } else {
-                    Some(subsectors.as_slice())
-                };
-                match sectorforge::svg_export::write_sector_svg_to_with(&sector, &p, subs, &opts) {
-                    Ok(()) => {
-                        job_ctx.set_progress(1.0);
-                        ExportJobResult(format!("exported {}", status_path))
-                    }
-                    Err(e) => ExportJobResult(format!("export failed: {}", e)),
-                }
-            },
-        );
-    }
-
-    fn export_theme(&self) -> sectorforge::map_theme::MapTheme {
-        let cfg = sectorforge::map_theme::MapThemeConfig::named(&self.export_theme_name);
-        sectorforge::map_theme::resolve_map_theme(&cfg)
-            .unwrap_or_else(|_| sectorforge::map_theme::MapTheme::gm_dark())
-    }
-
-    /// §11 NEW.md: write an interactive HTML map. Uses default
-    /// [`HtmlConfig`] because the GUI does not expose theme/observer pickers yet.
-    pub(super) fn execute_html_export(&mut self, ctx: &egui::Context) {
-        let Some(sector) = self.sector.clone() else {
-            self.export_status = "no sector to export".into();
-            return;
-        };
-        let default_name = format!("{}-sector.html", sector.id);
-        let Some(p) = self.require_utf8(
-            FileDialog::new()
-                .add_filter("HTML", &["html"])
-                .set_file_name(&default_name)
-                .save_file(),
-        ) else {
-            return;
-        };
-        let cfg = sectorforge::config::HtmlConfig::default();
-        let status_path = p.clone();
-        self.start_export_job(
-            SECTOR_HTML_JOB_ID,
-            "sector HTML export",
-            ctx,
-            move |job_ctx| {
-                job_ctx.set_progress(0.05);
-                match sectorforge::html_export::write_html_to(&sector, &p, &cfg) {
-                    Ok(()) => {
-                        job_ctx.set_progress(1.0);
-                        ExportJobResult(format!("exported {}", status_path))
-                    }
-                    Err(e) => ExportJobResult(format!("export failed: {}", e)),
-                }
-            },
-        );
-    }
-
-    pub(super) fn export_sector_json(&mut self, ctx: &egui::Context) {
-        if self.export_job.is_some() {
-            self.export_status = "export already running".into();
-            return;
-        }
-        let Some(sector) = self.sector.clone() else {
-            self.export_status = "no sector to export".into();
-            return;
-        };
-        let data_dir_pb: Option<PathBuf> = self
-            .data_editor
-            .worlds_toml_path
-            .as_ref()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-        let Some(path) = FileDialog::new().pick_folder() else {
-            return;
-        };
-        let Ok(output_dir) = camino::Utf8PathBuf::from_path_buf(path) else {
-            self.export_status = "export failed: non-UTF8 output path".into();
-            return;
-        };
-        let data_dir = match data_dir_pb {
-            Some(path) => match camino::Utf8PathBuf::from_path_buf(path) {
-                Ok(path) => Some(path),
-                Err(_) => {
-                    self.export_status = "export failed: non-UTF8 data path".into();
-                    return;
-                }
-            },
-            None => None,
-        };
-        let data_dir_present = data_dir.is_some();
-        let sector_subdir = output_dir.join(sector.id.as_ref());
-        self.start_export_job(BUNDLE_JOB_ID, "sector bundle export", ctx, move |job_ctx| {
-            job_ctx.set_progress(0.05);
-            job_ctx.set_status("writing sector.json…");
-            let mut on_progress = |ev: sectorforge::ExportProgress| {
-                use sectorforge::ExportProgress as E;
-                match ev {
-                    E::JsonProgress { bytes_written } => {
-                        job_ctx.set_progress(0.1);
-                        job_ctx.set_status(format!(
-                            "writing sector.json… {}",
-                            sectorforge_gui_core::human_bytes(bytes_written)
-                        ));
-                    }
-                    E::PerSystemJson { current, total } => {
-                        job_ctx.set_status(format!("per-system json {current}/{total}"));
-                    }
-                    _ => {}
-                }
-            };
-            let result = export::export_bundle_with_progress(
-                &sector,
-                data_dir.as_deref(),
-                &output_dir,
-                &mut on_progress,
-            );
-            match result {
-                Ok(()) => {
-                    job_ctx.set_progress(1.0);
-                    let status = if data_dir_present {
-                        format!("exported to {} (incl. data folder)", sector_subdir)
-                    } else {
-                        format!(
-                            "exported to {} (no data folder - project not loaded)",
-                            sector_subdir
-                        )
-                    };
-                    ExportJobResult(status)
-                }
-                Err(e) => ExportJobResult(format!("export failed: {}", e)),
-            }
-        });
-    }
-
-    /// UTF-8-checks a file-dialog pick: `None` if the dialog was cancelled, or if
-    /// the path is not UTF-8 (which is reported on the status line).
-    fn require_utf8(&mut self, picked: Option<PathBuf>) -> Option<camino::Utf8PathBuf> {
-        let utf8 = camino::Utf8PathBuf::from_path_buf(picked?).ok();
-        if utf8.is_none() {
-            self.export_status = "path is not valid utf-8".into();
-        }
-        utf8
-    }
-
-    fn start_export_job<F>(&mut self, id: &str, description: &str, ctx: &egui::Context, f: F)
-    where
-        F: FnOnce(crate::jobs::JobContext) -> ExportJobResult + Send + 'static,
-    {
-        if self.export_job.is_some() {
-            self.export_status = "export already running".into();
-            return;
-        }
         self.export_job_revision = self.export_job_revision.wrapping_add(1);
         self.export_status = format!("{description} queued");
-        self.export_job = Some(crate::jobs::spawn_job(
-            id,
-            self.export_job_revision,
-            description,
-            ctx.clone(),
-            f,
-        ));
+        let job = ExportJob {
+            action,
+            sector,
+            path,
+            scale: self.export_scale.max(1),
+            theme: self.export_theme_name.clone(),
+            heatmap: self.heatmap_mode,
+            route_view_mode: self.route_view_mode,
+        };
+        let revision = self.export_job_revision;
+        self.export_job = Some(crate::jobs::start_job(id, revision, description, ctx, job));
+    }
+
+    /// Asks for a bundle: the sector, its reports and the data folder that belongs to it.
+    pub(super) fn request_bundle(&mut self) {
+        let worlds_toml = self.data_editor.worlds_toml_path.as_deref();
+        let data_dir = worlds_toml.and_then(std::path::Path::parent);
+        let data_dir = data_dir.map(|dir| Utf8PathBuf::from_path_buf(dir.to_path_buf()));
+        match data_dir.transpose() {
+            Ok(data_dir) => self.pending_export = Some(PendingExport::Bundle { data_dir }),
+            Err(_) => self.export_status = "export failed: non-UTF8 data path".into(),
+        }
     }
 }
 
-fn sector_render_options(app: &App) -> sectorforge::bitmap::RenderOptions {
-    sectorforge::bitmap::RenderOptions {
-        heatmap: app.heatmap_mode,
-        theme: app.export_theme(),
-        route_view_mode: app.route_view_mode,
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use camino::Utf8Path;
 
-fn system_render_options(app: &App) -> sectorforge::system_map::SystemRenderOptions {
-    sectorforge::system_map::SystemRenderOptions {
-        faction_fill: true,
-        theme: app.export_theme(),
+    /// A web worker receives an export as JSON and must write the same files.
+    #[test]
+    fn exports_are_the_same_in_a_worker() {
+        let project = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/m42_project");
+        let input = sectorforge::load_project(&project).unwrap();
+        let sector = Arc::new(sectorforge::generate_sector(input).unwrap());
+        let data_dir = Some(project.join("data/worlds"));
+        let cases = [
+            (PendingExport::SectorPng, "a.png"),
+            (PendingExport::SectorSvg, "a.svg"),
+            (PendingExport::SectorHtml, "a.html"),
+            (
+                PendingExport::SystemPng(sector.systems[0].id.clone()),
+                "system.png",
+            ),
+            (PendingExport::Bundle { data_dir }, ""),
+        ];
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        for (action, file) in cases {
+            let write = |to: &Utf8Path| {
+                fs::create_dir_all(to).unwrap();
+                ExportJob {
+                    action: action.clone(),
+                    sector: Arc::clone(&sector),
+                    path: to.join(file),
+                    scale: 1,
+                    theme: "print_mono".into(),
+                    heatmap: HeatmapMode::Threat,
+                    route_view_mode: RouteViewMode::TopLevel,
+                }
+            };
+            let job = serde_json::to_vec(&write(&dir.join("worker"))).unwrap();
+            let status = crate::jobs::run_received_job::<ExportJob>(&job);
+            let status: ExportJobResult = serde_json::from_slice(&status).unwrap();
+            assert!(status.0.starts_with("exported "), "{}", status.0);
+
+            let ctx = egui::Context::default();
+            let direct = write(&dir.join("thread"));
+            let handle = crate::jobs::start_job("test", 1, "test", &ctx, direct);
+            handle.receiver.recv().unwrap();
+            if !file.is_empty() {
+                let read = |from: &str| fs::read(dir.join(from).join(file)).unwrap();
+                assert!(read("worker") == read("thread"), "{file} differs");
+            }
+        }
+        let bundle = dir.join("worker").join(&*sector.id);
+        assert!(bundle.join("out/sector.json").is_file());
+        assert!(bundle.join("data/worlds.toml").is_file());
     }
 }

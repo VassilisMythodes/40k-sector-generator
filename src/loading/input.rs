@@ -1,14 +1,15 @@
 //! Loads a project directory from disk: sectorforge.toml + all referenced inputs.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use serde::{Deserialize, Serialize};
 
 use crate::config::AppConfig;
 use crate::errors::SectorError;
 use crate::factions::{FactionDef, FactionsFile};
+use crate::fs;
 use crate::names::NameTables;
 use crate::rng;
 use crate::routes::{RouteRules, RouteRulesFile};
@@ -16,7 +17,7 @@ use crate::routes::{RouteRules, RouteRulesFile};
 /// §TF-P-1: immutable catalog data shared across project inputs. Held behind
 /// `Arc` so that `clone_project_with_seed` in the seed-search loop can reuse a
 /// single allocation per candidate instead of deep-cloning 14 fields.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectCatalogs {
     pub world_rows: Vec<crate::worlds::GenerationRow>,
     /// §45 WD3: structured feature pool authored in `worlds.toml`, when
@@ -49,7 +50,7 @@ pub struct ProjectCatalogs {
     pub prose: crate::prose::ProseConfig,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectInput {
     pub root_dir: Utf8PathBuf,
     pub config: AppConfig,
@@ -61,21 +62,11 @@ pub struct ProjectInput {
 }
 
 pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError> {
-    load_project_with(project_dir, &|p| fs::read_to_string(p))
-}
-
-/// [`load_project`] over any file source, e.g. files embedded in the binary.
-pub fn load_project_with(
-    project_dir: &Utf8Path,
-    read: &dyn Fn(&Utf8Path) -> std::io::Result<String>,
-) -> Result<ProjectInput, SectorError> {
-    let read_relative = |root: &Utf8Path, rel: &str, digests: &mut BTreeMap<String, String>| {
-        read_relative(read, root, rel, digests)
-    };
     let root_dir = project_dir.to_path_buf();
     let config_path = root_dir.join("sectorforge.toml");
 
-    let config_text = read(&config_path).map_err(|e| SectorError::io(config_path.as_str(), e))?;
+    let config_text =
+        fs::read_to_string(&config_path).map_err(|e| SectorError::io(config_path.as_str(), e))?;
     let mut config: AppConfig = toml::from_str(&config_text)
         .map_err(|e| SectorError::config_parse(config_path.as_str(), e.to_string()))?;
 
@@ -97,7 +88,8 @@ pub fn load_project_with(
     let trimmed_rel = data_dir_rel.trim_end_matches('/');
     let toml_rel = format!("{}/{}", trimmed_rel, crate::worlds_toml::DEFAULT_FILENAME);
     let toml_path = data_dir.join(crate::worlds_toml::DEFAULT_FILENAME);
-    let worlds_text = read(&toml_path).map_err(|e| SectorError::io(toml_path.as_str(), e))?;
+    let worlds_text =
+        fs::read_to_string(&toml_path).map_err(|e| SectorError::io(toml_path.as_str(), e))?;
     digests.insert(toml_rel, blake3_of(&worlds_text));
 
     let worlds_load = crate::worlds_toml::parse_worlds_data(&worlds_text).map_err(|source| {
@@ -246,24 +238,22 @@ pub fn load_project_with(
 }
 
 fn read_relative(
-    read: &dyn Fn(&Utf8Path) -> std::io::Result<String>,
     root: &Utf8Path,
     rel: &str,
     digests: &mut BTreeMap<String, String>,
 ) -> Result<String, SectorError> {
     let rel_path = Utf8Path::new(rel);
-    if rel_path.is_absolute()
-        || rel_path
-            .components()
-            .any(|c| matches!(c, camino::Utf8Component::ParentDir))
-    {
+    use camino::Utf8Component::{CurDir, Normal};
+    // Not `is_absolute`: it is false for `/x` on Windows and in a browser.
+    let inside = |c| matches!(c, Normal(_) | CurDir);
+    if !rel_path.components().all(inside) {
         return Err(SectorError::config_parse(
             "input.rel",
             format!("path escapes project root: {rel}"),
         ));
     }
     let abs = root.join(rel_path);
-    let text = read(&abs).map_err(|e| SectorError::io(abs.as_str(), e))?;
+    let text = fs::read_to_string(&abs).map_err(|e| SectorError::io(abs.as_str(), e))?;
     digests.insert(rel.to_string(), blake3_of(&text));
     Ok(text)
 }

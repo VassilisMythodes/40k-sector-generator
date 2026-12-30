@@ -19,13 +19,13 @@
 //! by §P3 without taking on the dependency that R9 forbids.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
 use sectorforge::config::AppConfig;
 use sectorforge::factions::{FactionDef, FactionsFile};
+use sectorforge::fs;
 use sectorforge::history::HistoryFile;
 use sectorforge::ids::FactionId;
 use sectorforge::input::{load_project, ProjectInput};
@@ -80,7 +80,7 @@ pub struct NewProjectOptions {
 /// fresh open.
 pub fn new_project(opts: NewProjectOptions) -> Result<BuilderState, BuilderError> {
     let dest = opts.dest.clone();
-    if dest.exists() {
+    if fs::exists(&dest) {
         return Err(BuilderError::ParseFailed {
             file: dest.to_string(),
             message: "destination already exists; choose a fresh path".to_string(),
@@ -140,7 +140,7 @@ fn scaffold_blank(opts: &NewProjectOptions) -> Result<(), BuilderError> {
     fs::create_dir_all(Path::new(worlds_dir.as_str()))?;
     let presets_dir = sectorforge::presets::default_presets_dir();
     let base_workbook = presets_dir.join("_base/data/worlds/worlds.toml");
-    let worlds_text = if base_workbook.is_file() {
+    let worlds_text = if fs::is_file(&base_workbook) {
         fs::read_to_string(base_workbook.as_path())?
     } else {
         EMBEDDED_BASE_WORLDS.to_string()
@@ -368,10 +368,7 @@ pub fn open_project(project_dir: &Utf8Path) -> Result<BuilderState, BuilderError
     // silent reloads.
     let mtimes = collect_mtimes(&root, input.input_digests.keys());
     state.file_mtimes = mtimes.clone();
-    state.file_watcher = Some(super::file_watcher::FileWatcher::spawn(
-        root.clone(),
-        mtimes,
-    ));
+    state.file_watcher = Some(super::file_watcher::FileWatcher::new(root.clone(), mtimes));
 
     // §P6: push the open path onto the MRU.
     push_recent_silent(&root);
@@ -562,7 +559,7 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     // not immediately fire on our own writes.
     let mtimes = collect_mtimes(root, digests.keys());
     state.file_mtimes = mtimes.clone();
-    state.file_watcher = Some(super::file_watcher::FileWatcher::spawn(
+    state.file_watcher = Some(super::file_watcher::FileWatcher::new(
         root.to_path_buf(),
         mtimes,
     ));
@@ -584,7 +581,7 @@ pub fn refresh_watcher_baseline(state: &mut BuilderState) {
     let keys: Vec<String> = state.file_mtimes.keys().cloned().collect();
     let mtimes = collect_mtimes(&root, keys.iter());
     state.file_mtimes = mtimes.clone();
-    state.file_watcher = Some(super::file_watcher::FileWatcher::spawn(root, mtimes));
+    state.file_watcher = Some(super::file_watcher::FileWatcher::new(root, mtimes));
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -655,7 +652,7 @@ fn load_or_blank_sector(input: &ProjectInput) -> Result<GeneratedSector, Builder
         .root_dir
         .join(input.config.outputs.directory.trim_end_matches('/'))
         .join("sector.json");
-    if candidate.is_file() {
+    if fs::is_file(&candidate) {
         let text = fs::read_to_string(Path::new(candidate.as_str()))?;
         let sector: GeneratedSector =
             serde_json::from_str(&text).map_err(|e| BuilderError::ParseFailed {
@@ -741,7 +738,13 @@ pub(crate) fn atomic_write(target: &Utf8Path, bytes: &[u8]) -> std::io::Result<(
     let file_name = target.file_name().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "target has no file name")
     })?;
-    let tmp = parent.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    // A web page has no process id to ask for, and asking stops the program.
+    let pid = if cfg!(target_arch = "wasm32") {
+        0
+    } else {
+        std::process::id()
+    };
+    let tmp = parent.join(format!(".{file_name}.tmp.{pid}"));
     {
         fs::write(Path::new(tmp.as_str()), bytes)?;
     }
@@ -777,30 +780,22 @@ fn push_recent_silent(root: &Utf8Path) {
 /// into `state`. When the in-memory buffer is clean (`!state.dirty`) the
 /// affected catalog is silently reloaded; otherwise the first dirty
 /// collision raises [`ModalKind::ConflictResolver`] and remaining events
-/// stay queued for next frame.
+/// stay queued until the user has answered it.
 ///
 /// The caller wires this into the GUI's per-frame update.
 pub fn drain_watcher_events(state: &mut BuilderState) {
-    // Collect all pending events first so we don't hold an immutable borrow of
-    // `state.file_watcher` while mutating other fields below.
-    let mut events: Vec<super::file_watcher::FileChange> = Vec::new();
-    if let Some(watcher) = state.file_watcher.as_ref() {
-        while let Some(ev) = watcher.try_recv() {
-            events.push(ev);
-        }
-    }
-    for ev in events {
+    while state.feedback.modal.is_none() {
+        let watcher = state.file_watcher.as_mut();
+        let Some(ev) = watcher.and_then(super::file_watcher::FileWatcher::next_change) else {
+            return;
+        };
         // Update the recorded mtime so the next tick doesn't refire.
         state.file_mtimes.insert(ev.rel_path.clone(), ev.mtime);
         if state.dirty || state.dirty_files.contains(&ev.rel_path) {
             // User has unsaved changes — defer to the resolver dialog.
-            if state.feedback.modal.is_none() {
-                state.feedback.modal = Some(super::ModalKind::ConflictResolver {
-                    rel_path: ev.rel_path,
-                });
-            }
-            // Leave further events on the queue; they'll be drained after
-            // the user resolves this one.
+            state.feedback.modal = Some(super::ModalKind::ConflictResolver {
+                rel_path: ev.rel_path,
+            });
             return;
         }
         // Clean buffer: silently re-read the catalog from disk.

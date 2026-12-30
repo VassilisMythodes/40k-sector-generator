@@ -4,10 +4,10 @@
 //! tolerant — a missing or unparseable file collapses to defaults rather
 //! than erroring, so a fresh user install never blocks on this.
 
-use std::fs;
 use std::path::Path;
 
 use camino::Utf8PathBuf;
+use sectorforge::fs;
 use serde::{Deserialize, Serialize};
 
 const MAX_RECENT: usize = 10;
@@ -25,7 +25,9 @@ impl Preferences {
     /// `None` on platforms where `HOME` is not set (the GUI just keeps its
     /// in-memory defaults in that case).
     pub fn default_path() -> Option<Utf8PathBuf> {
-        let home_os = std::env::var_os("HOME")?;
+        // A web page has no HOME, but it does keep its files.
+        let web = cfg!(target_arch = "wasm32").then(|| "/".into());
+        let home_os = web.or_else(|| std::env::var_os("HOME"))?;
         let home = Utf8PathBuf::from_path_buf(home_os.into()).ok()?;
         Some(home.join(REL_DIR).join(FILE_NAME))
     }

@@ -17,6 +17,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 /// One stage of the deterministic generation pipeline, in pipeline order.
 ///
 /// Declaration order **is** pipeline order, so the derived [`Ord`] lets
@@ -24,7 +26,7 @@ use std::collections::BTreeMap;
 /// 18 variants mirror the canonical pipeline documented in
 /// `ITERATIVE_GENERATION.md` §1; `Worlds` is folded under [`Stage::Systems`] for
 /// v1 (one "system contents" user step), so it is not a separate variant.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub enum Stage {
     /// 1 — filter world rows into the candidate pool (no RNG).
     WorldPool,
@@ -83,7 +85,7 @@ impl Stage {
 ///
 /// `Default` is the all-zero / empty map: every [`suffix`](Self::suffix) is
 /// `""`, so a default-`RerollNonces` prefix run is byte-identical to today.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct RerollNonces(BTreeMap<Stage, u64>);
 
 impl RerollNonces {

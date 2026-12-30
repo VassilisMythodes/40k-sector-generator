@@ -1,5 +1,6 @@
 use crate::builder::panels::{
-    conflict_resolver, generate_random, nav, new_project, open_project, shortcuts, status,
+    conflict_resolver, generate_random, generation, nav, new_project, open_project, shortcuts,
+    status,
 };
 use crate::builder::{project_io, BuilderState, BuilderWorkspace, ModalKind};
 
@@ -227,13 +228,11 @@ impl BuilderApp {
         let Some(modal) = modal else {
             return;
         };
-        // NewFromPreset (and other panel-managed transient modals) render
-        // inside their owning panel (generation.rs, etc.) and do not need an
-        // outer window.
         let title: String = match &modal {
             ModalKind::NewProject { .. } => "New project".into(),
             ModalKind::OpenProject { .. } => "Open project".into(),
             ModalKind::GenerateRandom { .. } => "Random sector".into(),
+            ModalKind::NewFromPreset { .. } => "New sector from a preset".into(),
             ModalKind::Message(_) => "Message".into(),
             ModalKind::ConflictResolver { .. } => "External change".into(),
             ModalKind::ConfirmDeleteFaction { .. } => "Delete faction?".into(),
@@ -264,6 +263,9 @@ impl BuilderApp {
                 ModalKind::GenerateRandom { .. } => {
                     let state = self.workspace.active_mut();
                     let _ = generate_random::show(ui, state);
+                }
+                ModalKind::NewFromPreset { .. } => {
+                    generation::show_preset_launcher(ui, &mut self.workspace);
                 }
                 ModalKind::ConflictResolver { .. } => {
                     let state = self.workspace.active_mut();

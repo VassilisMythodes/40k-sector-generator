@@ -47,16 +47,17 @@
 //! `Size` runs nothing (empty grid). This is the clean v1 choice.
 
 use camino::Utf8PathBuf;
-use std::sync::{Arc, Mutex};
+use serde::{Deserialize, Serialize};
 
 use sectorforge::config::AppConfig;
 use sectorforge::factions::FactionDef;
+use sectorforge::input::ProjectInput;
 use sectorforge::random_sector::{build_random_config, SectorSize, MAX_CUSTOM_DIM};
 use sectorforge::regions::RegionsConfig;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::{generate_prefix, RerollNonces, SectorProgress, Stage};
 
-use sectorforge_gui_core::jobs::{spawn_job, FromJobPanic, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, FromJobPanic, Job, JobContext, JobHandle};
 
 use crate::builder::data_catalogs::DataCatalogs;
 
@@ -181,6 +182,7 @@ impl GenStep {
 /// carries the partial [`GeneratedSector`] inline — there is **no** session
 /// boundary on a prefix run (the preview merges into `session.preview`, the live
 /// `state.sector` is untouched until commit).
+#[derive(Serialize, Deserialize)]
 pub enum IterativeJobResult {
     /// The prefix run finished; `through` echoes the cutoff so a stale result
     /// (a newer dispatch superseded it) can still be identified, and `sector` is
@@ -198,6 +200,57 @@ impl FromJobPanic for IterativeJobResult {
         Some(Self::Failed(format!(
             "Iterative prefix run panicked: {message}"
         )))
+    }
+}
+
+/// Runs the pipeline for `input` through the stage `through`.
+///
+/// Determinism (invariants #1/#2): all entropy is the engine's — the nonces
+/// thread the `:r{n}` suffix into each stage discriminator, and nonce-0 is
+/// byte-identical to the one-shot path.
+#[derive(Serialize, Deserialize)]
+pub struct PrefixJob {
+    pub input: ProjectInput,
+    pub through: Stage,
+    pub nonces: RerollNonces,
+}
+
+impl Job for PrefixJob {
+    const NAME: &'static str = "builder-iterative-prefix";
+    type Output = IterativeJobResult;
+
+    fn run(self, job_ctx: &JobContext) -> IterativeJobResult {
+        let through = self.through;
+        // Monotonic [0.0, 1.0) bar fill derived from the per-stage milestones
+        // relative to `through` (see `preview_progress_fraction`). Kept in a
+        // running `max(...)` so a coarse sub-event can never drag the bar
+        // backwards. UI-only — it never feeds back into generation.
+        let mut bar_frac = 0.0_f32;
+        let result = generate_prefix(
+            self.input,
+            through,
+            &self.nonces,
+            |p: SectorProgress| {
+                if let Some(f) = preview_progress_fraction(&p, through) {
+                    bar_frac = bar_frac.max(f);
+                }
+                // Small floor so the bar reads as "started" the instant the
+                // first event lands, before the first anchored stage.
+                job_ctx.set_progress(bar_frac.max(0.03));
+                job_ctx.set_status(progress_detail(p));
+            },
+            || job_ctx.is_cancelled(),
+        );
+        match result {
+            Ok(sector) => {
+                job_ctx.set_progress(1.0);
+                IterativeJobResult::Done {
+                    through,
+                    sector: Box::new(sector),
+                }
+            }
+            Err(e) => IterativeJobResult::Failed(format!("Generation failed: {e}")),
+        }
     }
 }
 
@@ -284,10 +337,8 @@ pub struct IterativeGenSession {
     /// Handle to the in-flight background prefix run (same machinery as
     /// `RandomGenState::job`). `Some` between dispatch and result drain.
     pub job: Option<JobHandle<IterativeJobResult>>,
-    /// Live progress snapshot from the running prefix worker (latest
-    /// [`SectorProgress`] event), read by the panel's progress line. Cleared when
-    /// the job finishes.
-    pub progress: Arc<Mutex<Option<SectorProgress>>>,
+    /// The running job generates the sector to commit, not a preview.
+    pub committing: bool,
     /// Bumped on every [`BuilderState::spawn_prefix`] / cancel; stale worker
     /// results are dropped on [`BuilderState::pump_prefix`].
     pub revision: u64,
@@ -328,7 +379,7 @@ impl IterativeGenSession {
             preview: None,
             dest: None,
             job: None,
-            progress: Arc::new(Mutex::new(None)),
+            committing: false,
             revision: 0,
         }
     }
@@ -346,11 +397,11 @@ impl IterativeGenSession {
         self.job.as_ref().map_or(0.0, JobHandle::progress)
     }
 
-    /// Latest [`SectorProgress`] snapshot (cloned out of the shared cell), or
-    /// `None` when nothing is running / no event has landed yet.
+    /// What the job is doing now, or `None` when nothing is running / no event
+    /// has landed yet.
     #[must_use]
-    pub fn progress_snapshot(&self) -> Option<SectorProgress> {
-        self.progress.lock().unwrap().clone()
+    pub fn status_text(&self) -> Option<String> {
+        self.job.as_ref().and_then(JobHandle::status)
     }
 }
 
@@ -414,6 +465,44 @@ fn preview_progress_fraction(p: &SectorProgress, through: Stage) -> Option<f32> 
     Some(filled.clamp(0.0, 0.999))
 }
 
+/// One-line detail for the progress bar, derived from the latest
+/// [`SectorProgress`] event. The enum is `#[non_exhaustive]`, so the catch-all
+/// arm keeps this compiling as the engine grows new events.
+fn progress_detail(p: SectorProgress) -> String {
+    match p {
+        SectorProgress::WorldPoolBuilt { candidates, .. } => {
+            format!("World pool — {candidates} candidates")
+        }
+        SectorProgress::SystemsPlaced { total, .. } => format!("Placed {total} systems"),
+        SectorProgress::RegionsBuilt { count } => format!("Grew {count} warp regions"),
+        SectorProgress::SystemBuilt { current, total, .. } => {
+            format!("Building systems — {current}/{total}")
+        }
+        SectorProgress::FactionsAssigned { catalog_rows } => {
+            format!("Assigning factions — {catalog_rows} rows")
+        }
+        SectorProgress::FactionsAggregated { factions } => {
+            format!("Aggregated {factions} factions")
+        }
+        SectorProgress::RoutesGenerated { routes } => format!("Generated {routes} routes"),
+        SectorProgress::ManifestBuilt {
+            systems,
+            worlds,
+            routes,
+        } => format!("Manifest — {systems} systems, {worlds} worlds, {routes} routes"),
+        SectorProgress::ChronicleComplete { events } => format!("Chronicle — {events} events"),
+        SectorProgress::Complete {
+            systems,
+            worlds,
+            routes,
+        } => format!("Complete — {systems} systems, {worlds} worlds, {routes} routes"),
+        SectorProgress::StageStarted { name } | SectorProgress::OverlayDerived { name } => {
+            name.to_string()
+        }
+        _ => "Generating…".to_string(),
+    }
+}
+
 /// `current / total` clamped to `[0.0, 1.0]`, treating an empty stage as full so
 /// a zero-item stage still advances the bar to its slice boundary.
 #[inline]
@@ -427,16 +516,15 @@ fn item_frac(current: usize, total: usize) -> f32 {
 
 /// Upper bound on the number of candidate route pairs (~`effective_systems²/2`)
 /// the generator will build. The routes stage materialises this many pairs in a
-/// single O(n²) allocation; past this a synchronous [`BuilderState::commit_new_project`]
-/// run — which is **uncancellable** (it passes `|| false`) — would allocate
-/// hundreds of MB and hang or OOM the process. Sized to admit the densest shipped
+/// single O(n²) allocation; past this a run would allocate hundreds of MB and
+/// hang or OOM the process. Sized to admit the densest shipped
 /// preset (`Huge` = 80×80, up to ~2560 systems ⇒ ~3.3M pairs) while rejecting a
 /// runaway near-1.0 density (80×80 ⇒ 6400 systems ⇒ ~20.5M pairs).
 pub(crate) const MAX_GEN_ROUTE_PAIRS: u64 = 5_000_000;
 
 /// Pre-flight sanity gate for a wizard config (ITERATIVE_GENERATION.md Phase S guard):
-/// reject anything structurally invalid or so large/dense that a synchronous full
-/// run would hang or OOM, **before** dispatching a preview or committing. Returns
+/// reject anything structurally invalid or so large/dense that a full run would
+/// hang or OOM, **before** dispatching a preview or committing. Returns
 /// a human-readable reason on rejection.
 ///
 /// Checks, in order: (1) the square-sector dimension against [`MAX_CUSTOM_DIM`] —
@@ -499,38 +587,37 @@ impl BuilderState {
     /// [`SectorProgress`] into the session progress cell. The result is drained
     /// by [`Self::pump_prefix`] and stashed into `session.preview`.
     ///
-    /// No-op (returns silently) when there is no active session, or when the
-    /// worlds catalog is missing (no [`sectorforge::ProjectInput`] can be built —
-    /// the panel should surface that separately). Cancels any prior in-flight run
-    /// first, exactly like `RandomGenState::spawn`.
-    ///
-    /// Determinism (invariants #1/#2): all entropy is the engine's — the nonces
-    /// thread the `:r{n}` suffix into each stage discriminator, and nonce-0 is
-    /// byte-identical to the one-shot path. The runner never calls
-    /// `rand::thread_rng()`.
+    /// No-op when there is no active session. When no run can start, says why in
+    /// `feedback.last_command_error`. Cancels any prior in-flight run first,
+    /// exactly like `RandomGenState::spawn`.
     pub fn spawn_prefix(&mut self, ctx: &egui::Context, through: Stage) {
+        if self.iterative_gen.is_none() {
+            return;
+        }
+        let started = self.dispatch_prefix(ctx, through, false);
+        self.feedback.last_command_error =
+            started.err().map(|e| format!("Cannot build preview: {e}"));
+    }
+
+    fn dispatch_prefix(
+        &mut self,
+        ctx: &egui::Context,
+        through: Stage,
+        committing: bool,
+    ) -> Result<(), String> {
         // Pre-flight sanity gate (ITERATIVE_GENERATION.md Phase S guard): refuse to
         // dispatch a run for an oversized / too-dense / structurally invalid config.
         // Otherwise the off-thread job would build an O(n²) route-pair vector
         // (hundreds of MB at a near-1.0 density) and the preview would stall —
         // surface *why*, like the missing-worlds-catalog case below.
-        match self
+        let session = self
             .iterative_gen
             .as_ref()
-            .map(|s| precheck_generatable(&s.config))
-        {
-            None => return,
-            Some(Err(reason)) => {
-                self.cancel_prefix();
-                self.feedback.last_command_error = Some(format!("Cannot build preview: {reason}"));
-                return;
-            }
-            Some(Ok(())) => {}
+            .ok_or("No iterative session is open.")?;
+        if let Err(reason) = precheck_generatable(&session.config) {
+            self.cancel_prefix();
+            return Err(reason);
         }
-
-        let Some(session) = self.iterative_gen.as_mut() else {
-            return;
-        };
 
         // Build the read-only ProjectInput from the *session* config + catalogs.
         // `synthesize_project_input_with` reads `self.config`, so temporarily swap
@@ -560,84 +647,35 @@ impl BuilderState {
         }
         self.config = saved_config;
 
-        let Some(input) = input else {
-            // No worlds catalog — cannot run. Leave any prior preview in place
-            // and surface *why* nothing happened, otherwise the panel just sits
-            // on the empty-state with no explanation (this silent return is
-            // exactly the "nothing happens" the user hit).
-            self.feedback.last_command_error = Some(
-                "Cannot build preview: this project has no worlds catalog loaded.".to_string(),
-            );
-            return;
-        };
-
-        // A fresh run is dispatching — clear any stale preview-error banner from a
-        // previous failed/aborted attempt so it doesn't shadow this run.
-        self.feedback.last_command_error = None;
+        // Without a worlds catalog nothing can run. The prior preview stays.
+        let input = input.ok_or("this project has no worlds catalog loaded.")?;
 
         let session = self.iterative_gen.as_mut().expect("session present above");
         session.revision = session.revision.wrapping_add(1);
         if let Some(job) = session.job.take() {
             job.cancel();
         }
-        *session.progress.lock().unwrap() = None;
-
-        let revision = session.revision;
-        let nonces = session.nonces.clone();
-        let progress_cell = Arc::clone(&session.progress);
-
-        session.job = Some(spawn_job(
-            "builder-iterative-prefix",
-            revision,
+        session.committing = committing;
+        session.job = Some(start_job(
+            PrefixJob::NAME,
+            session.revision,
             "Generating preview…",
-            ctx.clone(),
-            move |job_ctx| {
-                // Both the progress and cancel closures borrow `job_ctx` (its
-                // `set_progress` / `is_cancelled` take `&self`), so capture it by
-                // reference here rather than cloning the private cancel cell.
-                let job_ctx = &job_ctx;
-                // Monotonic [0.0, 1.0) bar fill derived from the per-stage
-                // milestones relative to `through` (see `preview_progress_fraction`).
-                // Kept in a running `max(...)` so a coarse sub-event can never drag
-                // the bar backwards. UI-only — it never feeds back into generation,
-                // so determinism / golden output are untouched. (Was a constant
-                // 0.5, which read as a frozen, half-full bar — the user's "nothing
-                // happens".)
-                let mut bar_frac = 0.0_f32;
-                let result = generate_prefix(
-                    input,
-                    through,
-                    &nonces,
-                    |p: SectorProgress| {
-                        if let Some(f) = preview_progress_fraction(&p, through) {
-                            bar_frac = bar_frac.max(f);
-                        }
-                        // Small floor so the bar reads as "started" the instant the
-                        // first event lands, before the first anchored stage.
-                        job_ctx.set_progress(bar_frac.max(0.03));
-                        *progress_cell.lock().unwrap() = Some(p);
-                    },
-                    || job_ctx.is_cancelled(),
-                );
-                match result {
-                    Ok(sector) => {
-                        job_ctx.set_progress(1.0);
-                        IterativeJobResult::Done {
-                            through,
-                            sector: Box::new(sector),
-                        }
-                    }
-                    Err(e) => IterativeJobResult::Failed(format!("Preview generation failed: {e}")),
-                }
+            ctx,
+            PrefixJob {
+                input,
+                through,
+                nonces: session.nonces.clone(),
             },
         ));
+        Ok(())
     }
 
     /// ITERATIVE_GENERATION.md §S2 — per-frame drain of the prefix-run channel,
     /// mirroring `RandomGenState::pump`. On a fresh, current-revision
     /// [`IterativeJobResult::Done`] it stashes the partial sector into
     /// `session.preview` and returns `true` (the panel should request a repaint
-    /// so the [`SectorView`] picks up the new sector). On `Failed` it records the
+    /// so the [`SectorView`] picks up the new sector). A sector generated for a
+    /// commit is written as a project instead. On `Failed` it records the
     /// message in `feedback.last_command_error` and returns `true`. Returns
     /// `false` while the worker is still running, no job/session exists, or a
     /// stale result was dropped.
@@ -664,22 +702,22 @@ impl BuilderState {
             return false;
         };
         session.job = None;
-        *session.progress.lock().unwrap() = None;
+        let committing = std::mem::take(&mut session.committing);
         if revision != session.revision {
             // A newer dispatch / cancel superseded this job; drop the result.
             return false;
         }
 
         match result {
-            IterativeJobResult::Done { sector, .. } => {
-                session.preview = Some(*sector);
-                true
+            IterativeJobResult::Done { sector, .. } if committing => {
+                if let Err(message) = self.finish_commit(*sector) {
+                    self.feedback.last_command_error = Some(message);
+                }
             }
-            IterativeJobResult::Failed(msg) => {
-                self.feedback.last_command_error = Some(msg);
-                true
-            }
+            IterativeJobResult::Done { sector, .. } => session.preview = Some(*sector),
+            IterativeJobResult::Failed(msg) => self.feedback.last_command_error = Some(msg),
         }
+        true
     }
 
     /// Detach the in-flight prefix run (the worker keeps running; its result is
@@ -692,8 +730,8 @@ impl BuilderState {
         if let Some(job) = session.job.take() {
             job.cancel();
         }
+        session.committing = false;
         session.revision = session.revision.wrapping_add(1);
-        *session.progress.lock().unwrap() = None;
     }
 
     /// ITERATIVE_GENERATION.md Phase C1 — **new-project commit**. Materialise the
@@ -708,7 +746,7 @@ impl BuilderState {
     /// Steps (mirroring the one-shot random path so the committed sector equals a
     /// one-shot sector for the same `(seed, size, nonces)`):
     ///
-    /// 1. Run the **full** pipeline synchronously through `Stage::LAST` via
+    /// 1. Run the **full** pipeline off-thread through `Stage::LAST` via
     ///    [`sectorforge::generate_prefix`] with the session nonces — nonce-0 is
     ///    byte-identical to `generate_with_progress_and_cancel` (§2.2 / invariant
     ///    #2). All entropy flows through the engine's stage RNG; this call never
@@ -718,7 +756,8 @@ impl BuilderState {
     ///    `ProjectInput` here too (via [`Self::synthesize_project_input_with`]) so
     ///    the committed sector matches the preview; `None` keeps the verbatim
     ///    catalog (byte-identical).
-    /// 2. Write the project tree to `dest` — config + every catalog (with the
+    /// 2. When [`Self::pump_prefix`] receives the sector, write the project tree
+    ///    to `dest` — config + every catalog (with the
     ///    regions-override, if any, folded into the regions catalog so the
     ///    persisted file matches the preview) + the full-sector
     ///    `out/sector.json` — via the builder's own
@@ -733,75 +772,37 @@ impl BuilderState {
     /// **not** persisted here — the random path doesn't persist them either; the
     /// builder recomputes them lazily when the relevant tab is first opened.
     ///
-    /// On success returns `Ok(())`. Returns `Err(message)` (leaving the session
-    /// intact so the user can retry) when there is no active session, no chosen
-    /// `dest`, no worlds catalog (no [`sectorforge::ProjectInput`] can be built),
-    /// or generation / disk I/O fails.
-    ///
     /// # Errors
     ///
-    /// Surfaces a human-readable message for: missing session, missing
-    /// destination, missing worlds catalog, a [`sectorforge::SectorError`] from
-    /// the full run, a write error from `save_project_as`, or a reopen error from
-    /// `open_project`.
-    pub fn commit_new_project(&mut self) -> Result<(), String> {
-        let Some(session) = self.iterative_gen.as_ref() else {
-            return Err("No iterative session is open.".to_string());
-        };
-        let Some(dest) = session.dest.clone() else {
+    /// Returns a human-readable message, and leaves the session intact so the
+    /// user can retry, when there is no active session, no chosen `dest` or no
+    /// worlds catalog, or when the sector is too large. What fails later (the
+    /// run, the write, the reopen) lands in `feedback.last_command_error`.
+    pub fn commit_new_project(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        let session = self
+            .iterative_gen
+            .as_ref()
+            .ok_or("No iterative session is open.")?;
+        if session.dest.is_none() {
             return Err("Choose a destination folder before committing.".to_string());
-        };
-
-        // Pre-flight sanity gate (ITERATIVE_GENERATION.md Phase S guard): never start a
-        // full, *uncancellable* run (this path passes `|| false`) for an oversized /
-        // too-dense / structurally invalid config — it would hang or OOM. Reject up
-        // front, leaving the session (and chosen dest) intact for a fixed retry, and
-        // before any disk write so nothing is half-materialised.
-        precheck_generatable(&session.config)?;
-
-        // We are about to run the full pipeline ourselves; detach any in-flight
-        // preview job so its (now superseded) result is dropped on the next pump.
-        self.cancel_prefix();
-
-        // Build the read-only ProjectInput from the *session* config + the live
-        // data catalogs, reusing the single catalog-assembly path. Mirror
-        // `spawn_prefix`: temporarily swap the session knobs into `self.config`,
-        // snapshot the input, then restore so we don't leave the wizard's config
-        // installed if the run fails.
-        // Audit finding #28: one destructuring borrow instead of four repeated
-        // `self.iterative_gen.as_ref().expect(...)` chains.
-        let session = self.iterative_gen.as_ref().expect("session present above");
-        let session_config = session.config.clone();
-        let nonces = session.nonces.clone();
-        // §5 / invariant #5: fold the transient regions-override into this run too,
-        // so the committed sector matches the preview. `None` ⇒ verbatim catalog
-        // (byte-identical to the legacy path).
-        let regions_override = session.regions_override.clone();
-        // Blank-builder launch: the `_base`-seeded catalog set the preview ran on
-        // (see `spawn_prefix`). Fold it into the full run too, then persist it into
-        // the new project below so the reopened sector has its world/faction pools.
-        let catalogs_override = session.catalogs_override.clone();
-        let saved_config = std::mem::replace(&mut self.config, session_config.clone());
-        let saved_catalogs = catalogs_override
-            .clone()
-            .map(|c| std::mem::replace(&mut self.data_catalogs, c));
-        let input = self.synthesize_project_input_with(regions_override.as_ref());
-        if let Some(saved) = saved_catalogs {
-            self.data_catalogs = saved;
         }
-        self.config = saved_config;
+        self.dispatch_prefix(ctx, Stage::LAST, true)
+            .map_err(|e| format!("Cannot commit: {e}"))
+    }
 
-        let Some(input) = input else {
-            return Err(
-                "No worlds catalog is loaded — the wizard cannot build a sector to commit."
-                    .to_string(),
-            );
-        };
-
-        // 1. Full, synchronous run through the last stage. Nonce-0 ⇒ byte-identical
-        //    to the one-shot path; re-rolls apply via the per-stage nonce suffix.
-        let sector = generate_prefix(input, Stage::LAST, &nonces, |_| {}, || false)
-            .map_err(|e| format!("Generating the full sector failed: {e}"))?;
+    /// Steps 2 and 3 of [`Self::commit_new_project`].
+    fn finish_commit(&mut self, sector: GeneratedSector) -> Result<(), String> {
+        let session = self
+            .iterative_gen
+            .as_ref()
+            .ok_or("No iterative session is open.")?;
+        let dest = session.dest.clone().ok_or("No destination folder.")?;
+        let session_config = session.config.clone();
+        let regions_override = session.regions_override.clone();
+        // Blank-builder launch: the `_base`-seeded catalog set the run used (see
+        // `dispatch_prefix`). It goes into the new project below so the reopened
+        // sector has its world/faction pools.
+        let catalogs_override = session.catalogs_override.clone();
 
         // 2. Materialise the project tree at `dest` — **failure-atomically** (§P7).
         //    The old path wrote the committed config / sector / catalogs straight
@@ -1017,7 +1018,6 @@ impl BuilderState {
                         job.cancel();
                     }
                     session.revision = session.revision.wrapping_add(1);
-                    *session.progress.lock().unwrap() = None;
                 }
             }
         }

@@ -3,7 +3,7 @@
 //! Emits two buttons directly into the caller's `ui`:
 //!
 //!  * "Save" — writes the current project back to `state.project_path`.
-//!  * "Save as…" — pops a native folder picker and writes to the chosen path,
+//!  * "Save as…" — asks for a folder and writes to the chosen path,
 //!    updating `state.project_path` on success.
 //!
 //! §COLUMNS overlap fix: this used to wrap its buttons in its own
@@ -17,7 +17,7 @@
 //! Errors land in [`crate::builder::ModalKind::Message`] alongside the rest of
 //! the builder's transient diagnostics.
 
-use camino::Utf8PathBuf;
+use sectorforge_gui_core::dialogs;
 
 use crate::builder::project_io::{save_project, save_project_as};
 use crate::builder::{BuilderState, ModalKind};
@@ -33,14 +33,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         }
     }
     if ui.button("Save as…").clicked() {
-        if let Some(folder) = rfd::FileDialog::new()
-            .set_title("Save project to folder")
-            .pick_folder()
-        {
-            if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                if let Err(e) = save_project_as(state, &path) {
-                    state.feedback.modal = Some(ModalKind::Message(format!("Save-as failed: {e}")));
-                }
+        let name = state.config.project.id.clone();
+        if let Some(path) = dialogs::save_folder("Save project to folder", &name) {
+            if let Err(e) = save_project_as(state, &path) {
+                state.feedback.modal = Some(ModalKind::Message(format!("Save-as failed: {e}")));
             }
         }
     }

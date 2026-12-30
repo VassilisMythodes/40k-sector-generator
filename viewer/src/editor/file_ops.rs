@@ -1,8 +1,9 @@
 //! Disk operations for the editor: list projects under `examples/`, load and
 //! save sector JSON.
 
-use std::fs;
 use std::path::PathBuf;
+
+use sectorforge::fs;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -29,7 +30,7 @@ pub(crate) fn list_projects() -> Vec<String> {
             continue;
         }
         let json = entry.path().join("out").join("sector.json");
-        if json.exists() {
+        if fs::exists(&json) {
             if let Some(name) = entry.file_name().to_str() {
                 out.push(name.to_string());
             }
@@ -169,7 +170,7 @@ mod tests {
         let (sector, path) = load_project_sector("alpha").unwrap();
         assert_eq!(&*sector.id, "alpha");
         assert!(
-            path.ends_with("examples/alpha/out/sector.json"),
+            Path::new(&path).ends_with("examples/alpha/out/sector.json"),
             "path was {path}"
         );
 

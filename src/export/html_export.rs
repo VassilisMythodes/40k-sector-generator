@@ -18,13 +18,12 @@
 //! The renderer is intentionally compact and mirrors hex geometry from
 //! `bitmap/mod.rs` (pointy-top, odd-r offset).
 
-use std::fs;
-
 use camino::Utf8Path;
 
 use crate::config::{HtmlConfig, HtmlTheme};
 use crate::errors::SectorError;
 use crate::faction_style::faction_style_rgb_by_id;
+use crate::fs;
 use crate::sector_model::GeneratedSector;
 
 const RENDERER_JS: &str = include_str!("html_export/renderer.js");

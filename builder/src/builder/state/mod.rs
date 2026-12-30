@@ -88,7 +88,7 @@ pub mod undo;
 #[cfg(test)]
 mod tests;
 
-pub use iterative_gen::{GenStep, IterativeGenSession, IterativeJobResult};
+pub use iterative_gen::{GenStep, IterativeGenSession, IterativeJobResult, PrefixJob};
 pub use nav::EntityRef;
 pub(crate) use panel_state::{
     BriefingPanelState, ConflictPanelState, DragPendingState, EconomyPanelState, FeedbackState,
@@ -195,7 +195,7 @@ pub struct BuilderState {
     /// used to throttle blocking `fs::write` to at most once per
     /// [`Self::AUTO_SAVE_MIN_INTERVAL`]. `None` until the first write.
     /// Transient view state.
-    pub(crate) last_auto_save: Option<std::time::Instant>,
+    pub(crate) last_auto_save: Option<web_time::Instant>,
     /// Audit finding #22/#30: while set, [`BuilderState::trigger_auto_save`]
     /// only marks a write pending and never writes immediately, even when the
     /// debounce interval has elapsed. `undo`/`redo` set it across their

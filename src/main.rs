@@ -3,13 +3,25 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use clap::Parser;
+// Before `cli`, whose `println!` and `eprintln!` it replaces.
+#[cfg(target_arch = "wasm32")]
+#[macro_use]
+mod page;
 
 mod cli;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
+    use clap::Parser as _;
+    run(cli::Cli::parse())
+}
+
+/// A page calls [`page::run`] instead.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+fn run(args: cli::Cli) -> ExitCode {
     init_logging();
-    let args = cli::Cli::parse();
     match cli::run(args) {
         Ok(code) => code,
         Err(e) => {
@@ -34,7 +46,11 @@ fn main() -> ExitCode {
 ///   text (e.g. `[sectorforge] sector: …`). This keeps CLI tests that assert on
 ///   stderr substrings valid.
 fn init_logging() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-        .format(|buf, record| writeln!(buf, "{}", record.args()))
-        .init();
+    let env = env_logger::Env::default().default_filter_or("info");
+    let mut log = env_logger::Builder::from_env(env);
+    log.format(|buf, record| writeln!(buf, "{}", record.args()));
+    #[cfg(target_arch = "wasm32")]
+    log.target(env_logger::Target::Pipe(Box::new(page::Stderr)));
+    // Fails only if a page runs a second command in the same worker.
+    let _ = log.try_init();
 }

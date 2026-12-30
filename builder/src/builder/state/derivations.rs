@@ -4,7 +4,7 @@
 //! both validation and per-system regeneration.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use web_time::Instant;
 
 use camino::Utf8PathBuf;
 
@@ -45,6 +45,12 @@ impl BuilderState {
     /// [`Self::pump_validation`] after `validation_debounce` elapses.
     pub fn mark_validation_dirty(&mut self) {
         self.feedback.validation_dirty_since = Some(Instant::now());
+    }
+
+    /// Whether leaving now loses edits.
+    #[must_use]
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.dirty || !self.dirty_files.is_empty()
     }
 
     /// Mark the session dirty and flag the catalog file that backs it (§E13):

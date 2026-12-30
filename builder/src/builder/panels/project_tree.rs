@@ -10,8 +10,6 @@
 //! are touched. egui's `CollapsingHeader` keeps its own open/closed state, so
 //! we don't need to mirror it in `BuilderState`.
 
-use std::path::Path;
-
 use camino::{Utf8Path, Utf8PathBuf};
 use egui::{Color32, RichText, ScrollArea};
 use sectorforge_gui_core::ui_kit;
@@ -39,7 +37,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
 }
 
 fn render_dir(ui: &mut egui::Ui, dir: &Utf8Path, root: &Utf8Path, state: &mut BuilderState) {
-    let Ok(read) = std::fs::read_dir(Path::new(dir.as_str())) else {
+    let Ok(read) = sectorforge::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<_> = read.flatten().collect();

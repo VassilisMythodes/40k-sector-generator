@@ -29,10 +29,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use egui::{Color32, RichText, Ui};
 
 use sectorforge::analytics::{AnalyzeConfig, FlagSeverity, SectorAnalysis};
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
@@ -174,20 +174,14 @@ fn show_actions(ui: &mut Ui, state: &mut BuilderState) {
 
         ui.separator();
 
-        if ui
-            .button("📂  Choose folder…")
-            .on_hover_text("Pick where to save the exported report.")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Choose analysis export folder")
-                .pick_folder()
-            {
-                if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                    state.analytics.export_dir = Some(path);
-                }
-            }
-        }
+        dialogs::export_folder_button(
+            ui,
+            &mut state.analytics.export_dir,
+            "/Downloads/analysis",
+            "📂  Choose folder…",
+            "Pick where to save the exported report.",
+            "Choose analysis export folder",
+        );
         let has_report = state.analytics.report.is_some();
         let has_dir = state.analytics.export_dir.is_some();
         if ui

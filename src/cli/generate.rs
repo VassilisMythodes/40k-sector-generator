@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use camino::Utf8PathBuf;
 
+use sectorforge::fs;
 use sectorforge::sector_model::HexCoord;
 
 use super::common::{
@@ -135,7 +136,7 @@ pub(crate) fn run_generate(args: GenerateArgs) -> Result<ExitCode, sectorforge::
             // §15 NEW2.md: record search metadata in config for manifest.
             input.config.generation.search_base_seed = Some(outcome.base_seed);
             input.config.generation.search_candidate_index = Some(winning.n);
-            let constraints_text = std::fs::read_to_string(&c_path).ok();
+            let constraints_text = fs::read_to_string(&c_path).ok();
             if let Some(text) = constraints_text {
                 input.config.generation.search_constraints_digest = Some(format!(
                     "blake3:{}",
@@ -276,7 +277,7 @@ pub(crate) fn run_generate_system(
         match &out {
             Some(p) => {
                 let md_path = p.with_extension("md");
-                std::fs::write(&md_path, md)
+                fs::write(&md_path, md)
                     .map_err(|e| sectorforge::SectorError::io(md_path.as_str(), e))?;
             }
             None => println!("\n{md}"),

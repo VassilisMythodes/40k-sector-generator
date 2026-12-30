@@ -18,9 +18,9 @@
 //!
 //! [`RandomProgress`]: sectorforge::random_sector::RandomProgress
 
-use camino::Utf8PathBuf;
 use egui::RichText;
 use sectorforge::random_sector::{self, SectorSize, MAX_CUSTOM_DIM};
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::project_io::open_project;
@@ -208,29 +208,23 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
 
     ui.horizontal(|ui| {
         if ui
-            .button("📂  Choose folder & create…")
+            .button(dialogs::CREATE_LABEL)
             .on_hover_text("Pick a parent folder, then roll and save the new sector there")
             .clicked()
         {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Random sector parent folder")
-                .pick_folder()
-            {
-                if let Ok(parent) = Utf8PathBuf::from_path_buf(folder) {
-                    let seed_val = if seed.trim().is_empty() {
-                        random_sector::mint_seed()
-                    } else {
-                        seed.trim().to_string()
-                    };
-                    let dest =
-                        parent.join(format!("random-{}", random_sector::dir_slug(&seed_val)));
-                    let sector_size = resolve_size(&size, custom_w, custom_h);
-                    // Off-thread: the popup animates while the worker runs; the
-                    // host reopens `dest` once the job lands (RANDOM.md §7.4).
-                    state
-                        .random_gen
-                        .spawn(ui.ctx(), sector_size, baseline.clone(), seed_val, dest);
-                }
+            if let Some(parent) = dialogs::new_project_parent("Random sector parent folder") {
+                let seed_val = if seed.trim().is_empty() {
+                    random_sector::mint_seed()
+                } else {
+                    seed.trim().to_string()
+                };
+                let dest = parent.join(format!("random-{}", random_sector::dir_slug(&seed_val)));
+                let sector_size = resolve_size(&size, custom_w, custom_h);
+                // Off-thread: the popup animates while the worker runs; the
+                // host reopens `dest` once the job lands (RANDOM.md §7.4).
+                state
+                    .random_gen
+                    .spawn(ui.ctx(), sector_size, baseline.clone(), seed_val, dest);
             }
         }
         if ui
@@ -299,10 +293,8 @@ fn show_progress(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
             .animate(true),
     );
     ui.add_space(4.0);
-    match state.random_gen.progress_snapshot() {
-        Some(progress) => ui.label(progress.label()),
-        None => ui.label("Starting…"),
-    };
+    let status = state.random_gen.status_text();
+    ui.label(status.unwrap_or_else(|| "Starting…".to_string()));
     ui.add_space(8.0);
 
     let mut dismiss = false;

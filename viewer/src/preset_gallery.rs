@@ -142,12 +142,12 @@ pub(crate) fn show(ui: &mut Ui, state: &mut PresetGalleryState) {
             palette::danger()
         };
         ui.label(RichText::new(&state.status).color(color));
-        ui.label(
-            RichText::new(
-                "Next: launch the GUI with `--project <dest>` or run \
-                 `cargo run --bin sectorforge -- generate --project <dest>`.",
-            )
-            .color(palette::chrome_text_dim()),
-        );
+        let next = if cfg!(target_arch = "wasm32") {
+            "Next: open it with FILES at the top of the page."
+        } else {
+            "Next: launch the GUI with `--project <dest>` or run \
+             `cargo run --bin sectorforge -- generate --project <dest>`."
+        };
+        ui.label(RichText::new(next).color(palette::chrome_text_dim()));
     }
 }

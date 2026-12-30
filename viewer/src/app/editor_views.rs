@@ -142,12 +142,12 @@ impl App {
                                 .color(palette::chrome_text_dim()),
                         );
                     } else {
-                        ui.label(
-                            RichText::new(
-                                "no project loaded — pass --project <dir> when launching",
-                            )
-                            .color(palette::chrome_text_dim()),
-                        );
+                        let hint = if cfg!(target_arch = "wasm32") {
+                            "no project loaded — open one with FILES at the top of the page"
+                        } else {
+                            "no project loaded — pass --project <dir> when launching"
+                        };
+                        ui.label(RichText::new(hint).color(palette::chrome_text_dim()));
                     }
                     ui.label(
                         RichText::new(&self.data_editor.status).color(palette::chrome_text_dim()),
