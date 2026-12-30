@@ -40,7 +40,7 @@ pub(crate) fn run_new(args: NewArgs) -> Result<ExitCode, sectorforge::SectorErro
 
     sectorforge::presets::scaffold(presets_dir, preset, out, seed).map(|_| {
         println!("Scaffolded project '{out}' from preset '{preset}'.");
-        println!("Next:  cargo run --bin sectorforge -- generate --project {out}");
+        println!("Next:  sectorforge generate --project {out}");
         ExitCode::SUCCESS
     })
 }

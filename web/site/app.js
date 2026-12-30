@@ -68,7 +68,7 @@ function writeOriginals(path) {
 function receive(changes) {
   for (const [path, record] of changes) {
     program.disk_put(path, record, false);
-    kept.add(path);
+    if (record) remember(path);
   }
   if (dialog.open) showFiles();
 }
@@ -79,18 +79,24 @@ export async function startApp(name) {
     await load(`sectorforge-${name}`);
     const args = [...new URLSearchParams(location.hash.slice(1))].map(([flag, value]) => `--${flag}=${value}`);
     document.title = program.start(document.querySelector('canvas'), args);
-  } catch (e) { crashed(typeof e === 'string' ? e : `${e}. ${OFFLINE}`, 'The program could not start'); }
+  } catch (e) {
+    note();
+    crashed(typeof e === 'string' ? e : `${e}. ${OFFLINE}`, 'The program could not start');
+  }
 }
 
 // ── Storing ─────────────────────────────────────────────────────────────────
 
-const others = new BroadcastChannel(STORE);
+let others = { postMessage() {} };
+try { others = new BroadcastChannel(STORE); } catch {} // Firefox, when the visitor blocks all site data
 let database;
 
-const finished = request => new Promise((done, failed) => {
-  request.onsuccess = request.oncomplete = () => done(request.result);
-  request.onerror = request.onabort = () => failed(request.error ?? Error('the browser gave no reason'));
+const finished = work => new Promise((done, failed) => {
+  work.onsuccess = work.oncomplete = () => done(work.result);
+  // A transaction has its reason only when it is aborted, which comes after `error`.
+  work[work instanceof IDBTransaction ? 'onabort' : 'onerror'] = () => failed(work.error ?? Error('the browser gave no reason'));
 });
+const reason = e => e.name === 'QuotaExceededError' ? 'this browser has no space left' : e.message || e.name;
 
 async function stored() {
   try {
@@ -101,7 +107,7 @@ async function stored() {
     const [paths, records] = await Promise.all([finished(files.getAllKeys()), finished(files.getAll())]);
     return paths.map((path, i) => [path, records[i]]);
   } catch (e) {
-    note(`This browser does not let the page keep files (${e.message}). Download your work before you leave.`);
+    note(`This browser does not let the page keep files (${reason(e)}). Download your work before you leave.`);
     return [];
   }
 }
@@ -118,11 +124,30 @@ export function keep() {
   if (!changes.size) return true;
   others.postMessage(changes);
   for (const [path, record] of changes) {
-    kept.add(path);
-    unsent.set(path, record);
+    // What comes with the page is stored only while it is changed or deleted (`null`), so that it
+    // follows new versions of the page.
+    const needless = record ? !remember(path) : !(path in included);
+    unsent.set(path, needless ? undefined : record);
   }
   return store();
 }
+
+/** Notes whether the file at `path` is the visitor's, and returns that. */
+function remember(path) {
+  const own = !(path in included) || new TextDecoder().decode(program.disk_read(path)) !== included[path];
+  kept[own ? 'add' : 'delete'](path);
+  return own;
+}
+
+async function write(batch) {
+  const change = database.transaction('files', 'readwrite'), files = change.objectStore('files');
+  for (const [path, record] of batch) record === undefined ? files.delete(path) : files.put(record, path);
+  await finished(change);
+  for (const [path, record] of batch) if (unsent.get(path) === record) unsent.delete(path);
+}
+
+// The settings of the programs are in folders that begin with a dot. They are no work to lose.
+const workAtRisk = () => [...unsent.keys()].some(path => !path.includes('/.'));
 
 /** Stores all changes that are not stored yet. False if that failed. */
 export async function store() {
@@ -133,16 +158,18 @@ export async function store() {
       persistent = true; // only once, because some browsers ask the visitor
       navigator.storage?.persist?.().catch(() => {});
     }
-    const change = database.transaction('files', 'readwrite'), files = change.objectStore('files');
-    for (const [path, record] of batch) files.put(record, path); // `null` marks a deleted file
-    await finished(change);
-    for (const [path, record] of batch) if (unsent.get(path) === record) unsent.delete(path);
+    await write(batch).catch(async () => {
+      // When the storage is full, deleting makes room for the rest.
+      await write(batch.filter(([, record]) => !record));
+      await write(batch.filter(([, record]) => record));
+    });
     if (warned) note();
     warned = false;
     return true;
   } catch (e) {
+    if (!workAtRisk()) return false;
     warned = true;
-    note(`Your last changes are not stored (${e.message}). Download your work with Files before you close this page.`);
+    note(`Your last changes are not stored (${reason(e)}). Download your work with Files before you close this page.`);
     return false;
   }
 }
@@ -153,15 +180,18 @@ const list = () => JSON.parse(program.disk_list());
 
 /** Everything in `/Downloads` leaves the page: a file as it is, a folder as a `.zip`. */
 function handOver() {
-  const found = list().filter(({ path }) => /^\/Downloads\/[^/]+$/.test(path));
+  download(...list().filter(({ path }) => /^\/Downloads\/[^/]+$/.test(path)));
+  program.disk_remove('/Downloads');
+  program.disk_changes();
+}
+
+/** Downloads each file as it is and each folder as a `.zip`. */
+export function download(...entries) {
   let links;
   try {
-    links = found.map(({ path, dir }) => linkToFile(path, dir));
+    links = entries.map(linkTo);
   } catch (e) {
     return note(`The download failed: ${e.message ?? e}.`);
-  } finally {
-    program.disk_remove('/Downloads');
-    program.disk_changes();
   }
   for (const old of document.querySelectorAll('#note a')) URL.revokeObjectURL(old.href);
   // The links stay, because a browser may block a download that starts by itself.
@@ -169,8 +199,7 @@ function handOver() {
   for (const link of links) link.click();
 }
 
-/** A link that downloads a file as it is and a folder as a `.zip`. */
-function linkToFile(path, dir) {
+function linkTo({ path, dir }) {
   const name = path.split('/').pop() + (dir ? '.zip' : '');
   const bytes = dir ? program.disk_zip(path) : program.disk_read(path);
   return make('a', { download: name, href: URL.createObjectURL(new Blob([bytes])) }, name);
@@ -253,12 +282,11 @@ function crashed(why, heading = 'The program stopped') {
 window.addEventListener('error', e => { if (e.error instanceof WebAssembly.RuntimeError || /\.wasm/.test(e.filename)) crashed(e.error); });
 // Also while the browser is still storing: leaving now would lose that.
 window.addEventListener('beforeunload', e => {
-  if ((unsaved && !leaving) || unsent.size) { e.preventDefault(); e.returnValue = ''; }
+  if ((unsaved && !leaving) || workAtRisk()) { e.preventDefault(); e.returnValue = ''; }
   leaving = false;
 });
 // A link to something else to open. The address must stay right for someone who does not leave.
 window.addEventListener('hashchange', ({ oldURL }) => {
-  if (down) return;
   if (unsaved && !confirm('Open something else? Your unsaved changes will be lost.')) return history.replaceState(null, '', oldURL);
   leaving = true;
   location.reload();
@@ -273,13 +301,14 @@ window.addEventListener('keydown', e => {
 const KINDS = { 'sectorforge.toml': 'Project', 'segmentum.json': 'Segmentum', 'sector.json': 'Sector' };
 const LONGEST = 200;
 let asked = {}; // what a program wants to know: `{title, extension}`
-const heading = make('h2'), rows = make('ul'), more = make('p');
+const heading = make('h2', { id: 'files-heading' }), rows = make('ul'), more = make('p');
 const filter = make('input', { type: 'search', placeholder: 'Filter', title: 'Filter', oninput: showFiles });
-const button = (label, onclick) => make('button', { type: 'button', onclick }, label);
+const button = (label, onclick, path = '') => make('button', { type: 'button', ariaLabel: `${label} ${path}`, onclick }, label);
 const dialog = make('dialog', { id: 'files' }, heading,
-  make('p', {}, 'Your files are kept in this browser on this device, and nowhere else. Download what you do not want to lose.'),
+  make('p', {}, 'Your files are kept in this browser on this device, and nowhere else. A private window forgets them when it closes. Download what you do not want to lose.'),
   make('p', {}, button('Add a folder…', () => pick({ webkitdirectory: true })), ' ', button('Add files or a .zip…', () => pick({})), ' ', filter, ' ', button('Close', () => dialog.close())),
   rows, more);
+dialog.setAttribute('aria-labelledby', heading.id);
 document.body.append(dialog);
 // The programs with a window listen on the whole page and would take these from the dialog.
 for (const event of ['copy', 'cut', 'paste', 'keydown', 'keyup']) dialog.addEventListener(event, e => e.stopPropagation());
@@ -299,8 +328,7 @@ function openFiles(question) {
 function choices() {
   const files = list().filter(({ path, dir }) => !dir && !TEMPORARY.test(path) && !path.includes('/.'));
   const has = new Set(files.map(({ path }) => path));
-  const original = path => path in included && new TextDecoder().decode(program.disk_read(path)) === included[path];
-  const own = files.filter(({ path }) => kept.has(path) && !original(path));
+  const own = files.filter(({ path }) => kept.has(path));
   const changed = place => Math.max(0, ...own.filter(({ path }) => path === place || path.startsWith(place + '/')).map(({ time }) => time));
   const file = ({ path }) => ({ path, changed: changed(path), sector: path.endsWith('.json') });
   if (asked.extension) return files.filter(({ path }) => path.endsWith('.' + asked.extension)).map(file);
@@ -314,7 +342,12 @@ function choices() {
     if (path.endsWith('/' + name) && !inFolder(path) && !path.startsWith('/presets/')) folders.set(folder, { path: folder, kind, changed: changed(folder), sector: has.has(`${folder}/out/sector.json`) || has.has(`${folder}/sector.json`) });
   }
   if (asked.title) return [...folders.values()].filter(({ kind }) => kind === 'Project');
-  return [...folders.values(), ...own.filter(({ path }) => !inFolder(path)).map(file)];
+  // Other files of one folder share a row, unless there is something to open in that folder.
+  const loose = own.filter(({ path }) => !inFolder(path)).map(({ path }) => {
+    const folder = path.split('/').slice(0, 3).join('/');
+    return [...folders.keys()].some(other => other.startsWith(folder + '/')) ? path : folder;
+  });
+  return [...folders.values(), ...[...new Set(loose)].map(path => has.has(path) ? file({ path }) : { path, kind: 'Folder', changed: changed(path) })];
 }
 
 function showFiles() {
@@ -329,24 +362,18 @@ function showFiles() {
 export const exists = path => list().some(entry => entry.path === path);
 
 function row({ path, kind, changed, sector }) {
-  const open = (name, flag, target) => make('a', { onclick: () => dialog.close(), href: `${name.toLowerCase()}.html#${new URLSearchParams({ [flag]: target })}` }, `Open in ${name}`);
+  const open = (name, flag, target) => make('a', { ariaLabel: `Open in ${name} ${path}`, onclick: () => dialog.close(), href: `${name.toLowerCase()}.html#${new URLSearchParams({ [flag]: target })}` }, `Open in ${name}`);
   const actions = [];
-  if (asked.title) actions.push(button('Choose', () => { dialog.close(); program.chosen(asked.title, path); }));
+  if (asked.title) actions.push(button('Choose', () => { dialog.close(); program.chosen(asked.title, path); }, path));
   else {
     if (kind === 'Project') actions.push(open('Builder', 'project', path));
     if (kind === 'Segmentum') actions.push(open('Viewer', 'segmentum', `${path}/segmentum.json`));
     else if (sector) actions.push(open('Viewer', 'project', path));
-    actions.push(button('Download', () => download(path, kind)));
-    if (changed) actions.push(button(originals(path).length ? 'Undo changes' : 'Delete', () => remove(path)));
+    actions.push(button('Download', () => download({ path, dir: kind }), path));
+    if (changed) actions.push(button(originals(path).length ? 'Undo changes' : 'Delete', () => remove(path), path));
   }
   const about = [kind, changed ? new Date(changed).toLocaleString() : 'comes with this page'].filter(Boolean).join(', ');
   return make('li', {}, make('span', {}, make('b', {}, path), ' ', about), make('span', {}, ...actions.flatMap(action => [action, ' '])));
-}
-
-export function download(path, dir) {
-  const link = linkToFile(path, dir);
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
 function remove(path) {
@@ -357,6 +384,7 @@ function remove(path) {
   writeOriginals(path);
   keep();
   showFiles();
+  filter.focus(); // the button is gone
 }
 
 /** `path`, or the first of `path-2`, `path-3`… that is not taken. */
@@ -369,23 +397,31 @@ export function free(path) {
 function pick(props) {
   const input = make('input', { type: 'file', multiple: true, ...props });
   input.onchange = async () => {
-    try { await bringIn(input.files); } catch (e) { alert(`Not everything was added: ${e.message ?? e}`); }
+    const failed = await bringIn(input.files);
     keep();
     showFiles();
+    if (failed.length) alert(`Not added:\n${failed.join('\n')}`);
   };
   input.click();
 }
 
+/** Copies `files` to `/Projects` and returns what went wrong. */
 async function bringIn(files) {
-  const places = new Map(); // first part of the name to where it goes
+  const places = new Map(), failed = []; // first part of the name to where it goes
   for (const file of files) {
     const [first, ...rest] = (file.webkitRelativePath || file.name).split('/');
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (!rest.length && /\.zip$/i.test(first)) {
-      program.disk_unzip(bytes, free(`/Projects/${first.slice(0, -4)}`));
-      continue;
+    const zip = !rest.length && /\.zip$/i.test(first);
+    if (zip || !places.has(first)) places.set(first, free(`/Projects/${zip ? first.slice(0, -4) : first}`));
+    const place = places.get(first);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (zip) program.disk_unzip(bytes, place);
+      else program.disk_write([place, ...rest].join('/'), bytes);
+      if (!exists(place)) throw Error('it is empty');
+    } catch (e) {
+      if (zip && exists(place)) program.disk_remove(place); // what was unpacked before the error
+      failed.push(`${file.name}: ${e.message ?? e}`);
     }
-    if (!places.has(first)) places.set(first, free(`/Projects/${first}`));
-    program.disk_write([places.get(first), ...rest].join('/'), bytes);
   }
+  return failed;
 }

@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <body>
 <header>
-  <nav><a href="./">Generator</a> <a href="builder.html">Builder</a> <a href="viewer.html">Viewer</a></nav>
+  <nav><h1>Generator</h1> <a href="builder.html">Builder</a> <a href="viewer.html">Viewer</a></nav>
   <button type="button" id="open-files" disabled>Files</button>
   <output id="note">Loading the generator…</output>
   <small>Unofficial fan project, not affiliated with or endorsed by Games Workshop. <a href="dist/licences.txt">Licences</a></small>
@@ -42,10 +42,12 @@
   <button type="button" id="all">Download all, with pictures</button>
 </div>
 <form id="commands">
-  <label>Report or command <select name="ready"></select></label>
-  <label id="typed">sectorforge <input name="line" placeholder="--help" spellcheck="false" autocapitalize="off"></label>
-  <button>Run</button>
-  <button type="button" id="stop" disabled>Stop</button>
+  <fieldset name="typing" disabled>
+    <label>Report or command <select name="ready"></select></label>
+    <label id="typed">sectorforge <input name="line" placeholder="--help" spellcheck="false" autocapitalize="off"></label>
+    <button>Run</button>
+  </fieldset>
+  <button type="button" id="stop">Stop</button>
 </form>
 <main>
   <iframe title="Sector map" sandbox="allow-scripts"></iframe>

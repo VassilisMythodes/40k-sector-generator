@@ -10,34 +10,34 @@ let program;
 let project; // where the sector on the page is, until the visitor keeps it. None while it is made
 let copy; // where they keep it
 
-// `$P` is the sector on the page.
+// `$SECTOR` is the sector on the page, also in what a visitor types.
 const READY = {
   'About this sector': {
-    'Description': 'render-markdown --sector $P/out/sector.json',
-    'Analysis': 'analyze --project $P',
-    'History': 'history --project $P',
-    'People': 'personae --project $P',
-    'Sites': 'sites --project $P',
-    'Story hooks': 'hooks --project $P',
-    'Missions': 'missions --project $P',
-    'Gazetteer': 'prose --project $P',
-    'Relations': 'relations --project $P',
-    'Economy': 'economy --project $P',
-    'Regions': 'regions --project $P',
-    'How interesting it is': 'interestingness --project $P --profile political_sandbox',
-    'Briefing for players': 'briefing --project $P --preset public_atlas --out /tmp/briefing',
-    'What changes in 5 ticks': 'diff --project $P --ticks 5',
-    'One more system': 'generate-system --project $P --seed one-more --markdown',
-    'World types': 'inspect-worlds --data-dir $P/data/worlds',
-    'Check the project': 'validate --project $P',
-    'Check the sector': 'validate-sector --sector $P/out/sector.json',
+    'Description': 'render-markdown --sector $SECTOR/out/sector.json',
+    'Analysis': 'analyze --project $SECTOR',
+    'History': 'history --project $SECTOR',
+    'People': 'personae --project $SECTOR',
+    'Sites': 'sites --project $SECTOR',
+    'Story hooks': 'hooks --project $SECTOR',
+    'Missions': 'missions --project $SECTOR',
+    'Gazetteer': 'prose --project $SECTOR',
+    'Relations': 'relations --project $SECTOR',
+    'Economy': 'economy --project $SECTOR',
+    'Regions': 'regions --project $SECTOR',
+    'How interesting it is': 'interestingness --project $SECTOR --profile political_sandbox',
+    'Briefing for players': 'briefing --project $SECTOR --preset public_atlas --out /tmp/briefing',
+    'What changes in 5 ticks': 'diff --project $SECTOR --ticks 5',
+    'One more system': 'generate-system --project $SECTOR --seed one-more --markdown --out /tmp/system.json',
+    'World types': 'inspect-worlds --data-dir $SECTOR/data/worlds',
+    'Check the project': 'validate --project $SECTOR',
+    'Check the sector': 'validate-sector --sector $SECTOR/out/sector.json',
   },
   'Files to download': {
-    'Map as PNG': 'generate --project $P --allow-warnings --formats png --theme imperial_archive --heatmap threat --out /Downloads/png',
-    'Map as SVG': 'generate --project $P --allow-warnings --formats svg --out /Downloads/svg',
+    'Map as PNG': 'generate --project $SECTOR --allow-warnings --formats png --theme imperial_archive --heatmap threat --out /Downloads/png',
+    'Map as SVG': 'generate --project $SECTOR --allow-warnings --formats svg --out /Downloads/svg',
   },
   'More of the program': {
-    'Search for a seed': 'search --project $P --wishes examples/wishes_example.toml',
+    'Search for a seed': 'search --project $SECTOR --wishes examples/wishes_example.toml',
     'New project from a preset': 'new --preset m42-classic --seed my-seed --out /Projects/my-sector',
     'New random project': 'random --size medium --out /Projects/my-random-sector',
     'New segmentum': 'compose --segmentum examples/segmentum_example.toml --out /Projects/my-segmentum',
@@ -52,15 +52,9 @@ const READY = {
 let end = () => {};
 const status = text => { $('status').textContent = text; };
 
-function stop() {
-  end();
-  $('stop').disabled = true;
-}
-
 /** Runs one command. The answer never comes if another command takes its place. */
 function run(args) {
-  stop();
-  $('stop').disabled = false;
+  end();
   const text = { false: '', true: '' };
   return new Promise(done => {
     end = work('run', [args], message => {
@@ -68,33 +62,38 @@ function run(args) {
       const last = text.true.trimEnd().split('\n').pop();
       if (message.text && last) status(last.replace('[sectorforge] ', ''));
       if (!message.error && !message.changes) return;
-      $('stop').disabled = true;
       const log = text.true + (message.error ?? '');
       done({ code: message.error ? 1 : message.output, out: text.false, log, changes: message.changes ?? new Map() });
     });
   });
 }
 
-const words = line => (line.match(/(?:[^\s"']|"[^"]*"|'[^']*')+/g) ?? []).map(word => word.replace(/["']/g, ''));
+/** Splits a line at its spaces. Quotes hold words together, and one without a partner is a letter. */
+const words = line => (line.match(/(?:"[^"]*"|'[^']*'|\S)+/g) ?? []).map(word => word.replace(/"([^"]*)"|'([^']*)'/g, '$1$2'));
 
 async function runLine() {
   if (!program) return; // still loading
-  const args = words(commands.line.value);
+  commands.ready.value = ''; // so that the same report can be chosen again
+  if (!project && commands.line.value.includes('$SECTOR')) return status('Generate a sector first.');
+  const args = words(commands.line.value.replaceAll('$SECTOR', project));
   if (args[0] === 'sectorforge') args.shift();
   status('Running…');
   const { code, out, log, changes } = await run(args);
   status(code ? `Stopped with exit code ${code}.` : 'Done.');
   const written = JSON.parse(program.disk_list()).filter(({ path, dir }) => !dir && changes.get(path)).map(({ path }) => path);
-  const report = out.startsWith('# ') ? markdown(out) : make('pre', {}, out);
+  const report = out.startsWith('# ') ? markdown(out) : plain(out);
   const shown = make('div', {}, report);
-  const list = written.map(path => make('li', {}, `${path} `, make('button', { type: 'button', onclick: () => shown.replaceChildren(view(path)) }, 'Show')));
+  const list = written.map(path => make('li', {}, `${path} `, make('button', { type: 'button', onclick: () => { shown.replaceChildren(view(path)); show(article); } }, 'Show')));
   article.replaceChildren(shown,
-    ...(list.length ? [make('details', { open: list.length < 20 }, make('summary', {}, `${list.length} files written`), make('ul', {}, ...list))] : []),
+    ...(list.length ? [make('details', { open: list.length < 20 }, make('summary', {}, `Files written: ${list.length}`), make('ul', {}, ...list))] : []),
     ...(log ? [make('details', { open: code !== 0 }, make('summary', {}, 'Log'), make('pre', {}, log))] : []));
   const text = !out.startsWith('# ') && written.find(path => path.startsWith('/tmp/') && path.endsWith('.md'));
   if (text) shown.replaceChildren(view(text));
   show(article);
 }
+
+// A browser stands still for seconds when it breaks many megabytes into lines.
+const plain = text => make('pre', {}, text.length > 1e6 ? `${text.slice(0, 1e6)}\n… and ${(text.length - 1e6).toLocaleString()} more characters` : text);
 
 /** The content of one file, as far as a page can show it. */
 function view(path) {
@@ -103,25 +102,31 @@ function view(path) {
   if (image) return make('img', { alt: path, src: URL.createObjectURL(new Blob([bytes], { type: image })) });
   const text = new TextDecoder().decode(bytes);
   if (type === 'html') return Object.assign(frame.cloneNode(), { srcdoc: text, hidden: false });
-  return type === 'md' ? markdown(text) : make('pre', {}, text);
+  return type === 'md' ? markdown(text) : plain(text);
 }
 
 /** Shows the map or the article, or neither. */
 function show(part) {
   frame.hidden = part !== frame;
   article.hidden = part !== article;
+  if (part === article) article.scrollIntoView();
 }
 
 // ── The sector on the page ──────────────────────────────────────────────────
 
 const roll = () => { settings.seed.value = Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(36)).join('-'); };
 
-async function generate() {
+const typing = on => { commands.typing.disabled = !on; };
+
+/** Makes the sector of the form. `kept` is where the visitor kept it before they came back. */
+async function generate(kept) {
   if (!program) return; // still loading, and this runs again at the end of that
-  const { preset, size = 0, seed } = Object.fromEntries(new FormData(settings));
-  history.replaceState(null, '', '#' + new URLSearchParams({ preset, size, seed }));
-  stop();
-  project = copy = null;
+  const { preset, size, seed } = Object.fromEntries(new FormData(settings));
+  history.replaceState(kept, '', '#' + new URLSearchParams({ preset, size, seed }));
+  end();
+  project = null;
+  copy = kept;
+  typing(false); // a command would take the place of this work
   $('result').hidden = true;
   status('Generating…');
   if (exists('/tmp')) program.disk_remove('/tmp');
@@ -133,26 +138,28 @@ async function generate() {
   for (const step of steps) {
     const { code, out, log } = await run(step);
     if (code) {
+      typing(true);
       show();
       return status(`Failed: ${log.trim().split('\n').pop() || out}`);
     }
   }
   project = place;
+  typing(true);
   const html = new TextDecoder().decode(program.disk_read(`${project}/out/sector.html`));
   // a new element each time: no extra Back step, and the browser frees the old map
   frame.replaceWith(frame = Object.assign(frame.cloneNode(), { srcdoc: html }));
   show(frame);
   $('result').hidden = false;
-  if (commands.ready.value) commands.line.value = commands.ready.value = ''; // it names the old sector
   status('Done.');
 }
 
 /** Copies the sector from `/tmp` to where this browser keeps files. */
 async function keepCopy() {
-  if (copy) return store(); // the first try may have failed
+  if (copy && exists(copy)) return store(); // the first try may have failed
   const to = free(project.replace('/tmp/', '/Projects/'));
   for (const [path, record] of program.disk_records()) if (path === project || path.startsWith(project + '/')) program.disk_put(to + path.slice(project.length), record, true);
   copy = to;
+  history.replaceState(copy, '');
   return keep();
 }
 
@@ -167,27 +174,40 @@ $('all').onclick = async () => {
   status('Drawing the pictures…');
   const { code, log } = await run(['generate', `--project=${project}`, '--allow-warnings', '--formats=json,markdown,png,svg,html']);
   if (code) return status(`Failed: ${log.trim().split('\n').pop()}`);
-  download(project, true);
+  download({ path: project, dir: true });
   status('Done.');
 };
-for (const name of ['sector.html', 'sector.json', 'sector.md']) $('result').append(make('button', { type: 'button', onclick: () => download(`${project}/out/${name}`) }, name));
+for (const name of ['sector.html', 'sector.json', 'sector.md']) $('result').append(make('button', { type: 'button', onclick: () => download({ path: `${project}/out/${name}` }) }, name));
 $('show-map').onclick = () => show(frame);
-$('stop').onclick = () => { stop(); if (!project) show(); status('Stopped.'); };
+$('stop').onclick = () => { if (!program) return; end(); typing(true); if (!project) show(); status('Stopped.'); };
 $('roll').onclick = () => { roll(); generate(); };
 settings.onsubmit = e => { e.preventDefault(); generate(); };
 commands.onsubmit = e => { e.preventDefault(); runLine(); };
-commands.ready.append(make('option', { value: '' }), ...Object.entries(READY).map(([group, lines]) =>
+commands.ready.append(make('option', { value: '' }, 'Choose…'), ...Object.entries(READY).map(([group, lines]) =>
   make('optgroup', { label: group }, ...Object.entries(lines).map(([name, line]) => make('option', { value: line }, name)))));
+// The arrow keys choose every entry on their way, so with the keyboard only Run starts it.
+let pointer = false;
+commands.ready.onpointerdown = () => { pointer = true; };
+commands.ready.onkeydown = () => { pointer = false; };
 commands.ready.onchange = () => {
-  if (!project && commands.ready.value.includes('$P')) return status('Generate a sector first.');
-  commands.line.value = commands.ready.value.replaceAll('$P', project);
-  if (commands.ready.value) runLine();
+  commands.line.value = commands.ready.value;
+  if (pointer && commands.line.value) runLine();
 };
 
-const link = new URLSearchParams(location.hash.slice(1));
-for (const name of ['preset', 'size', 'seed']) if (link.has(name)) settings[name].value = link.get(name);
+const link = new URLSearchParams(location.hash.slice(1)), unknown = [];
+for (const name of ['preset', 'size', 'seed']) if (link.has(name)) {
+  const field = settings[name], usual = field.value;
+  field.value = link.get(name);
+  if (field.value || !usual) continue;
+  field.value = usual;
+  unknown.push(name);
+}
 if (!settings.seed.value) roll();
 try {
   program = await load('sectorforge');
-  generate();
-} catch (e) { status(`The generator could not be loaded: ${e.message ?? e}. Check your connection, then reload the page.`); }
+} catch (e) {
+  $('note').textContent = '';
+  status(`The generator could not be loaded: ${e.message ?? e}. Check your connection, then reload the page.`);
+}
+await generate(history.state);
+if (program && unknown.length) status(`Done, but with the usual ${unknown.join(' and ')}, because the link names one that does not exist.`);

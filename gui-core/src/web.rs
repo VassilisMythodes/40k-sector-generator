@@ -64,6 +64,8 @@ pub fn start<A: eframe::App + 'static>(
 ) {
     let create: eframe::AppCreator<'static> = Box::new(move |cc| {
         crate::fonts::install(&cc.egui_ctx);
+        // Firefox counts one notch of the wheel as three lines. On the desktop it is 40 points.
+        cc.egui_ctx.options_mut(|o| o.line_scroll_speed = 40.0 / 3.0);
         CONTEXT.set(Some(cc.egui_ctx.clone()));
         Ok(Box::new(Page { app, status }))
     });
