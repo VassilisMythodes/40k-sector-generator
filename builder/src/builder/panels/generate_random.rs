@@ -5,7 +5,7 @@
 //! → derive → export pipeline to a background worker via
 //! [`crate::builder::random_run::RandomGenState`], so big grids (up to
 //! `80 × 80`) don't freeze the UI. While the worker runs, this same modal turns
-//! into a progress popup driven by the live [`RandomProgress`] snapshot.
+//! into a progress popup driven by the progress of that worker.
 //!
 //! The wizard owns the whole job lifecycle (there is no central job pump in
 //! `app.rs`): each frame [`show`] drains the worker, and on completion reopens
@@ -273,8 +273,7 @@ fn apply_result(state: &mut BuilderState, result: RandomJobResult) -> bool {
     true
 }
 
-/// Progress popup shown while the background generation worker runs. Reads the
-/// live [`sectorforge::random_sector::RandomProgress`] snapshot; returns `true`
+/// Progress popup shown while the background generation worker runs. Returns `true`
 /// (dismiss the modal) only when the user cancels — completion is handled by the
 /// host pump in `app.rs`.
 fn show_progress(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {

@@ -24,6 +24,8 @@ use sectorforge::search::{
 };
 use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
 
+use super::preview::PreviewJobResult;
+
 /// Result the search worker posts back over the channel.
 #[derive(Serialize, Deserialize)]
 pub enum SearchJobResult {
@@ -81,6 +83,9 @@ pub struct SearchState {
     pub outcome: Option<SearchOutcome>,
     /// In-flight job. `Some` between dispatch and result drain.
     pub job: Option<JobHandle<SearchJobResult>>,
+    /// §SR3 the sector of a found seed being generated, see
+    /// [`BuilderState::start_search_seed`](crate::builder::BuilderState::start_search_seed).
+    pub applying: Option<JobHandle<PreviewJobResult>>,
     /// Human-readable error from the most recent failed run.
     pub error: Option<String>,
     /// Bumped on every dispatch / cancel; stale worker results are dropped.

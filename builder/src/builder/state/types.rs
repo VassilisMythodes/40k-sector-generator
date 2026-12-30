@@ -57,6 +57,12 @@ pub enum ModalKind {
         baseline: String,
     },
     Message(String),
+    /// §SR3: the sector of a found seed is being generated. It replaces the working sector, so
+    /// the popup also keeps the user from editing until then.
+    ApplySeed {
+        seed: String,
+        commit: bool,
+    },
     /// §P5: an external file change was detected and the in-memory buffer is
     /// dirty. The user must decide whether to reload from disk (losing the
     /// in-memory edits) or keep the in-memory buffer (potentially overwriting

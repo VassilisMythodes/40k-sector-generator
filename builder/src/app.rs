@@ -1,6 +1,6 @@
 use crate::builder::panels::{
-    conflict_resolver, generate_random, generation, nav, new_project, open_project, shortcuts,
-    status,
+    conflict_resolver, generate_random, generation, nav, new_project, open_project, search,
+    shortcuts, status,
 };
 use crate::builder::{project_io, BuilderState, BuilderWorkspace, ModalKind};
 
@@ -235,6 +235,7 @@ impl BuilderApp {
             ModalKind::NewFromPreset { .. } => "New sector from a preset".into(),
             ModalKind::Message(_) => "Message".into(),
             ModalKind::ConflictResolver { .. } => "External change".into(),
+            ModalKind::ApplySeed { .. } => "Found seed".into(),
             ModalKind::ConfirmDeleteFaction { .. } => "Delete faction?".into(),
             // §FRIENDLY_PANEL_PASS transform #7: generic confirm for non-undoable
             // catalogue/config deletes — the window title is carried on the modal.
@@ -270,6 +271,9 @@ impl BuilderApp {
                 ModalKind::ConflictResolver { .. } => {
                     let state = self.workspace.active_mut();
                     let _ = conflict_resolver::show(ui, state);
+                }
+                ModalKind::ApplySeed { seed, commit } => {
+                    search::show_applying(ui, self.workspace.active_mut(), &seed, commit);
                 }
                 ModalKind::Message(message) => {
                     ui.label(message);

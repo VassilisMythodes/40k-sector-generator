@@ -2,17 +2,20 @@
 //! [`super::BuilderState`]. §G2..§G5 + §S5 + §W4 wiring.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::TryRecvError;
 
 use sectorforge::ids::{SystemId, WorldId};
 use sectorforge::invariants::check_sector;
 use sectorforge::sector_model::{GeneratedSystem, GeneratedWorld};
 use sectorforge::MutationError;
 use sectorforge::SectorError;
+use sectorforge_gui_core::jobs::start_job;
 
 use super::super::command::BuilderCommand;
 use super::super::errors::BuilderError;
 use super::super::index::BuilderIndex;
-use super::BuilderState;
+use super::super::preview::{PreviewJob, PreviewJobResult};
+use super::{BuilderState, ModalKind};
 
 impl BuilderState {
     /// §S5: drop a freshly generated system at `coord`. The new system is built
@@ -340,18 +343,14 @@ impl BuilderState {
         Ok(regenerated)
     }
 
-    /// §SR3: apply a seed found by the SEARCH tab. Pins `generation.seed` to
-    /// `seed`, runs a full synchronous regenerate via
-    /// [`sectorforge::generate_sector`], and replaces the working sector
-    /// with the result.
-    ///
-    /// `commit == true` is the "Apply" action — it marks the project dirty and
-    /// triggers auto-save. `commit == false` is the non-destructive "View on
-    /// map" action — the sector is swapped in so it renders, but the project is
-    /// left clean. Either way the index, derivation cache, and invariant report
-    /// are refreshed. A search-found seed describes a *fresh* sector, so pinned
-    /// systems are intentionally not preserved here (unlike §G4 apply-preview).
-    pub fn apply_search_seed(&mut self, seed: &str, commit: bool) -> Result<(), BuilderError> {
+    /// §SR3: generate the sector of `seed`, which the SEARCH tab found, and show
+    /// [`ModalKind::ApplySeed`] until [`Self::pump_search_seed`] has put it in place.
+    pub fn start_search_seed(
+        &mut self,
+        ctx: &egui::Context,
+        seed: &str,
+        commit: bool,
+    ) -> Result<(), BuilderError> {
         let mut input =
             self.synthesize_project_input()
                 .ok_or_else(|| BuilderError::ParseFailed {
@@ -359,11 +358,39 @@ impl BuilderState {
                     message: "worlds catalog not loaded".into(),
                 })?;
         input.config.generation.seed = seed.to_string();
-        let sector =
-            sectorforge::generate_sector(input).map_err(|e| BuilderError::ParseFailed {
-                file: "apply-search-seed".into(),
-                message: e.to_string(),
-            })?;
+        self.search.applying = Some(start_job(
+            "apply-search-seed",
+            0,
+            "Generating the sector…",
+            ctx,
+            PreviewJob { input },
+        ));
+        let seed = seed.to_string();
+        self.feedback.modal = Some(ModalKind::ApplySeed { seed, commit });
+        Ok(())
+    }
+
+    /// `None` while the sector of [`Self::start_search_seed`] is being generated. Then pins
+    /// `generation.seed` to `seed` and replaces the working sector.
+    ///
+    /// `commit == true` is the "Apply" action — it marks the project dirty and
+    /// triggers auto-save. `commit == false` is the non-destructive "View on
+    /// map" action — the sector is swapped in so it renders, but the project is
+    /// left clean. Either way the index, derivation cache, and invariant report
+    /// are refreshed. A search-found seed describes a *fresh* sector, so pinned
+    /// systems are intentionally not preserved here (unlike §G4 apply-preview).
+    pub fn pump_search_seed(&mut self, seed: &str, commit: bool) -> Option<Result<(), String>> {
+        let result = match self.search.applying.as_ref()?.receiver.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => PreviewJobResult::Failed("it was stopped".into()),
+            Ok(result) => result,
+        };
+        self.search.applying = None;
+        let sector = match result {
+            PreviewJobResult::Ready(sector) => sector,
+            PreviewJobResult::Cancelled => return Some(Err("it was stopped".into())),
+            PreviewJobResult::Failed(message) => return Some(Err(message)),
+        };
         self.config.generation.seed = seed.to_string();
         self.sector = sector.into();
         self.index = BuilderIndex::rebuild(&self.sector);
@@ -382,6 +409,6 @@ impl BuilderState {
             self.dirty = true;
             self.trigger_auto_save();
         }
-        Ok(())
+        Some(Ok(()))
     }
 }

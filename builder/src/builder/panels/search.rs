@@ -545,17 +545,32 @@ fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
     // Apply / view regenerate the working sector from the chosen seed. Apply
     // commits (dirty + auto-save) and jumps to MAP; View is a non-destructive
     // look that leaves the project clean.
-    if let Some(seed) = apply_seed {
-        match state.apply_search_seed(&seed, true) {
-            Ok(()) => state.active_tab = BuilderTab::Map,
-            Err(e) => state.search.error = Some(e.to_string()),
-        }
-    } else if let Some(seed) = view_seed {
-        match state.apply_search_seed(&seed, false) {
-            Ok(()) => state.active_tab = BuilderTab::Map,
-            Err(e) => state.search.error = Some(e.to_string()),
+    let commit = apply_seed.is_some();
+    if let Some(seed) = apply_seed.or(view_seed) {
+        if let Err(e) = state.start_search_seed(ui.ctx(), &seed, commit) {
+            state.search.error = Some(e.to_string());
         }
     }
+}
+
+/// The popup [`ModalKind::ApplySeed`](crate::builder::ModalKind::ApplySeed).
+pub fn show_applying(ui: &mut egui::Ui, state: &mut BuilderState, seed: &str, commit: bool) {
+    let progress = state.search.applying.as_ref().map_or(1.0, |j| j.progress());
+    ui.label(format!("Generating the sector of seed `{seed}`…"));
+    ui.add(egui::ProgressBar::new(progress).show_percentage());
+    if ui.button("Cancel").clicked() {
+        if let Some(job) = state.search.applying.take() {
+            job.cancel();
+        }
+        state.feedback.modal = None;
+    } else if let Some(result) = state.pump_search_seed(seed, commit) {
+        state.feedback.modal = None;
+        match result {
+            Ok(()) => state.active_tab = BuilderTab::Map,
+            Err(why) => state.search.error = Some(format!("seed `{seed}`: {why}")),
+        }
+    }
+    ui.ctx().request_repaint();
 }
 
 // ── Per-kind constraint widgets (§SR1) ───────────────────────────────────────

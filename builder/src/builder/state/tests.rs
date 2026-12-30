@@ -1737,7 +1737,7 @@ fn recompute_methods_mark_fresh_and_arm_validation() {
 //   `sector_mut` write, which broke undo (§R4). The guard below asserts a
 //   command was recorded AND that undo round-trips the world.
 //
-//   §P5 — a wholesale sector swap (`apply_preview`, `apply_search_seed`) must
+//   §P5 — a wholesale sector swap (`apply_preview`, `pump_search_seed`) must
 //   reset the undo history: clear `command_log`, rewind `command_cursor` to 0,
 //   and drop every `snapshot`. Otherwise the stale commands would replay
 //   against an unrelated document (phantom no-op reverts).
@@ -1876,15 +1876,15 @@ fn apply_preview_resets_undo_history() {
     assert!(s.snapshots.is_empty(), "apply_preview drops all snapshots");
 }
 
-/// REVIEW §P5 — `apply_search_seed` shares the same history-reset block as
+/// REVIEW §P5 — `pump_search_seed` shares the same history-reset block as
 /// `apply_preview` (clear log / rewind cursor / drop snapshots), executed
 /// *before* the `if commit` branch. It needs a loaded worlds catalog because it
-/// runs a full synchronous `generate_sector`; the single-row catalog above
+/// runs a full `generate_sector`; the single-row catalog above
 /// provides a non-empty pool. `commit = false` is the non-destructive "view on
 /// map" action — it avoids the auto-save trigger while still performing the swap
 /// and the reset.
 #[test]
-fn apply_search_seed_resets_undo_history() {
+fn applying_a_found_seed_resets_undo_history() {
     let mut s = BuilderState::new_blank("t", "T", "seed", 16, 16);
     s.data_catalogs.worlds = Some(single_row_worlds_catalog());
     // Run >= 1 real bus command and capture a snapshot so all three resets are
@@ -1898,20 +1898,20 @@ fn apply_search_seed_resets_undo_history() {
 
     // commit = false: swap the searched-seed sector in (so it renders) without
     // marking the project dirty / triggering auto-save.
-    s.apply_search_seed("review-p5-seed", false).unwrap();
+    let seed = "review-p5-seed";
+    s.start_search_seed(&egui::Context::default(), seed, false)
+        .unwrap();
+    while s.pump_search_seed(seed, false).transpose() == Ok(None) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(s.config.generation.seed, seed);
 
     assert!(
         s.command_log.is_empty(),
-        "apply_search_seed clears the command log"
+        "a found seed clears the command log"
     );
-    assert_eq!(
-        s.command_cursor, 0,
-        "apply_search_seed rewinds the cursor to 0"
-    );
-    assert!(
-        s.snapshots.is_empty(),
-        "apply_search_seed drops all snapshots"
-    );
+    assert_eq!(s.command_cursor, 0, "a found seed rewinds the cursor to 0");
+    assert!(s.snapshots.is_empty(), "a found seed drops all snapshots");
 }
 
 // ── #35: apply ∘ revert == identity for EVERY BuilderCommand variant ──────────

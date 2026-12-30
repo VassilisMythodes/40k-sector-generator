@@ -584,7 +584,7 @@ impl BuilderState {
     /// from the **session** config + the loaded data catalogs (NOT the live
     /// `state.config` — the wizard is editing its own working knobs), then calls
     /// [`sectorforge::generate_prefix`] with the session nonces, forwarding every
-    /// [`SectorProgress`] into the session progress cell. The result is drained
+    /// [`SectorProgress`] into the job's progress. The result is drained
     /// by [`Self::pump_prefix`] and stashed into `session.preview`.
     ///
     /// No-op when there is no active session. When no run can start, says why in
