@@ -55,6 +55,15 @@
   <article hidden></article>
 </main>
 <noscript>This page needs JavaScript.</noscript>
-<script type="module" src="index.js" onerror="document.getElementById('note').textContent = 'A part of this page could not be loaded. Check your connection, then reload the page.'"></script>
+<script type="module">
+  // Browsers keep a script for ten minutes. An old one may not fit to the others after an update.
+  try {
+    await Promise.all(['app.js', 'markdown.js', 'index.js'].map(async file => (await fetch(file, { cache: 'no-cache' })).blob()));
+    await import('./index.js');
+  } catch (e) {
+    document.getElementById('note').textContent = 'A part of this page could not be loaded. Check your connection, then reload the page.';
+    throw e;
+  }
+</script>
 </body>
 </html>

@@ -92,6 +92,8 @@ async function runLine() {
   show(article);
 }
 
+let picture; // its address, which keeps it in memory
+
 // A browser stands still for seconds when it breaks many megabytes into lines.
 const plain = text => make('pre', {}, text.length > 1e6 ? `${text.slice(0, 1e6)}\n… and ${(text.length - 1e6).toLocaleString()} more characters` : text);
 
@@ -99,7 +101,11 @@ const plain = text => make('pre', {}, text.length > 1e6 ? `${text.slice(0, 1e6)}
 function view(path) {
   const bytes = program.disk_read(path), type = path.split('.').pop();
   const image = { png: 'image/png', svg: 'image/svg+xml' }[type];
-  if (image) return make('img', { alt: path, src: URL.createObjectURL(new Blob([bytes], { type: image })) });
+  if (image) {
+    URL.revokeObjectURL(picture);
+    picture = URL.createObjectURL(new Blob([bytes], { type: image }));
+    return make('img', { alt: path, src: picture });
+  }
   const text = new TextDecoder().decode(bytes);
   if (type === 'html') return Object.assign(frame.cloneNode(), { srcdoc: text, hidden: false });
   return type === 'md' ? markdown(text) : plain(text);

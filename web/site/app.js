@@ -14,7 +14,7 @@ let included = {}; // presets and examples: path to text
 const kept = new Set(); // paths that this browser stores
 const unsent = new Map(); // changes that could not be stored yet
 let persistent = false; // whether the browser was asked not to delete the files by itself
-let warned = false; // whether the page shows a warning that ends when something is stored
+let warned = () => false; // whether storing the file at this path ends the warning on the page
 
 export const make = (tag, props, ...inside) => {
   const element = Object.assign(document.createElement(tag), props);
@@ -40,7 +40,7 @@ export async function load(name) {
   // The version keeps a new program from running with an old file that the browser still has.
   const address = file => `dist/${name}${file}?v=${site.version}`;
   // Jobs start later, maybe without a connection or after a new version was published.
-  const own = async path => URL.createObjectURL(await (await get(path)).blob());
+  const own = async path => URL.createObjectURL(await (await get(path, { cache: 'no-cache' })).blob());
   [helper, glue, engine] = await Promise.all([own('worker.js'), own(address('.js')), WebAssembly.compileStreaming(get(address('_bg.wasm')))]);
   program = await import(glue);
   await program.default({ module_or_path: engine });
@@ -53,7 +53,8 @@ export async function load(name) {
     receive(data);
     // The programs look for changed data files, but not for a changed sector.
     if (!shown || ![...data.keys()].some(path => path.endsWith('.json') && (path === shown || path.startsWith(shown + '/')))) return;
-    warned = true;
+    const outdated = shown;
+    warned = path => path.startsWith(outdated);
     note('Another tab changed or deleted the sector that is open here. Reload this page to see that, or save to keep the sector that you see.');
   };
   openButton.disabled = false;
@@ -81,7 +82,9 @@ export async function startApp(name) {
   try {
     await load(`sectorforge-${name}`);
     const args = [...new URLSearchParams(location.hash.slice(1))].map(([flag, value]) => `--${flag}=${value}`);
-    document.title = program.start(document.querySelector('canvas'), args);
+    const canvas = document.querySelector('canvas');
+    canvas.addEventListener('webglcontextlost', () => crashed('The browser took the graphics away from this page.'));
+    document.title = program.start(canvas, args);
   } catch (e) {
     note();
     const why = e instanceof WebAssembly.RuntimeError ? 'It may have run out of memory.' : OFFLINE;
@@ -102,11 +105,20 @@ const finished = work => new Promise((done, failed) => {
 });
 const reason = e => e.name === 'QuotaExceededError' ? 'this browser has no space left' : e.message || e.name;
 
+async function connect() {
+  const open = indexedDB.open(STORE, 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('files');
+  database = await finished(open);
+  // Some browsers do this to a page in the background, and all when the visitor clears the storage.
+  database.onclose = () => {
+    database = undefined;
+    for (const [path, record] of program.disk_records()) if (kept.has(path) && !unsent.has(path)) unsent.set(path, record);
+  };
+}
+
 async function stored() {
   try {
-    const open = indexedDB.open(STORE, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('files');
-    database = await finished(open);
+    await connect();
     const files = database.transaction('files').objectStore('files');
     const [paths, records] = await Promise.all([finished(files.getAllKeys()), finished(files.getAll())]);
     return paths.map((path, i) => [path, records[i]]);
@@ -126,13 +138,13 @@ export function keep() {
   }
   if (exported) handOver();
   if (!changes.size) return true;
-  others.postMessage(changes);
   for (const [path, record] of changes) {
     // What comes with the page is stored only while it is changed or deleted (`null`), so that it
     // follows new versions of the page.
     const needless = record ? !remember(path) : !(path in included);
     unsent.set(path, needless ? undefined : record);
   }
+  others.postMessage(changes);
   return store();
 }
 
@@ -157,7 +169,7 @@ const workAtRisk = () => [...unsent.keys()].some(path => !path.includes('/.'));
 export async function store() {
   const batch = [...unsent];
   try {
-    if (!database) throw Error('storage is switched off');
+    if (!database) await connect();
     if (!persistent && batch.some(([path]) => path.startsWith('/Projects/'))) {
       persistent = true; // only once, because some browsers ask the visitor
       navigator.storage?.persist?.().catch(() => {});
@@ -167,12 +179,14 @@ export async function store() {
       await write(batch.filter(([, record]) => !record));
       await write(batch.filter(([, record]) => record));
     });
-    if (warned) note();
-    warned = false;
+    if (batch.some(([path]) => warned(path))) {
+      note();
+      warned = () => false;
+    }
     return true;
   } catch (e) {
     if (!workAtRisk()) return false;
-    warned = true;
+    warned = () => true;
     note(`Your last changes are not stored (${reason(e)}). Download your work with Files before you close this page.`);
     return false;
   }
@@ -244,7 +258,7 @@ const page = {
   after_frame(now, project = '') {
     unsaved = now;
     // The address follows, so that a reload opens the same project again.
-    if (project && shown !== undefined && shown !== project) history.replaceState(null, '', '#' + new URLSearchParams({ project }));
+    if (shown !== undefined && shown !== project) history.replaceState(null, '', '#' + (project && new URLSearchParams({ project })));
     shown = project;
     queueMicrotask(keep);
   },
@@ -274,11 +288,13 @@ function crashed(why, heading = 'The program stopped') {
   if (down) return;
   down = true;
   unsaved = false;
-  const help = /WebGL/.test(why) ? 'Turn on hardware acceleration in the settings of your browser, or use another browser.' : 'Files that you saved are safe.';
+  const files = workAtRisk() ? [' ', make('button', { type: 'button', onclick: () => openFiles({}) }, 'Files')] : [];
+  const help = files.length ? 'Your last changes are not stored. Download them with Files before you leave.'
+    : /WebGL/.test(why) ? 'Turn on hardware acceleration in the settings of your browser, or use another browser.' : 'Files that you saved are safe.';
   const start = (label, hash) => make('button', { type: 'button', onclick: () => { location.hash = hash; location.reload(); } }, label);
   // Escape cannot be switched off, so the window comes back.
   const box = make('dialog', { onclose: () => box.showModal() }, make('h2', {}, heading), make('p', {}, String(why)), make('p', {}, help),
-    start('Start again', location.hash), ' ', ...(location.hash ? [start('Start with nothing open', '')] : []));
+    start('Start again', location.hash), ' ', ...(location.hash ? [start('Start with nothing open', '')] : []), ...files);
   document.body.append(box);
   box.showModal();
 }
@@ -295,9 +311,12 @@ window.addEventListener('hashchange', ({ oldURL }) => {
   leaving = true;
   location.reload();
 });
-// Keys that the programs use and the browser wants too.
-window.addEventListener('keydown', e => {
-  if (document.querySelector('canvas') && !document.querySelector('dialog[open]') && (e.ctrlKey || e.metaKey) && /^[aksyz]$/i.test(e.key)) e.preventDefault();
+for (const type of ['keydown', 'keyup']) window.addEventListener(type, e => {
+  if (!document.querySelector('canvas') || document.querySelector('dialog[open]') || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+  // On a Greek keyboard Ctrl+Z arrives as `ζ`. The desktop programs then go by the place of the key.
+  if (e.key > '\x7f' && e.code.startsWith('Key')) Object.defineProperty(e, 'key', { value: e.code[3].toLowerCase() });
+  // The browser wants these too.
+  if (/^[aksyz]$/i.test(e.key)) e.preventDefault();
 }, true);
 
 // ── The list of files ───────────────────────────────────────────────────────
@@ -309,7 +328,7 @@ const heading = make('h2', { id: 'files-heading' }), rows = make('ul'), more = m
 const filter = make('input', { type: 'search', placeholder: 'Filter', title: 'Filter', oninput: showFiles });
 const button = (label, onclick, path = '') => make('button', { type: 'button', ariaLabel: `${label} ${path}`, onclick }, label);
 const dialog = make('dialog', { id: 'files' }, heading,
-  make('p', {}, 'Your files are kept in this browser on this device, and nowhere else. A private window forgets them when it closes. Download what you do not want to lose.'),
+  make('p', {}, 'Your files are kept in this browser on this device, and nowhere else. A private window forgets them when it closes, and Safari after seven days without a visit. Download what you do not want to lose.'),
   make('p', {}, button('Add a folder…', () => pick({ webkitdirectory: true })), ' ', button('Add files or a .zip…', () => pick({})), ' ', filter, ' ', button('Close', () => dialog.close())),
   rows, more);
 dialog.setAttribute('aria-labelledby', heading.id);
