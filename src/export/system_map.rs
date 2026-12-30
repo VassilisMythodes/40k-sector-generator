@@ -50,7 +50,7 @@ pub fn write_system_maps(
     let systems_dir = output_dir.join("systems");
     fs::create_dir_all(&systems_dir).map_err(|e| SectorError::io(systems_dir.as_str(), e))?;
     for sys in &sector.systems {
-        let path = systems_dir.join(format!("{}.png", sys.id));
+        let path = systems_dir.join(format!("{}.png", super::file_stem(&sys.id)));
         let img = render_system(sys, &sector.factions, scale, opts.clone());
         save_png_fast(&img, &path)?;
     }

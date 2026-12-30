@@ -461,7 +461,8 @@ fn pack(bytes: &[u8]) -> io::Result<Packed> {
     })
 }
 
-/// Unpacks a `.zip` into the folder `into`. Nothing is written if any part of it is bad.
+/// Unpacks a `.zip` into the folder `into`, which takes the place of the only folder in the `.zip`
+/// if there is just one. Nothing is written if any part of it is bad.
 pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
     let broken = || bad_zip("this is not a complete .zip file");
     let part = |at: usize, len: usize| {
@@ -503,9 +504,8 @@ pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
         if name.split('/').any(|p| p == "..") {
             return Err(bad_zip("this .zip file points outside its own folder"));
         }
-        let path = key(Path::new(&format!("{into}/{name}")))?;
         if name.ends_with('/') {
-            files.push((path, None));
+            files.push((name, None));
             continue;
         }
         let start = start + 30 + u16_at(start + 26)? + u16_at(start + 28)?;
@@ -528,11 +528,18 @@ pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
         if read != len as u64 || check.crc().sum() != crc {
             return Err(bad_zip("this .zip file is damaged"));
         }
-        files.push((path, Some(packed)));
+        files.push((name, Some(packed)));
     }
+    let top = files.first().and_then(|(name, _)| name.find('/'));
+    let top = top.map_or("", |end| &files[0].0[..=end]);
+    let top = if files.iter().all(|(name, _)| name.starts_with(top)) {
+        top.len()
+    } else {
+        0
+    };
     let mut disk = disk();
-    for (path, file) in files {
-        disk.insert(&path, file)?;
+    for (name, file) in files {
+        disk.insert(&key(Path::new(&format!("{into}/{}", &name[top..])))?, file)?;
     }
     Ok(())
 }
@@ -627,10 +634,10 @@ mod tests {
         assert!(bytes.len() < 1000);
         unzip(&bytes, "/zip/copy").unwrap();
         assert_eq!(
-            read("/zip/copy/alpha/data/ü.toml").unwrap(),
+            read("/zip/copy/data/ü.toml").unwrap(),
             read("/zip/alpha/data/ü.toml").unwrap()
         );
-        assert!(metadata("/zip/copy/alpha/empty").unwrap().is_dir());
+        assert!(metadata("/zip/copy/empty").unwrap().is_dir());
 
         // Cut short or damaged at any byte, it must report an error or still be right.
         for at in 0..bytes.len() {

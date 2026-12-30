@@ -137,7 +137,7 @@ fn a_random_sector_job_arrives_unchanged() {
     assert!(serde_json::to_vec(&received).unwrap() == sent);
 }
 
-/// `web/site/worker.js` tells the jobs apart by name.
+/// `run_job` in `builder/src/page.rs` tells the jobs apart by name.
 #[test]
 fn every_job_has_its_own_name() {
     let names = [

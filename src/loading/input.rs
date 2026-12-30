@@ -70,6 +70,12 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
     let mut config: AppConfig = toml::from_str(&config_text)
         .map_err(|e| SectorError::config_parse(config_path.as_str(), e.to_string()))?;
 
+    // On a web page all projects lie side by side, and some come from strangers.
+    if cfg!(target_arch = "wasm32") {
+        check_inside(&config.inputs.world_data_dir)?;
+        check_inside(&config.outputs.directory)?;
+    }
+
     let mut digests: BTreeMap<String, String> = BTreeMap::new();
     digests.insert("sectorforge.toml".to_string(), blake3_of(&config_text));
 
@@ -237,22 +243,27 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
     })
 }
 
+/// Refuses a path that leaves the folder of its project.
+fn check_inside(rel: &str) -> Result<(), SectorError> {
+    use camino::Utf8Component::{CurDir, Normal};
+    // Not `is_absolute`: it is false for `/x` on Windows and in a browser.
+    let inside = |c| matches!(c, Normal(_) | CurDir);
+    if Utf8Path::new(rel).components().all(inside) {
+        return Ok(());
+    }
+    Err(SectorError::config_parse(
+        "input.rel",
+        format!("path escapes project root: {rel}"),
+    ))
+}
+
 fn read_relative(
     root: &Utf8Path,
     rel: &str,
     digests: &mut BTreeMap<String, String>,
 ) -> Result<String, SectorError> {
-    let rel_path = Utf8Path::new(rel);
-    use camino::Utf8Component::{CurDir, Normal};
-    // Not `is_absolute`: it is false for `/x` on Windows and in a browser.
-    let inside = |c| matches!(c, Normal(_) | CurDir);
-    if !rel_path.components().all(inside) {
-        return Err(SectorError::config_parse(
-            "input.rel",
-            format!("path escapes project root: {rel}"),
-        ));
-    }
-    let abs = root.join(rel_path);
+    check_inside(rel)?;
+    let abs = root.join(rel);
     let text = fs::read_to_string(&abs).map_err(|e| SectorError::io(abs.as_str(), e))?;
     digests.insert(rel.to_string(), blake3_of(&text));
     Ok(text)

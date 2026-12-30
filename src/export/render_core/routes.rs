@@ -17,6 +17,7 @@ use image::Rgba;
 
 use super::canvas::Canvas;
 use super::colors::{dim, route_thickness_f32, stability_color};
+use super::geom::length;
 use super::options::RenderOptions;
 use crate::sector_model::{GeneratedRoute, GeneratedSector, RoutePattern};
 
@@ -73,7 +74,7 @@ pub(crate) fn shorten_to_star(
 ) -> Option<((f32, f32), (f32, f32))> {
     let dx = b.0 - a.0;
     let dy = b.1 - a.1;
-    let len = dx.hypot(dy);
+    let len = length(dx, dy);
     if len <= star_r * 2.0 {
         return None;
     }
@@ -103,7 +104,7 @@ impl RouteGeom {
     fn new(x0: f32, y0: f32, x1: f32, y1: f32, thickness: f32) -> Option<Self> {
         let dx = x1 - x0;
         let dy = y1 - y0;
-        let total = dx.hypot(dy);
+        let total = length(dx, dy);
         if total <= 0.0 {
             return None;
         }

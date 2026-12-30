@@ -284,7 +284,7 @@ fn write_per_system_json_files(
     fs::create_dir_all(&systems_dir).map_err(|e| SectorError::io(systems_dir.as_str(), e))?;
     let total = sector.systems.len();
     for (i, sys) in sector.systems.iter().enumerate() {
-        let path = systems_dir.join(format!("{}.json", sys.id));
+        let path = systems_dir.join(format!("{}.json", file_stem(&sys.id)));
         let text = format
             .render(sys)
             .map_err(|e| SectorError::export(path.as_str(), e.to_string()))?;
@@ -303,7 +303,7 @@ fn remove_per_system_json_files(
 ) -> Result<(), SectorError> {
     let systems_dir = output_dir.join("systems");
     for sys in &sector.systems {
-        let path = systems_dir.join(format!("{}.json", sys.id));
+        let path = systems_dir.join(format!("{}.json", file_stem(&sys.id)));
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -378,7 +378,13 @@ pub fn export_bundle_with_progress(
     Ok(())
 }
 
-fn sanitize_dir_name(name: &str) -> String {
+/// `id` in a file name. The id of someone else's file must not lead out of the folder.
+pub fn file_stem(id: &str) -> String {
+    id.replace(['/', '\\', ':'], "_")
+}
+
+/// `name` as the name of a folder.
+pub fn sanitize_dir_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| {
