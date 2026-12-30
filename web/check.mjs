@@ -1,6 +1,6 @@
 // node web/check.mjs [path of Chrome]
 // Opens the three pages (web/build.mjs) in Chrome without a window, and fails unless they start,
-// make a sector, hand it from one to the other, run a job and draw.
+// make a sector, hand it from one to the other, run a job, keep its files and draw.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -68,6 +68,10 @@ try {
     await new Promise(done => work('run_job', ['builder-random', new TextEncoder().encode(${JSON.stringify(JSON.stringify(job))})], ({ output, error }) => { if (output || error) done(error ?? new TextDecoder().decode(output)); }))`);
   if (!answer.includes('"dest":"/Projects/check"')) throw Error(`the job of the builder answered ${answer}`);
   console.log('Builder: runs a job');
+
+  await send('Page.navigate', { url: `${page}viewer.html#project=/Projects/check` });
+  await program('Viewer', 'sectorforge — random-check');
+  console.log('Viewer: finds the project that the Builder stored');
   if (errors.length) throw Error(`errors in the console:\n${errors.join('\n')}`);
 } catch (e) { failed = e; }
 chrome.kill();
