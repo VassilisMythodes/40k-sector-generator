@@ -1,44 +1,51 @@
 name: pages
+# A pull request builds and checks the page. A push to main also publishes it.
 on:
   push:
     branches: [main]
+  pull_request:
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency: pages
+concurrency: pages-${{ github.ref }}
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.94
         with:
           targets: wasm32-unknown-unknown
+          components: clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Finds calls that compile for a browser but fail there (web/clippy.toml).
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p sectorforge -p sectorforge-builder -p sectorforge-viewer --lib --bins -- -D warnings
+        env:
+          CLIPPY_CONF_DIR: web
       # The tool must have the same version as the wasm-bindgen library in Cargo.lock.
       - run: cargo install wasm-bindgen-cli --locked --version "$(cargo pkgid wasm-bindgen | sed 's/.*@//')"
-      - run: cargo build --locked --release -p sectorforge-web --target wasm32-unknown-unknown
-      - run: wasm-bindgen --target web --out-dir web/site/dist target/wasm32-unknown-unknown/release/sectorforge_web.wasm
-      # The same seed must give the same sector on the desktop and on the page.
+      # `quick` compiles faster, but its files are bigger and its programs slower.
+      - run: node web/build.mjs ${{ github.event_name == 'push' && 'release' || 'quick' }}
+      # Every command must write the same files on the desktop and on the page.
       - run: |
-          cargo run --locked --profile quick --bin sectorforge -- random --baseline m42-classic --width 16 --seed ci --out "$RUNNER_TEMP/parity" --formats json
-          node web/parity.mjs m42-classic 16 ci "$RUNNER_TEMP/parity/out/sector.json"
-      # The libraries' licences ask for their text to travel with the program.
-      - run: |
-          cargo tree --locked -p sectorforge-web --target wasm32-unknown-unknown -e normal --prefix none --no-dedupe -f '{p} {l}' | grep -v '^sectorforge' | sort -u |
-          while read -r name version licence; do
-            printf '\n=== %s %s %s\n' "$name" "$version" "$licence"
-            cat ~/.cargo/registry/src/*/"$name-${version#v}"/{LICEN[CS]E,COPYING,NOTICE}* 2>/dev/null || true
-          done > web/site/dist/licences.txt
-          python3 -c 'import html, re, sys; print(html.unescape(re.sub("<[^>]*>", "", sys.stdin.read())))' < "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" >> web/site/dist/licences.txt
-      - uses: actions/upload-pages-artifact@v3
+          cargo build --locked --profile quick --bin sectorforge
+          node web/parity.mjs target/quick/sectorforge
+      # The three pages must start, draw and run a job in a real browser.
+      - run: node web/check.mjs
+      - if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: web/site
   # A separate job, because the upload is sometimes not listed yet right after it is made.
   deploy:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment: github-pages
     steps:
       - uses: actions/deploy-pages@v5

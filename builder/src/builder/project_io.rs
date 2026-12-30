@@ -739,11 +739,10 @@ pub(crate) fn atomic_write(target: &Utf8Path, bytes: &[u8]) -> std::io::Result<(
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "target has no file name")
     })?;
     // A web page has no process id to ask for, and asking stops the program.
-    let pid = if cfg!(target_arch = "wasm32") {
-        0
-    } else {
-        std::process::id()
-    };
+    #[cfg(target_arch = "wasm32")]
+    let pid = 0;
+    #[cfg(not(target_arch = "wasm32"))]
+    let pid = std::process::id();
     let tmp = parent.join(format!(".{file_name}.tmp.{pid}"));
     {
         fs::write(Path::new(tmp.as_str()), bytes)?;

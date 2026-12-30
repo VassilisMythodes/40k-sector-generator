@@ -292,11 +292,10 @@ pub fn mint_seed() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     // `process::id` panics in a browser, where every page is its own program anyway.
-    let pid = if cfg!(target_arch = "wasm32") {
-        0
-    } else {
-        u128::from(std::process::id())
-    };
+    #[cfg(target_arch = "wasm32")]
+    let pid = 0u128;
+    #[cfg(not(target_arch = "wasm32"))]
+    let pid = u128::from(std::process::id());
     let counter = SEED_COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"sectorforge:random-seed-mint:");

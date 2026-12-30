@@ -154,7 +154,8 @@ mod platform {
 
     fn ask(title: &str, suggested: &Utf8Path) -> Option<Utf8PathBuf> {
         let typed = ask_path(title, suggested.as_str())?;
-        let path = Utf8Path::new(PROJECTS).join(typed.trim());
+        let name = Some(typed.trim()).filter(|name| !name.is_empty())?;
+        let path = Utf8Path::new(PROJECTS).join(name);
         let free = !sectorforge::fs::exists(&path);
         (free || confirm(&format!("{path} already exists. Overwrite it?"))).then_some(path)
     }
