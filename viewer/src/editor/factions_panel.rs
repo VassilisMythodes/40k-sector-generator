@@ -130,6 +130,23 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
         }
     });
 
+    // What is typed or clicked goes to a place in the list, so a new name or kind moves its
+    // faction only when the keyboard and the mouse are at rest.
+    let order = ui.id().with("order");
+    let busy = ui.memory(|m| m.focused().is_some())
+        || ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+    let asked = egui::Id::new((
+        sort_mode.label(),
+        &state.faction_filter_kind,
+        &state.faction_filter_disposition,
+        pinned.len(),
+        sector.factions.len(),
+    ));
+    match ui.data(|d| d.get_temp::<(egui::Id, Vec<usize>)>(order)) {
+        Some((before, list)) if busy && before == asked => visible = list,
+        _ => ui.data_mut(|d| d.insert_temp(order, (asked, visible.clone()))),
+    }
+
     if visible.is_empty() && !sector.factions.is_empty() {
         dim(ui, "(no factions match current filters)");
     }
@@ -385,6 +402,35 @@ mod tests {
         assert_eq!(after(&[s.clone(), save]), is(["orks", "or"], false));
         assert_eq!(after(&[s, key(Key::Escape)]), is(["ork", "or"], false));
         assert_eq!(after(&[key(Key::Backspace), tab]), is(["ork", "or"], true));
+    }
+
+    /// Each letter can change the order of the list, or take the faction out of the filter.
+    #[test]
+    fn the_keyboard_stays_in_its_faction() {
+        let mut sector = sectorforge::sector_model::empty_sector("t", "T", "s", 8, 8);
+        sector.factions = ["a", "ab"].map(|id| empty_faction(&id.into())).to_vec();
+        let coord = sectorforge::sector_model::HexCoord { q: 0, r: 0 };
+        sector.add_system(coord, "S").unwrap();
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        state.faction_sort = FactionSort::NameAsc;
+        state.faction_filter_kind = Some("imperial".into());
+        // The filters, "clear", "x", the star and the id come before the name.
+        let mut keys = vec![key(Key::Tab); 8];
+        keys.extend(["c", "d"].map(|t| Event::Text(t.into())));
+        keys.push(key(Key::Tab));
+        keys.extend(["x", "y"].map(|t| Event::Text(t.into())));
+        // After the kind comes the disposition, and then "+ ADD SYSTEM".
+        keys.extend([Key::Tab, Key::Tab, Key::Space].map(key));
+        feed(&keys, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show_factions(ui, &mut state));
+        });
+        let all = state.sector.unwrap().factions;
+        let all = all
+            .iter()
+            .map(|f| (&*f.name, f.kind.as_slug(), f.system_presence.len()));
+        let all: Vec<_> = all.collect();
+        assert_eq!(all, [("acd", "imperialxy", 1), ("ab", "imperial", 0)]);
     }
 
     #[test]
