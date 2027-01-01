@@ -1,14 +1,56 @@
+use std::sync::mpsc::TryRecvError;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use serde::{Deserialize, Serialize};
 
-use sectorforge::fs;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::subsectors::{build_subsectors, SubsectorConfig};
+use sectorforge::{fs, SectorError};
 use sectorforge_gui_core::dialogs;
 
-use super::App;
+use super::{App, View};
 use crate::data_editor::DataEditor;
+use crate::jobs::{self, FromJobPanic, Job, JobContext};
+
+/// Makes the sector of a project that has none yet, and saves it there.
+#[derive(Serialize, Deserialize)]
+pub struct GenerateJob {
+    project: Utf8PathBuf,
+}
+
+/// The file with the new sector, or why there is none.
+#[derive(Serialize, Deserialize)]
+pub struct GenerateJobResult(Result<Utf8PathBuf, String>);
+
+impl FromJobPanic for GenerateJobResult {
+    fn from_job_panic(message: String) -> Option<Self> {
+        Some(Self(Err(message)))
+    }
+}
+
+impl Job for GenerateJob {
+    const NAME: &'static str = "viewer-generate";
+    type Output = GenerateJobResult;
+
+    fn run(self, job_ctx: &JobContext) -> GenerateJobResult {
+        GenerateJobResult(self.generate(job_ctx).map_err(|e| e.to_string()))
+    }
+}
+
+impl GenerateJob {
+    fn generate(&self, job_ctx: &JobContext) -> Result<Utf8PathBuf, SectorError> {
+        let input = sectorforge::load_project(&self.project)?;
+        let cancelled = || job_ctx.is_cancelled();
+        let sector =
+            sectorforge::generate_sector_with_progress_and_cancel(input, |_| {}, cancelled)?;
+        let out = self.project.join("out");
+        fs::create_dir_all(&out).map_err(|e| SectorError::io(out.as_str(), e))?;
+        let file = out.join("sector.json");
+        sectorforge::write_sector_json(&file, &sector)?;
+        Ok(file)
+    }
+}
 
 impl App {
     /// TF-E-2: build the display subsectors for a sector, surfacing any
@@ -45,14 +87,21 @@ impl App {
         }
     }
 
-    /// Opens another sector and drops what belongs to the one before it.
+    /// Opens another sector and drops what belongs to the one before it. Returns false when the
+    /// user keeps that one because of its unsaved changes.
     pub(super) fn set_loaded_sector(
         &mut self,
         sector: GeneratedSector,
         source_path: Option<String>,
-    ) {
+    ) -> bool {
+        let question = "Open something else? Your unsaved changes will be lost.";
+        if self.has_unsaved_changes() && !(self.editor.confirm)(question) {
+            return false;
+        }
         self.export_status.clear();
-        self.history_snapshots.clear();
+        if source_path.is_none() || source_path != self.editor.loaded_from {
+            self.history_snapshots.clear();
+        }
 
         // The project of a sector in an "out/" folder
         let folder = source_path.as_deref().map(Utf8Path::new);
@@ -67,6 +116,7 @@ impl App {
         }
 
         self.replace_sector(sector, source_path);
+        true
     }
 
     /// Shows `sector` in place of the open one.
@@ -84,6 +134,7 @@ impl App {
         self.sector_selected = None;
         self.sector_selected_route = None;
         self.sector_selected_subsector = None;
+        self.sector_selected_region = None;
         self.editor.tool = crate::editor::state::SectorEditTool::Select;
         self.pending_route_start = None;
         self.history_selected_event = None;
@@ -103,6 +154,10 @@ impl App {
     }
 
     pub(super) fn revert_to_snapshot(&mut self, index: usize) {
+        let question = "Go back to this snapshot? Your unsaved changes will be lost.";
+        if self.editor.dirty && !(self.editor.confirm)(question) {
+            return;
+        }
         let (_, sector) = self.history_snapshots[index].clone();
         self.replace_sector(sector, self.editor.loaded_from.clone());
         self.editor.mark_dirty();
@@ -133,37 +188,63 @@ impl App {
         }
     }
 
-    pub(super) fn load_project_path(&mut self, path: Utf8PathBuf) {
-        // Try load project input
-        match sectorforge::input::load_project(&path) {
-            Ok(input) => {
-                // Check if sector.json exists
-                let sector_path = path.join("out").join("sector.json");
-                if fs::exists(&sector_path) {
-                    match sectorforge::load_sector_json(&sector_path) {
-                        Ok(sector) => {
-                            self.set_loaded_sector(sector, Some(sector_path.to_string()));
-                        }
-                        Err(e) => {
-                            self.export_status = format!("project load failed: {e}");
-                        }
-                    }
-                } else {
-                    // Try to generate it
-                    match sectorforge::generate_sector(input) {
-                        Ok(sector) => {
-                            self.set_loaded_sector(sector, Some(sector_path.to_string()));
-                            self.write_sector_to_path(&sector_path);
-                        }
-                        Err(e) => {
-                            self.export_status = format!("generation failed: {e}");
-                        }
-                    }
+    pub(super) fn open_sector(&mut self, path: Utf8PathBuf) {
+        match sectorforge::load_sector_json(&path) {
+            Ok(sector) => {
+                let opened = self.set_loaded_sector(sector, Some(path.into_string()));
+                // SEGMENTUM does not show it.
+                if opened && matches!(self.view, View::Segmentum) {
+                    self.view = View::Sector;
                 }
             }
-            Err(e) => {
-                self.export_status = format!("failed to load project config: {e}");
-            }
+            Err(e) => self.export_status = format!("load failed: {e}"),
+        }
+    }
+
+    /// Opens the sector of `project`. If there is none yet, [`GenerateJob`] makes it first.
+    pub(super) fn load_project_path(&mut self, ctx: &egui::Context, project: Utf8PathBuf) {
+        let file = project.join("out").join("sector.json");
+        if fs::exists(&file) {
+            return self.open_sector(file);
+        }
+        let description = format!("making the sector of {project}");
+        let revision = self.editor.revision;
+        let job = GenerateJob { project };
+        let job = jobs::start_job("generate", revision, &description, ctx, job);
+        self.generate_job = Some(job);
+    }
+
+    /// Opens what [`GenerateJob`] made, unless the user has gone on with something else.
+    pub(super) fn handle_generate_job(&mut self) {
+        let Some(job) = &self.generate_job else {
+            return;
+        };
+        let made = match job.receiver.try_recv() {
+            Ok(GenerateJobResult(made)) => made,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("it was stopped".into()),
+        };
+        let waiting = job.revision == self.editor.revision && !self.has_unsaved_changes();
+        self.generate_job = None;
+        match made {
+            Ok(file) if waiting => self.open_sector(file),
+            Ok(file) => self.export_status = format!("{file} is ready. Choose OPEN to see it."),
+            Err(e) => self.export_status = format!("making the sector failed: {e}"),
+        }
+    }
+
+    /// The running [`GenerateJob`] in the top bar.
+    pub(super) fn show_generate_job(&mut self, ui: &mut egui::Ui) {
+        let Some(job) = &self.generate_job else {
+            return;
+        };
+        ui.spinner();
+        ui.label(&job.description);
+        if ui.button("CANCEL").clicked() {
+            job.cancel();
+            self.generate_job = None;
+            self.export_status =
+                "stopped: the new project has no sector yet, the Builder can make one".into();
         }
     }
 
@@ -225,7 +306,72 @@ fn panic_msg(payload: &(dyn std::any::Any + Send)) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::panic_msg;
+    use super::*;
+    use sectorforge::sector_model::empty_sector;
+
+    /// A web worker receives the job as JSON.
+    #[test]
+    fn a_new_project_gets_its_sector_from_a_worker() {
+        let presets = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../presets");
+        let tmp = tempfile::tempdir().unwrap();
+        let project = Utf8Path::from_path(tmp.path()).unwrap().join("new");
+        let seed = Some("s1");
+        sectorforge::presets::scaffold(&presets, "m42-classic", &project, seed).unwrap();
+        let work = || {
+            let job = serde_json::to_vec(&GenerateJob {
+                project: project.clone(),
+            });
+            let made = jobs::run_received_job::<GenerateJob>(&job.unwrap());
+            serde_json::from_slice::<GenerateJobResult>(&made)
+                .unwrap()
+                .0
+        };
+        let file = work().unwrap();
+        assert_eq!(file, project.join("out/sector.json"));
+        assert_eq!(&*sectorforge::load_sector_json(&file).unwrap().seed, "s1");
+
+        std::fs::remove_file(project.join("sectorforge.toml")).unwrap();
+        assert!(work().unwrap_err().contains("sectorforge.toml"));
+    }
+
+    #[test]
+    fn a_new_project_never_replaces_what_the_user_opened_or_changed_since() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = Utf8Path::from_path(tmp.path()).unwrap().join("sector.json");
+        sectorforge::write_sector_json(&file, &empty_sector("new", "New", "s", 8, 8)).unwrap();
+        let shown_after = |meanwhile: fn(&mut App)| {
+            let mut app = App::new(empty_sector("old", "Old", "s", 8, 8));
+            app.view = View::Segmentum;
+            let (sender, receiver) = std::sync::mpsc::channel();
+            app.generate_job = Some(jobs::JobHandle {
+                id: String::new(),
+                revision: app.editor.revision,
+                description: String::new(),
+                progress: Arc::default(),
+                status: Arc::default(),
+                cancelled: Arc::default(),
+                receiver,
+            });
+            app.handle_generate_job();
+            assert!(app.generate_job.is_some(), "it still runs");
+            meanwhile(&mut app);
+            sender.send(GenerateJobResult(Ok(file.clone()))).unwrap();
+            app.handle_generate_job();
+            assert!(app.generate_job.is_none());
+            let id = app.editor.sector.unwrap().id;
+            let opened = matches!(app.view, View::Sector);
+            assert_eq!(opened, &*id == "new");
+            assert_eq!(app.export_status.contains("is ready"), !opened);
+            id.to_string()
+        };
+        assert_eq!(shown_after(|_| {}), "new");
+        assert_eq!(shown_after(|app| app.editor.mark_dirty()), "old");
+        assert_eq!(shown_after(|app| app.data_editor.dirty = true), "old");
+        let open_other = |app: &mut App| {
+            app.set_loaded_sector(empty_sector("other", "Other", "s", 8, 8), None);
+        };
+        assert_eq!(shown_after(open_other), "other");
+    }
 
     // G6: the viewer save path's testable core. Encode refreshes manifest
     // counts then pretty-prints; assert it round-trips through serde and that

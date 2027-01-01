@@ -28,7 +28,7 @@ impl ExportJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for ExportJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self(format!("export panicked: {message}")))
+        Some(Self(format!("export failed: {message}")))
     }
 }
 

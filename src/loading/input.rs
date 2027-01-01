@@ -244,7 +244,7 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
 }
 
 /// Refuses a path in `file` that leaves the folder of its project.
-pub(crate) fn check_inside(file: &str, rel: &str) -> Result<(), SectorError> {
+pub fn check_inside(file: &str, rel: &str) -> Result<(), SectorError> {
     use camino::Utf8Component::{CurDir, Normal};
     // Not `is_absolute`: it is false for `/x` on Windows and in a browser.
     let inside = |c| matches!(c, Normal(_) | CurDir);

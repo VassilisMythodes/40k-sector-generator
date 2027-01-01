@@ -74,11 +74,13 @@ impl App {
             self.export_status = format!("segmentum child '{}' not found", child_id);
             return false;
         };
+        let path = child.sector_path.as_str();
+        // The child that is open keeps its unsaved changes and its snapshots.
+        let open = self.editor.loaded_from.as_deref() == Some(path);
+        if !open && !self.set_loaded_sector(child.sector.clone(), Some(path.into())) {
+            return false;
+        }
         self.segmentum_active_child = Some(child_id.into());
-        self.set_loaded_sector(
-            child.sector.clone(),
-            Some(child.sector_path.as_str().to_string()),
-        );
         true
     }
 
@@ -123,10 +125,8 @@ mod tests {
     use sectorforge::sector_model::{empty_sector, HexCoord, SystemKind};
     use serde_json::json;
 
-    #[test]
-    fn a_child_opens_as_it_was_saved_last() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+    /// An open segmentum in `dir` with the children `a` and `b`.
+    fn app_with_segmentum(dir: &Utf8Path) -> App {
         let child = |id: &str| {
             let folder = dir.join("children").join(id);
             std::fs::create_dir_all(&folder).unwrap();
@@ -151,7 +151,38 @@ mod tests {
         });
         let file = dir.join("segmentum.json");
         std::fs::write(&file, segmentum.to_string()).unwrap();
-        let mut app = App::new_segmentum(load_segmentum_bundle(&file).unwrap());
+        App::new_segmentum(load_segmentum_bundle(&file).unwrap())
+    }
+
+    #[test]
+    fn unsaved_changes_of_a_child_go_only_when_the_user_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_segmentum(Utf8Path::from_path(tmp.path()).unwrap());
+        assert!(app.set_active_segmentum_child("a"));
+        let before = app.editor.sector.clone().unwrap();
+        app.history_snapshots.push(("1".into(), before));
+        app.editor.sector.as_mut().unwrap().title = "Changed".into();
+        app.editor.mark_dirty();
+
+        app.editor.confirm = |_| false;
+        for (child, opens) in [("a", true), ("b", false)] {
+            assert_eq!(app.set_active_segmentum_child(child), opens);
+            assert_eq!(&*app.editor.sector.as_ref().unwrap().title, "Changed");
+            assert!(app.editor.dirty);
+            assert_eq!(app.history_snapshots.len(), 1);
+            assert_eq!(app.segmentum_active_child.as_deref(), Some("a"));
+        }
+
+        app.editor.confirm = |_| true;
+        assert!(app.set_active_segmentum_child("b"));
+        assert_eq!(&*app.editor.sector.as_ref().unwrap().title, "b");
+        assert!(app.history_snapshots.is_empty());
+    }
+
+    #[test]
+    fn a_child_opens_as_it_was_saved_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_segmentum(Utf8Path::from_path(tmp.path()).unwrap());
 
         for (systems, auto_save) in [(1, false), (2, true)] {
             assert!(app.set_active_segmentum_child("b"));
@@ -163,6 +194,9 @@ mod tests {
             };
             let added = sector.add_system_full(coord, "New", SystemKind::Star, None);
             added.unwrap();
+            let size = 8 + systems as u32;
+            (sector.width, sector.height) = (size, size);
+            (sector.id, sector.seed) = ("new-id".into(), "new-seed".into());
             app.editor.mark_dirty();
             if auto_save {
                 app.editor.auto_save = true;
@@ -172,7 +206,10 @@ mod tests {
             }
             let bundle = app.segmentum.as_ref().unwrap();
             assert_eq!(bundle.child("b").unwrap().sector.systems.len(), systems);
-            assert_eq!(bundle.child_meta("b").unwrap().system_count, systems);
+            let shown = bundle.child_meta("b").unwrap();
+            assert_eq!(shown.system_count, systems);
+            assert_eq!((shown.width, shown.height), (size, size));
+            assert_eq!((&*shown.sector_id, &*shown.seed), ("new-id", "new-seed"));
             assert_eq!(bundle.segmentum.manifest.system_count, systems);
         }
     }

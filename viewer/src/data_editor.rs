@@ -42,6 +42,12 @@ impl DataEditor {
         let cfg_path = project_dir.join("sectorforge.toml");
         let cfg_text = fs::read_to_string(&cfg_path)?;
         let data_rel = extract_world_data_dir(&cfg_text)?;
+        // On a web page all projects lie side by side, and some come from strangers.
+        if cfg!(any(target_arch = "wasm32", test)) {
+            let outside = format!("world_data_dir must stay inside the project: {data_rel}");
+            sectorforge::input::check_inside("sectorforge.toml", &data_rel)
+                .map_err(|_| DataEditorError::Config(outside))?;
+        }
         let data_dir = project_dir.join(&data_rel);
         let toml_path = data_dir.join(WORLDS_TOML_FILENAME);
 
@@ -340,6 +346,23 @@ mod tests {
             .as_ref()
             .unwrap()
             .ends_with("data/worlds/worlds.toml"));
+    }
+
+    /// A project of someone else must not reach the projects beside it.
+    #[test]
+    fn a_data_folder_outside_the_project_is_refused() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (own, other) = (scratch.path().join("own"), scratch.path().join("other"));
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        write_minimal_project(&other);
+        for rel in ["..", "../other/data/worlds", "data/../../other/data/worlds"] {
+            let config = format!("[inputs]\nworld_data_dir = \"{rel}\"\n");
+            fs::write(own.join("sectorforge.toml"), config).unwrap();
+            let mut ed = DataEditor::default();
+            assert!(ed.load_from_project(&own).is_err(), "{rel}");
+            assert_eq!(ed.worlds_toml_path, None);
+        }
     }
 
     // Gap 223: mutate → save → reload persists the change; save clears dirty.

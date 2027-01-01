@@ -177,6 +177,7 @@ pub(crate) fn draw_top_bar(app: &mut App, ctx: &egui::Context) {
                 {
                     app.cancel_export_job();
                 }
+                app.show_generate_job(ui);
 
                 if !app.export_status.is_empty() {
                     ui.label(RichText::new(&app.export_status).color(palette::warning()));

@@ -61,7 +61,7 @@ pub fn export_folder_button(
 #[cfg(not(target_arch = "wasm32"))]
 mod platform {
     use super::{Filter, Utf8Path, Utf8PathBuf};
-    use rfd::{FileDialog, MessageDialog};
+    use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 
     fn utf8(picked: Option<std::path::PathBuf>) -> Option<Utf8PathBuf> {
         let path = Utf8PathBuf::from_path_buf(picked?);
@@ -83,6 +83,17 @@ mod platform {
             Some(dir) => dialog.set_directory(dir),
             None => dialog,
         }
+    }
+
+    /// Asks a question that OK answers with yes.
+    pub fn confirm(question: &str) -> bool {
+        let answer = MessageDialog::new()
+            .set_level(MessageLevel::Warning)
+            .set_title("Please confirm")
+            .set_description(question)
+            .set_buttons(MessageButtons::OkCancel)
+            .show();
+        answer == MessageDialogResult::Ok
     }
 
     /// A folder to write an export into.

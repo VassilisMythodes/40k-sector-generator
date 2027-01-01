@@ -78,11 +78,14 @@ impl SegmentumBundle {
         }
     }
 
-    /// The figures of the children, which can change after the segmentum was composed.
+    /// What the children say about themselves, which can change after the segmentum was composed.
     fn count(&mut self) {
         let total = &mut self.segmentum.manifest;
         (total.system_count, total.world_count, total.route_count) = (0, 0, 0);
         for (child, loaded) in self.segmentum.children.iter_mut().zip(&self.children) {
+            child.sector_id = loaded.sector.id.to_string();
+            child.seed = loaded.sector.seed.to_string();
+            (child.width, child.height) = (loaded.sector.width, loaded.sector.height);
             child.system_count = loaded.sector.systems.len();
             child.world_count = loaded.sector.all_worlds().count();
             child.route_count = loaded.sector.routes.len();

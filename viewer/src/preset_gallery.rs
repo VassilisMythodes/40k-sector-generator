@@ -1,8 +1,8 @@
 //! "New from preset" gallery (§9 NEW.md). A modal-ish window that lists every
 //! preset under `presets/` and lets the user scaffold a new project directory
 //! from one. Selecting a preset triggers the same `presets::scaffold` call as
-//! the CLI `new` command. The GUI does NOT auto-load the new project — it
-//! prints the next-step CLI invocation in a status line.
+//! the CLI `new` command. The new project is opened only if the user ticks the
+//! box for it; otherwise a status line names the next step.
 
 use camino::{Utf8Path, Utf8PathBuf};
 use egui::{RichText, ScrollArea, Ui};
