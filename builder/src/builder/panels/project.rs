@@ -193,7 +193,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
                     state.project_path.is_some() && any_dirty,
                     egui::Button::new("💾  Save all"),
                 )
-                .on_hover_text("Flush every unsaved file, then save the whole project")
+                .on_hover_text("Save every changed text and the whole project (Ctrl+S)")
                 .clicked()
             {
                 if let Err(e) = files::save_all(state) {

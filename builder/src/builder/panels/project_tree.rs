@@ -64,10 +64,9 @@ fn render_dir(ui: &mut egui::Ui, dir: &Utf8Path, root: &Utf8Path, state: &mut Bu
                 .id_salt(utf8.as_str())
                 .show(ui, |ui| render_dir(ui, &utf8, root, state));
         } else if ft.is_file() {
-            let rel = utf8
-                .strip_prefix(root)
-                .map(Utf8Path::to_string)
-                .unwrap_or_else(|_| utf8.to_string());
+            // The settings name their files with `/` on Windows too.
+            let rel = utf8.strip_prefix(root).unwrap_or(&utf8).as_str();
+            let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
             let is_dirty = state.dirty_files.contains(&rel);
             let is_selected = state.selected_file.as_deref() == Some(Utf8Path::new(&rel));
             let label = if is_dirty {
@@ -80,6 +79,7 @@ fn render_dir(ui: &mut egui::Ui, dir: &Utf8Path, root: &Utf8Path, state: &mut Bu
                 .on_hover_text("Open in the Files editor");
             if resp.clicked() {
                 state.selected_file = Some(Utf8PathBuf::from(&rel));
+                ui_kit::open_section(ui.ctx(), &["proj_files"]);
             }
         }
     }

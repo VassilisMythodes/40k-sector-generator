@@ -423,6 +423,24 @@ fn every_step_of_the_wizard_shows_its_fields_and_buttons() {
 }
 
 #[test]
+fn a_file_of_the_project_tree_opens_as_text_and_is_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(tmp.path()).unwrap();
+    let mut state = example(BuilderTab::Project);
+    crate::builder::save_project_as(&mut state, root).unwrap();
+    let window = Window::new(WIDTHS[0]);
+    for name in ["data", "factions", "relations.toml"] {
+        window.click(&mut state, name);
+    }
+    let mut open = state.toml_editor.open.values_mut();
+    let mine = "[relations]\nfeed_conflict = false\n";
+    open.next().expect("no text in view").buffer = mine.into();
+    super::files::save_all(&mut state).unwrap();
+    let saved = std::fs::read_to_string(root.join("data/factions/relations.toml")).unwrap();
+    assert_eq!(saved, mine);
+}
+
+#[test]
 fn a_changed_segmentum_closes_only_after_a_question() {
     let mut state = example(BuilderTab::Segmentum);
     let window = Window::new(WIDTHS[1]);
@@ -434,6 +452,16 @@ fn a_changed_segmentum_closes_only_after_a_question() {
     assert!(state.feedback.modal.is_some());
     assert_eq!(state.unsaved_work(), Some("unsaved changes in SEGMENTUM"));
     assert_eq!(state.segmentum.file.unwrap().children.len(), 1);
+}
+
+#[test]
+fn a_huge_grid_of_a_segmentum_is_not_drawn() {
+    let mut state = example(BuilderTab::Segmentum);
+    let window = Window::new(WIDTHS[1]);
+    window.click(&mut state, "➕  New segmentum…");
+    state.segmentum.file.as_mut().unwrap().segmentum.columns = 400;
+    let texts = window.scroll(&mut state, 100.0, 9000.0);
+    assert!(seen(&texts, "A grid of more than 64"), "{texts:?}");
 }
 
 #[test]
