@@ -5,7 +5,8 @@
 //! success.
 
 use camino::Utf8PathBuf;
-use egui::{Color32, RichText};
+use egui::RichText;
+use sectorforge_gui_core::palette;
 
 use crate::builder::preferences::Preferences;
 use crate::builder::project_io::open_project;
@@ -25,7 +26,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     let mut remove_idx: Option<usize> = None;
     let mut open_path: Option<Utf8PathBuf> = None;
     if prefs.recent_projects.is_empty() {
-        ui.colored_label(Color32::GRAY, "(no recent projects)");
+        ui.colored_label(palette::chrome_text_dim(), "(no recent projects)");
     }
     for (idx, path) in prefs.recent_projects.iter().enumerate() {
         ui.horizontal(|ui| {

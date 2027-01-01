@@ -27,7 +27,7 @@
 //! mutations land in [`BuilderState::data_catalogs::prose`] and the recompute
 //! pass rewrites the published overlay.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::SystemId;
 use sectorforge::prose::{ProseConfig, ProseTone};
@@ -49,7 +49,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Prose");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "The flavour text for your sector — a sector overview plus a paragraph for each system. \
          Regenerate to refresh it; anything you write by hand is kept.",
     );
@@ -95,7 +95,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                                     DEFAULT_PROSE_PATH.to_string(),
                                 ),
                             };
-                            ui.colored_label(Color32::DARK_GRAY, status)
+                            ui.colored_label(palette::chrome_text_dim(), status)
                                 .on_hover_text(format!("File: {where_hover}"));
                         },
                     );
@@ -210,7 +210,7 @@ fn show_tone_section(ui: &mut Ui, state: &mut BuilderState) {
         },
     );
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Tone only affects generated text — anything you write by hand is stored as-is and ignores this setting.",
     );
     if changed {
@@ -255,7 +255,7 @@ fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
         if is_override {
             ui.colored_label(palette::warning(), "Hand-written");
         } else {
-            ui.colored_label(Color32::DARK_GRAY, "Generated");
+            ui.colored_label(palette::chrome_text_dim(), "Generated");
         }
     });
 
@@ -428,7 +428,7 @@ fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
                 changed = true;
             }
         } else {
-            ui.colored_label(Color32::DARK_GRAY, "Generated");
+            ui.colored_label(palette::chrome_text_dim(), "Generated");
         }
     });
 

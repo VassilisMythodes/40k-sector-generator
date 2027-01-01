@@ -160,7 +160,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Control");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Who holds each world and system — presence, dominance, control state, and claims.",
     );
     ui.separator();
@@ -235,7 +235,7 @@ fn show_overlay_toggles(ui: &mut Ui, state: &mut BuilderState) {
             }
         });
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Recolours the map by the chosen measure: who projects the most reach, whose influence-field dominates a cell, or which faction leads on a single presence axis.",
         );
     });
@@ -325,7 +325,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             ui.label(RichText::new(label).strong());
                             ui.label(
                                 RichText::new(p.faction_id.as_str())
-                                    .color(Color32::DARK_GRAY)
+                                    .color(palette::chrome_text_dim())
                                     .monospace(),
                             )
                             .on_hover_text("Faction id (schema: faction_id).");
@@ -364,7 +364,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
 
                         ui.label(
                             RichText::new("Presence by dimension (0–100)")
-                                .color(Color32::DARK_GRAY),
+                                .color(palette::chrome_text_dim()),
                         );
                         egui::Grid::new(("c1_dim", p.faction_id.as_str()))
                             .num_columns(2)
@@ -428,7 +428,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                                 lock_toggles.push((p.faction_id.clone(), locked));
                             }
                             ui.colored_label(
-                                Color32::DARK_GRAY,
+                                palette::chrome_text_dim(),
                                 format!("auto = {} (score {:.1})", dominance_label(derived), score),
                             );
                         });
@@ -746,7 +746,7 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
                     ui.label(
                         RichText::new(format!("{}. {}", rank + 1, fid))
                             .monospace()
-                            .color(Color32::LIGHT_BLUE),
+                            .color(palette::info()),
                     )
                     .on_hover_text(format!("id: {fid}"));
                 }
@@ -761,7 +761,7 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
             .map(|s| super::system::system_state_label(s).to_string())
             .unwrap_or_else(|| "—".to_string());
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             format!(
                 "Derived: state {}  ·  dominant {}  ·  sovereign {}  ·  orbital {}  ·  economic {}  ·  hidden {}",
                 state_text,
@@ -798,7 +798,7 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
                     let w = &state.sector.systems[wsi].worlds[wwi];
                     let s = derive_world_control(w);
                     ui.colored_label(
-                        Color32::DARK_GRAY,
+                        palette::chrome_text_dim(),
                         format!(
                             "World {}: dominant {} · sovereign {} · occupier {} · score {:.1} · contested {}",
                             w.name,
@@ -903,9 +903,9 @@ fn power_color(v: f32) -> Color32 {
     } else if v >= 10.0 {
         palette::warning()
     } else if v >= 1.0 {
-        Color32::LIGHT_GRAY
+        palette::chrome_text()
     } else {
-        Color32::DARK_GRAY
+        palette::chrome_text_dim()
     }
 }
 
@@ -1050,7 +1050,8 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
             let matches = count_bulk_matches(state, &buf.faction, buf.from);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("{matches} matching claim(s)")).color(Color32::DARK_GRAY),
+                    RichText::new(format!("{matches} matching claim(s)"))
+                        .color(palette::chrome_text_dim()),
                 );
                 let same = buf.from == buf.to;
                 let disabled = matches == 0 || same;
@@ -1066,7 +1067,10 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                     let _ = apply_bulk_convert(state, &buf.faction, buf.from, buf.to);
                 }
                 if same {
-                    ui.colored_label(Color32::DARK_GRAY, "From and Into match — nothing to do");
+                    ui.colored_label(
+                        palette::chrome_text_dim(),
+                        "From and Into match — nothing to do",
+                    );
                 }
             });
 

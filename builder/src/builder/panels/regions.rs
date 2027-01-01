@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::regions::{
     apply_route_effects, dominant_route_condition, seed_region, ConditionEntry,
@@ -36,7 +36,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         RichText::new(
             "Paint warp phenomena over the map — storms, calm corridors, anomalies — that bend nearby routes.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.add_space(2.0);
 
@@ -132,7 +132,7 @@ fn show_invariants(ui: &mut Ui, state: &BuilderState) {
         .filter(|v| codes.contains(&v.code.as_str()))
         .collect();
     if hits.is_empty() {
-        ui.colored_label(Color32::DARK_GREEN, "✔ No region problems found.");
+        ui.colored_label(palette::success(), "✔ No region problems found.");
         return;
     }
     ui.colored_label(
@@ -208,7 +208,7 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(region.name.clone()).strong());
-            ui.label(RichText::new(format!("id: {id}")).color(Color32::DARK_GRAY))
+            ui.label(RichText::new(format!("id: {id}")).color(palette::chrome_text_dim()))
                 .on_hover_text("Stable identifier (schema: id) — used by saved files and the map.");
         });
         ui.label(
@@ -219,7 +219,7 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                 region.centre.r,
                 region.kind.glyph(),
             ))
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
         );
         ui.add_space(2.0);
 
@@ -257,7 +257,7 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
         if current != region.kind {
             let _ = state.update_region(&id, |r| r.kind = current);
         }
-        ui.label(RichText::new(current.description()).color(Color32::DARK_GRAY));
+        ui.label(RichText::new(current.description()).color(palette::chrome_text_dim()));
         ui.add_space(2.0);
 
         // centre (schema: centre)
@@ -299,7 +299,7 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                         .map(|h| format!("({},{})", h.q, h.r))
                         .collect::<Vec<_>>()
                         .join("");
-                    ui.label(RichText::new(preview).monospace().color(Color32::DARK_GRAY));
+                    ui.label(RichText::new(preview).monospace().color(palette::chrome_text_dim()));
                     if region.hexes.len() > 20 {
                         ui.label(format!("(+{} more)", region.hexes.len() - 20));
                     }
@@ -394,7 +394,7 @@ fn show_grow_seeded(ui: &mut Ui, state: &mut BuilderState) {
             } else {
                 "Grow will create a new region"
             };
-            ui.colored_label(Color32::DARK_GRAY, mode_label);
+            ui.colored_label(palette::chrome_text_dim(), mode_label);
             if ui
                 .button("🌱  Grow")
                 .on_hover_text("Flood-fill a blob of hexes from the seed")
@@ -516,7 +516,7 @@ fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
                 }
             }
             ui.colored_label(
-                Color32::DARK_GRAY,
+                palette::chrome_text_dim(),
                 "Affected routes get tagged with the region that changed them, so the effect is visible later.",
             );
         });
@@ -538,7 +538,7 @@ fn show_paint_hint(ui: &mut Ui, state: &mut BuilderState) {
                 state.focus_entity(EntityRef::Tab(BuilderTab::Map));
             }
             ui.colored_label(
-                Color32::DARK_GRAY,
+                palette::chrome_text_dim(),
                 "Left-click paints into the selected region, right-click erases. \
                  Painting onto another region flags an overlap warning.",
             );
@@ -594,7 +594,7 @@ fn show_glyph_preview(ui: &mut Ui, state: &BuilderState) {
                 .interactive(false),
         );
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Legend: @ system  ~ storm  ^ turbulence  = calm corridor  # blackout  * anomaly  % necropolis  + beacon  ? bleed",
         );
     });

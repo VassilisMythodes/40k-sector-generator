@@ -11,8 +11,8 @@
 //! we don't need to mirror it in `BuilderState`.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use egui::{Color32, RichText, ScrollArea};
-use sectorforge_gui_core::ui_kit;
+use egui::{RichText, ScrollArea};
+use sectorforge_gui_core::{palette, ui_kit};
 
 use crate::builder::BuilderState;
 
@@ -70,7 +70,7 @@ fn render_dir(ui: &mut egui::Ui, dir: &Utf8Path, root: &Utf8Path, state: &mut Bu
             let is_dirty = state.dirty_files.contains(&rel);
             let is_selected = state.selected_file.as_deref() == Some(Utf8Path::new(&rel));
             let label = if is_dirty {
-                RichText::new(format!("● {name}")).color(Color32::YELLOW)
+                RichText::new(format!("● {name}")).color(palette::warning())
             } else {
                 RichText::new(name)
             };

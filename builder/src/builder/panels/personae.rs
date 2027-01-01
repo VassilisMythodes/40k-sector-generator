@@ -31,7 +31,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge_gui_core::card;
 use sectorforge_gui_core::palette;
@@ -83,7 +83,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Personae");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "The named characters behind your factions — leaders, governors, and rivals derived from who holds what.",
     );
     ui.separator();
@@ -133,7 +133,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         let label = path.unwrap_or_else(|| {
                             format!("(not set yet — will write to {DEFAULT_PERSONAE_PATH})")
                         });
-                        ui.colored_label(Color32::DARK_GRAY, label);
+                        ui.colored_label(palette::chrome_text_dim(), label);
                     },
                 );
             });
@@ -258,7 +258,7 @@ fn show_dominance_section(ui: &mut Ui, state: &mut BuilderState) {
     );
 
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Raise the minimum hold for a leaner cast; the per-world and per-system caps keep crowded planets from spawning too many names.",
     );
     if changed {
@@ -349,7 +349,7 @@ fn show_persona_detail(ui: &mut Ui, state: &mut BuilderState) {
             ui.end_row();
             ui.label("Type");
             if p.faction_kind.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
                 ui.label(p.faction_kind.clone());
             }
@@ -362,7 +362,7 @@ fn show_persona_detail(ui: &mut Ui, state: &mut BuilderState) {
             ui.end_row();
             ui.label("Traits");
             if p.traits.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
                 ui.label(p.traits.join(", "));
             }
@@ -497,7 +497,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             changed = true;
         }
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Hand-written entries are appended after auto-derivation and survive Regenerate.",
         );
     });
@@ -645,7 +645,11 @@ fn faction_id_combo(
             }
         }
         ui.separator();
-        ui.label(RichText::new("custom…").small().color(Color32::DARK_GRAY));
+        ui.label(
+            RichText::new("custom…")
+                .small()
+                .color(palette::chrome_text_dim()),
+        );
         let mut buf = current.clone();
         let field = ui.add(
             egui::TextEdit::singleline(&mut buf)
@@ -685,7 +689,7 @@ fn show_kind_pools_section(ui: &mut Ui, state: &mut BuilderState) {
     let cfg = state.data_catalogs.personae.get_or_insert_default();
     let mut changed = false;
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Empty fields fall back to the built-in defaults for that type.",
     );
 

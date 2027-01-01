@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::{FactionId, WorldId};
 use sectorforge::sector_model::{ClaimType, FactionClaim};
@@ -140,7 +140,7 @@ fn show_world_row(
             }
             ui.label(
                 RichText::new(format!("{} claim(s)", claims_snapshot.len()))
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             if ui
                 .small_button("🌐 Open world")

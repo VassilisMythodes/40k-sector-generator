@@ -71,7 +71,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Relations");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "How your factions feel about each other — the diplomacy matrix, per-pair pins, and the rules that drive them.",
     );
     ui.separator();
@@ -123,7 +123,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         let label = path.unwrap_or_else(|| {
                             format!("(unset; will write to {DEFAULT_RELATIONS_PATH})")
                         });
-                        ui.colored_label(Color32::DARK_GRAY, label);
+                        ui.colored_label(palette::chrome_text_dim(), label);
                     },
                 );
             });
@@ -194,7 +194,7 @@ fn show_settings(ui: &mut Ui, state: &mut BuilderState) {
                     gen_changed = true;
                 }
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     "factions present on ≥ this many worlds",
                 );
             });
@@ -303,15 +303,16 @@ fn show_matrix_grid(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 fn attitude_color(a: RelationAttitude) -> Color32 {
-    match a {
+    let color = match a {
         RelationAttitude::Allied => Color32::from_rgb(110, 220, 150),
         RelationAttitude::Friendly => Color32::from_rgb(170, 210, 130),
-        RelationAttitude::Transactional => Color32::GRAY,
+        RelationAttitude::Transactional => palette::chrome_text_dim(),
         RelationAttitude::Suspicious => Color32::from_rgb(220, 200, 110),
         RelationAttitude::Hostile => Color32::from_rgb(230, 140, 90),
         RelationAttitude::ExistentialEnemy => Color32::from_rgb(230, 90, 90),
-        _ => Color32::GRAY,
-    }
+        _ => palette::chrome_text_dim(),
+    };
+    palette::readable_on(color, &[palette::chrome_bg(), palette::chrome_panel()])
 }
 
 fn tension_text(t: f32) -> RichText {
@@ -322,7 +323,7 @@ fn tension_text(t: f32) -> RichText {
     } else if t >= 15.0 {
         palette::warning()
     } else {
-        Color32::GRAY
+        palette::chrome_text_dim()
     };
     RichText::new(format!("{t:>5.1}")).color(colour).monospace()
 }
@@ -333,7 +334,7 @@ fn metric_text(v: u8) -> RichText {
     } else if v >= 40 {
         palette::success()
     } else {
-        Color32::GRAY
+        palette::chrome_text_dim()
     };
     RichText::new(format!("{v:>3}")).color(colour).monospace()
 }
@@ -364,7 +365,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{} ↔ {}", rel.a, rel.b)).strong());
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             format!(
                 "now: public {}, secret {}, treaty {}, tension {:.1}",
                 rel.public_attitude.label(),
@@ -382,7 +383,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
         }
     });
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         format!(
             "Why: {}",
             if rel.cause.is_empty() {
@@ -438,7 +439,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
             ui.vertical(|ui| {
                 ui.label(format!("{} → {}", rel.a, rel.b));
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     format!(
                         "now: public {}, secret {}",
                         rel.a_to_b.public_attitude.label(),
@@ -468,7 +469,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
             ui.vertical(|ui| {
                 ui.label(format!("{} → {}", rel.b, rel.a));
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     format!(
                         "now: public {}, secret {}",
                         rel.b_to_a.public_attitude.label(),
@@ -587,7 +588,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
         let badge = if pinned {
             RichText::new("● override pinned").color(palette::success())
         } else {
-            RichText::new("○ following the rules").color(Color32::DARK_GRAY)
+            RichText::new("○ following the rules").color(palette::chrome_text_dim())
         };
         ui.label(badge);
         if ui
@@ -767,7 +768,7 @@ fn u8_slider(ui: &mut Ui, label: &str, help: &str, field: &mut Option<u8>, deriv
         }
         // The derived value of a pinned dial is the pin itself.
         if !enabled {
-            ui.colored_label(Color32::DARK_GRAY, format!("rules say: {derived}"));
+            ui.colored_label(palette::chrome_text_dim(), format!("rules say: {derived}"));
         }
     });
     changed

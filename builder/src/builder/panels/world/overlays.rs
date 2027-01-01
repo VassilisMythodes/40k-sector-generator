@@ -1,7 +1,7 @@
 //! WORLD tab — control summary, map-overlay summary, §H8 chronicle snippets,
 //! and the §W4 re-roll section.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
@@ -201,7 +201,7 @@ pub(super) fn show_chronicle_section(
                         jump_to = Some(id.clone());
                     }
                 });
-                ui.colored_label(Color32::DARK_GRAY, narrative);
+                ui.colored_label(palette::chrome_text_dim(), narrative);
                 ui.separator();
             }
             if let Some(id) = jump_to {
@@ -237,7 +237,7 @@ pub(super) fn show_regen_section(
                 "re-rolls this session: {}",
                 state.generation.world_reroll_counter
             ))
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
         );
         if ui
             .button("🔄 Re-roll this world")

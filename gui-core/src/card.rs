@@ -17,7 +17,7 @@
 use egui::{Align, Color32, Layout, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
 
 use crate::design;
-use crate::palette::with_alpha;
+use crate::palette::{with_alpha, TEXT};
 
 /// A selectable, hover-animated plate row — the showcase faction-card recipe.
 ///
@@ -52,7 +52,13 @@ pub fn selectable_void_plate<R>(
     selected: bool,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> (Response, R) {
-    plate_with(ui, id_salt, selected, paint_void_plate, content)
+    plate_with(ui, id_salt, selected, paint_void_plate, |ui| {
+        if selected {
+            // The plate is dark in the light theme too.
+            ui.visuals_mut().override_text_color = Some(TEXT);
+        }
+        content(ui)
+    })
 }
 
 /// Row content with `end` (a button, a tag) at the right edge and `text` in the
@@ -310,6 +316,20 @@ mod tests {
             });
         });
         out.unwrap()
+    }
+
+    #[test]
+    fn the_text_on_the_dark_plate_is_light_in_every_theme() {
+        let ctx = egui::Context::default();
+        ctx.set_visuals(egui::Visuals::light());
+        let mut ink = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                selectable_void_plate(ui, "row", true, |ui| ink = Some(ui.visuals().text_color()));
+            });
+        });
+        let contrast = crate::palette::contrast(ink.unwrap(), design::VOID_TOP);
+        assert!(contrast >= crate::palette::READABLE, "{contrast}");
     }
 
     #[test]

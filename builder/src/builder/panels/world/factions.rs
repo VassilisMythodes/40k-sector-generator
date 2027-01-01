@@ -1,6 +1,6 @@
 //! WORLD tab — faction presence section (§W presence rows).
 
-use egui::{Color32, Ui};
+use egui::Ui;
 
 use crate::builder::panels::presence_widgets::{DOMINANCE_STATES, INFLUENCE_TIERS};
 use crate::builder::state::{EntityRef, ModalKind};
@@ -9,7 +9,7 @@ use sectorforge::ids::FactionId;
 use sectorforge::sector_model::{
     DominanceState, FactionInfluence, PresenceDimensions, WorldFactionPresence,
 };
-use sectorforge_gui_core::ui_kit;
+use sectorforge_gui_core::{palette, ui_kit};
 
 // ── factions ──────────────────────────────────────────────────────────────
 
@@ -34,7 +34,7 @@ pub(super) fn show_factions_section(
                     state.focus_entity(EntityRef::Faction(p.faction_id.clone()));
                 }
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     format!(
                         "{} · {} · {}",
                         p.influence, p.relationship_to_government, p.dominance

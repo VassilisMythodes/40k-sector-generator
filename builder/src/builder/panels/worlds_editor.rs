@@ -9,7 +9,7 @@
 //! is caught before it reaches disk, and **Save worlds.toml** writes the file
 //! atomically (§PF6) on its own.
 
-use egui::{Color32, RichText, ScrollArea};
+use egui::{RichText, ScrollArea};
 
 use sectorforge::worlds::{
     Atmosphere, Biosphere, GenerationRow, Government, NotableFeature, Population, StarColour,
@@ -86,7 +86,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             "The pool of world recipes the generator draws from — one row per \
              possible combination, weighted by how often it appears.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
 

@@ -24,7 +24,7 @@
 //! mutations land in [`BuilderState::data_catalogs::sites`] and the
 //! recompute pass rewrites the published overlay.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 use sectorforge_gui_core::card;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
@@ -84,7 +84,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
             "Notable places on each world — palaces, shrines, ruins. \
              Regenerate from the sector, hand-add your own, and choose what players are allowed to see.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
 
     // §COLUMNS — sector-wide controls stay full-width on top (regenerate,
@@ -131,7 +131,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         let label = path.map(|p| format!("file: {p}")).unwrap_or_else(|| {
                             format!("file: {DEFAULT_SITES_PATH} (will be created on save)")
                         });
-                        ui.colored_label(Color32::DARK_GRAY, label);
+                        ui.colored_label(palette::chrome_text_dim(), label);
                     },
                 );
             });
@@ -508,7 +508,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                     state.focus_entity(EntityRef::Faction(f.clone()));
                 }
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             }
         },
     );
@@ -544,7 +544,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
         "Factions that secretly know the true status (schema: known_to).",
         |ui| {
             if site.known_to.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
                 ui.label(
                     site.known_to
@@ -562,7 +562,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
         "Free-form labels for filtering and flavour (schema: tags).",
         |ui| {
             if site.tags.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
                 ui.label(site.tags.join(", "));
             }
@@ -604,7 +604,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             changed = true;
         }
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Hand-added sites are kept whenever you regenerate.",
         );
     });
@@ -857,7 +857,7 @@ fn location_combo(
             ui.label(
                 RichText::new("or type ids:")
                     .small()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             let mut sys = s.system_id.to_string();
             if ui
@@ -915,7 +915,11 @@ fn faction_combo(
                 }
             }
             ui.separator();
-            ui.label(RichText::new("custom…").small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new("custom…")
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
             let mut buf = current.clone().unwrap_or_default();
             let field = ui.add(
                 egui::TextEdit::singleline(&mut buf)

@@ -28,6 +28,7 @@ use sectorforge::map_theme::{
     MapThemeConfig, RouteLineMode, SymbolSet, BUILTIN_THEME_NAMES,
 };
 use sectorforge::sector_model::RouteStability;
+use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::panels::system::pretty_slug;
@@ -91,7 +92,7 @@ fn show_heatmap_selector(ui: &mut Ui, state: &mut BuilderState) {
                 }
             });
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "A Control overlay takes over while it's active.",
         );
     });
@@ -142,7 +143,7 @@ fn show_theme_picker(ui: &mut Ui, state: &mut BuilderState) {
                 }
             });
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Applies to the live map and PNG/SVG export.",
         );
     });
@@ -155,7 +156,7 @@ fn show_route_legend(ui: &mut Ui, state: &BuilderState) {
     ui.label(
         RichText::new("Route colours")
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.horizontal_wrapped(|ui| {
         for (stab, name) in [
@@ -176,7 +177,7 @@ fn show_route_legend(ui: &mut Ui, state: &BuilderState) {
             pretty_slug(theme.symbol_set.as_slug()),
         ))
         .small()
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
 }
 
@@ -207,7 +208,7 @@ fn edit_theme_fields(ui: &mut Ui, cfg: &mut MapThemeConfig) -> bool {
     ui.label(
         RichText::new("Colours — pick a swatch to override the theme default.")
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     // Each row: human label (left, with the schema field + note in its hover) →
     // swatch → reset. Replaces the old control-left / raw-field-name-right grid.
@@ -326,7 +327,11 @@ fn edit_theme_fields(ui: &mut Ui, cfg: &mut MapThemeConfig) -> bool {
     }
 
     ui.add_space(4.0);
-    ui.label(RichText::new("Rendering").small().color(Color32::DARK_GRAY));
+    ui.label(
+        RichText::new("Rendering")
+            .small()
+            .color(palette::chrome_text_dim()),
+    );
     changed |= line_mode_row(ui, &mut cfg.route_line_mode, def.route_line_mode);
     changed |= label_density_row(ui, &mut cfg.label_density, def.label_density);
     changed |= legend_row(ui, &mut cfg.legend, def.legend);
@@ -340,7 +345,11 @@ fn edit_theme_fields(ui: &mut Ui, cfg: &mut MapThemeConfig) -> bool {
     );
 
     ui.add_space(4.0);
-    ui.label(RichText::new("Factors").small().color(Color32::DARK_GRAY));
+    ui.label(
+        RichText::new("Factors")
+            .small()
+            .color(palette::chrome_text_dim()),
+    );
     changed |= factor_row(
         ui,
         "Faction tint strength",
@@ -426,14 +435,14 @@ fn show_save_load_row(ui: &mut Ui, state: &mut BuilderState) {
             load_theme_from_disk(state);
         }
         if !has_project {
-            ui.colored_label(Color32::DARK_GRAY, "(open a project to save)");
+            ui.colored_label(palette::chrome_text_dim(), "(open a project to save)");
         }
     });
     if let Some(msg) = &state.theme_panel.status {
         let col = if msg.starts_with('✔') {
-            Color32::from_rgb(120, 200, 130)
+            palette::success()
         } else {
-            Color32::from_rgb(230, 110, 110)
+            palette::danger()
         };
         ui.colored_label(col, msg);
     }
@@ -528,7 +537,11 @@ fn colour_row(
                 changed = true;
             }
         } else {
-            ui.label(RichText::new("default").small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new("default")
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
         }
     });
     changed
@@ -662,7 +675,11 @@ fn bool_row(ui: &mut Ui, label: &str, help: &str, slot: &mut Option<bool>, def: 
                 changed = true;
             }
         } else {
-            ui.label(RichText::new("default").small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new("default")
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
         }
     });
     changed
@@ -703,7 +720,11 @@ fn factor_row(
                 changed = true;
             }
         } else {
-            ui.label(RichText::new("default").small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new("default")
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
         }
     });
     changed

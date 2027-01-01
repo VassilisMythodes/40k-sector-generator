@@ -12,8 +12,8 @@
 //! panels ([`crate::info_panel`]'s `title`/`section`/`body`/`dim`) live there
 //! directly — they had no other caller.
 //!
-//! Everything reads the active theme — `Frame::group` paints the themed
-//! `faint_bg`/border for free, and the text helpers pull
+//! Everything reads the active theme — `Frame::group` paints the themed border
+//! for free, and the text helpers pull
 //! [`crate::palette::chrome_text`] / [`chrome_text_dim`](crate::palette::chrome_text_dim).
 //! **No dependency on `BuilderState`** — same rule as [`crate::nav`]; these
 //! take `&mut Ui` and plain data only.
@@ -34,14 +34,9 @@ pub use crate::design::{BODY, DIM, SECTION, TITLE};
 
 /// A titled, framed, bordered section box (always open). Tier-2 container.
 ///
-/// Returns the closure's value. The frame fill + border come from the active
-/// theme via `Frame::group`.
+/// Returns the closure's value.
 pub fn section<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let dark = ui.visuals().dark_mode;
-    Frame::group(ui.style())
-        .inner_margin(Margin::same(design::SPACE_MD))
-        .rounding(design::rounding_md())
-        .shadow(design::elev_low(dark))
+    frame(ui, design::SPACE_MD)
         .show(ui, |ui| {
             ui.label(RichText::new(title).strong().color(palette::chrome_text()));
             ui.add_space(design::SPACE_XS);
@@ -50,6 +45,22 @@ pub fn section<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R
             add(ui)
         })
         .inner
+}
+
+/// The box of both kinds of section. In a dark theme the shadow shows through and
+/// darkens it. On the light one that made the texts in it hard to read, so there it
+/// has the fill of a panel.
+fn frame(ui: &Ui, margin: f32) -> Frame {
+    let v = ui.visuals();
+    Frame::group(ui.style())
+        .inner_margin(Margin::same(margin))
+        .rounding(design::rounding_md())
+        .shadow(design::elev_low(v.dark_mode))
+        .fill(if v.dark_mode {
+            Color32::TRANSPARENT
+        } else {
+            v.panel_fill
+        })
 }
 
 /// §BEAUTY — a hairline brass "gilt" rule beneath a section title, in place of the
@@ -74,11 +85,7 @@ pub fn collapsing_section<R>(
     default_open: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    let dark = ui.visuals().dark_mode;
-    Frame::group(ui.style())
-        .inner_margin(Margin::same(design::SPACE_SM))
-        .rounding(design::rounding_md())
-        .shadow(design::elev_low(dark))
+    frame(ui, design::SPACE_SM)
         .show(ui, |ui| {
             egui::CollapsingHeader::new(RichText::new(title).strong())
                 .id_salt(id_source)
