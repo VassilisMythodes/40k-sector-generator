@@ -8,6 +8,10 @@
 
 use std::path::Path;
 
+use camino::{Utf8Path, Utf8PathBuf};
+
+use crate::errors::SectorError;
+
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod memory;
 #[cfg(target_arch = "wasm32")]
@@ -28,4 +32,44 @@ pub fn is_dir(path: impl AsRef<Path>) -> bool {
 
 pub fn is_file(path: impl AsRef<Path>) -> bool {
     metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Copies the folder `from` to `to`, without what `skip(path, is_dir)` picks.
+pub(crate) fn copy_dir(
+    from: &Utf8Path,
+    to: &Utf8Path,
+    skip: impl Fn(&Utf8Path, bool) -> bool,
+) -> Result<(), SectorError> {
+    // Listed in full before anything is written, because `to` can be inside `from`.
+    let mut found = vec![(from.to_path_buf(), true)];
+    let mut next = 0;
+    while let Some((folder, is_dir)) = found.get(next).cloned() {
+        next += 1;
+        if !is_dir {
+            continue;
+        }
+        let failed = |e| SectorError::io(folder.as_str(), e);
+        for entry in read_dir(&folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let kind = entry.file_type().map_err(failed)?;
+            let Ok(path) = Utf8PathBuf::from_path_buf(entry.path()) else {
+                continue;
+            };
+            if (kind.is_dir() || kind.is_file()) && !skip(&path, kind.is_dir()) {
+                found.push((path, kind.is_dir()));
+            }
+        }
+    }
+    for (path, is_dir) in &found {
+        let Ok(inside) = path.strip_prefix(from) else {
+            continue;
+        };
+        let new = to.join(inside);
+        if *is_dir {
+            create_dir_all(&new).map_err(|e| SectorError::io(new.as_str(), e))?;
+        } else {
+            copy(path, &new).map_err(|e| SectorError::io(path.as_str(), e))?;
+        }
+    }
+    Ok(())
 }
