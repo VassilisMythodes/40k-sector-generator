@@ -16,6 +16,8 @@ pub struct BuilderApp {
     applied_theme: Option<Theme>,
     /// What a key asked for, such as a save, and was not done yet.
     later: Option<shortcuts::Later>,
+    /// Input for the next picture.
+    waiting: Vec<egui::Event>,
 }
 
 impl BuilderApp {
@@ -37,6 +39,7 @@ impl BuilderApp {
             theme: Theme::default(),
             applied_theme: None,
             later: None,
+            waiting: Vec::new(),
         }
     }
 
@@ -57,6 +60,22 @@ impl Default for BuilderApp {
 impl eframe::App for BuilderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.draw(ctx);
+    }
+
+    /// A tap on a touchpad can press and release in one picture. A field stores its text
+    /// after the press, and the release may lead to another tab, so it waits for the next one.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.waiting.append(&mut input.events);
+        let mut down = false;
+        let release = self.waiting.iter().position(|event| {
+            let egui::Event::PointerButton { pressed, .. } = event else {
+                return false;
+            };
+            down |= pressed;
+            down && !pressed
+        });
+        let rest = release.map(|at| self.waiting.split_off(at));
+        input.events = std::mem::replace(&mut self.waiting, rest.unwrap_or_default());
     }
 
     /// Audit finding #30: guaranteed close-flush. eframe calls `on_exit` once
@@ -157,7 +176,8 @@ impl BuilderApp {
             if let Some(field) = field {
                 ctx.memory_mut(|m| m.request_focus(field));
             }
-        } else if self.later.is_some() {
+        }
+        if self.later.is_some() || !self.waiting.is_empty() {
             ctx.request_repaint();
         }
 
@@ -443,6 +463,7 @@ mod tests {
     use super::*;
     use crate::builder::state::{BuilderTab, EntityRef, PendingPlace, PendingRename};
     use camino::{Utf8Path, Utf8PathBuf};
+    use eframe::App as _;
     use egui::{pos2, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
     use sectorforge::analytics::FactionShare;
     use sectorforge::sector_model::HexCoord;
@@ -491,11 +512,12 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<Event>) {
-            let input = egui::RawInput {
+            let mut input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 events,
                 ..Default::default()
             };
+            self.app.raw_input_hook(&self.ctx, &mut input);
             let picture = self.ctx.clone().run(input, |ctx| self.app.draw(ctx));
             self.texts.clear();
             let drawn = picture.shapes.into_iter();
@@ -531,15 +553,9 @@ mod tests {
         }
 
         fn click(&mut self, pos: Pos2) {
-            let button = |pressed| Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            };
-            self.frame(vec![Event::PointerMoved(pos)]);
-            self.frame(vec![button(true)]);
-            self.frame(vec![button(false)]);
+            for event in tap(pos) {
+                self.frame(vec![event]);
+            }
             self.settle();
         }
 
@@ -571,6 +587,16 @@ mod tests {
                 Some((*a, *b))
             })
         }
+    }
+
+    fn tap(pos: Pos2) -> Vec<Event> {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(pos), button(true), button(false)]
     }
 
     fn key_event(modifiers: Modifiers, key: Key) -> Event {
@@ -648,15 +674,23 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_for_another_tab_store_the_text_first() {
+    fn leaving_a_tab_stores_the_text_first() {
         let dir = tempfile::tempdir().unwrap();
         let root = Utf8Path::from_path(dir.path()).unwrap();
-        let mut screen = saved_project(root);
-        click_into_the_name(&mut screen);
-        screen.write(" Prime");
-        screen.press(Modifiers::ALT, Key::ArrowLeft);
-        assert_ne!(screen.state().active_tab, BuilderTab::System);
-        assert_eq!(name_in(screen.state()), "Alpha Prime");
+        for by_key in [true, false] {
+            let mut screen = saved_project(root);
+            click_into_the_name(&mut screen);
+            screen.write(" Prime");
+            let leave = if by_key {
+                vec![key_event(Modifiers::ALT, Key::ArrowLeft)]
+            } else {
+                tap(screen.find("MAP").center())
+            };
+            screen.frame(leave);
+            screen.settle();
+            assert_ne!(screen.state().active_tab, BuilderTab::System);
+            assert_eq!(name_in(screen.state()), "Alpha Prime");
+        }
     }
 
     #[test]
