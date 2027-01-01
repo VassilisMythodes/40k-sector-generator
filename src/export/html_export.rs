@@ -236,8 +236,7 @@ fn theme_payload(theme: HtmlTheme) -> &'static str {
 fn redact_for_observer(sector: &GeneratedSector, observer: &str, min_conf: u8) -> GeneratedSector {
     let mut out = sector.clone();
     for sys in &mut out.systems {
-        // Drop other observers' intel records — keep only the requested one.
-        sys.intel.by_observer.retain(|k, _| k == observer);
+        crate::intel::drop_notes_and_other_intel(sys, Some(observer));
         // Stripping per-world Hidden / low-confidence presences.
         for w in &mut sys.worlds {
             let observer_vis = w
@@ -441,6 +440,21 @@ mod tests {
             "cult presence should be redacted"
         );
         assert!(html.contains("\"faction_id\":\"imp\""));
+    }
+
+    #[test]
+    fn player_edition_drops_notes_and_the_intel_of_others() {
+        let mut s = sample(90.0, 10.0);
+        crate::intel::derive_intel(&mut s, &["cult", "imp"]);
+        s.systems[0].worlds[0].notes = vec!["the governor is a traitor".into()];
+        let cfg = HtmlConfig {
+            player_observer: Some("imp".into()),
+            ..Default::default()
+        };
+        let html = render_html(&s, &cfg).unwrap();
+        assert!(!html.contains("traitor"));
+        assert!(html.contains(r#""by_observer":{"imp":"#));
+        assert!(!html.contains(r#""by_observer":{"cult":"#));
     }
 
     #[test]

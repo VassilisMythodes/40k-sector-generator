@@ -1073,9 +1073,6 @@ mod tests {
 
     #[test]
     fn player_edition_flag_threads_into_recompute() {
-        // Manual entries bypass the player-edition retain (they live after the
-        // merge), so we only check that the flag plumbed through and the
-        // report is still produced.
         let mut state = BuilderState::new_blank("t", "T", "s", 4, 4);
         state.data_catalogs.sites = Some(SitesConfig::default());
         state.sites_panel.player_edition = true;

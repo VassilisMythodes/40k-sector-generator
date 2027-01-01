@@ -20,7 +20,7 @@ pub(super) struct BriefingArgs {
     /// Observer faction id (defaults to none for GM / public).
     #[arg(long)]
     pub observer: Option<String>,
-    /// Override the preset's intel confidence cutoff (0..=100).
+    /// Intel confidence cutoff (0..=100), within the limits of the preset.
     #[arg(long)]
     pub min_confidence: Option<u8>,
 }

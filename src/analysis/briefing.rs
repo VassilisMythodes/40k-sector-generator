@@ -137,7 +137,7 @@ enum_slug!(AudiencePreset {
 impl AudiencePreset {
     fn apply(self, p: &mut BriefingProfile) {
         match self {
-            Self::GmFullTruth => { /* defaults */ }
+            Self::GmFullTruth => p.minimum_intel_confidence = 0,
             Self::ImperialNavy => {
                 p.include_hidden_routes = false;
                 p.show_relations = true;
@@ -201,14 +201,20 @@ pub struct BriefingPack {
 
 // ── Apply ──────────────────────────────────────────────────────────────────────
 
-/// Bake the audience preset into the explicit fields, then return a copy of
-/// `sector` with the redactions applied. Pure — no I/O, no RNG.
-#[must_use]
-pub fn apply(sector: &GeneratedSector, profile: &BriefingProfile) -> BriefingPack {
+/// Bake the audience preset into the explicit fields.
+fn with_preset(profile: &BriefingProfile) -> BriefingProfile {
     let mut p = profile.clone();
     if let Some(preset) = p.preset {
         preset.apply(&mut p);
     }
+    p
+}
+
+/// Bake the audience preset into the explicit fields, then return a copy of
+/// `sector` with the redactions applied. Pure — no I/O, no RNG.
+#[must_use]
+pub fn apply(sector: &GeneratedSector, profile: &BriefingProfile) -> BriefingPack {
+    let p = with_preset(profile);
     let mut redacted_factions: BTreeSet<FactionId> = BTreeSet::new();
     let mut redacted_routes: BTreeSet<RouteId> = BTreeSet::new();
 
@@ -216,10 +222,8 @@ pub fn apply(sector: &GeneratedSector, profile: &BriefingProfile) -> BriefingPac
 
     // Per-world presence redaction.
     for sys in &mut out.systems {
-        if let Some(observer) = p.observer_faction.as_deref() {
-            sys.intel.by_observer.retain(|k, _| k == observer);
-        } else {
-            sys.intel.by_observer.clear();
+        if p.preset != Some(AudiencePreset::GmFullTruth) {
+            crate::intel::drop_notes_and_other_intel(sys, p.observer_faction.as_deref());
         }
         if !p.show_orbital_assets {
             sys.orbital_assets.clear();
@@ -373,6 +377,7 @@ pub fn parse_preset(s: &str) -> Option<AudiencePreset> {
 
 #[must_use]
 pub fn render_markdown(pack: &BriefingPack, profile: &BriefingProfile) -> String {
+    let profile = with_preset(profile);
     let mut s = String::new();
     let _ = writeln!(s, "# Briefing — {}", pack.sector_id);
     let _ = writeln!(
@@ -667,13 +672,46 @@ mod tests {
             .any(|fp| fp.faction_id == "cult"));
     }
 
+    /// A sector with notes, and with what one faction knows about the system and its world.
+    fn sector_with_notes_and_intel() -> GeneratedSector {
+        let mut s = make_sector();
+        crate::intel::derive_intel(&mut s, &["imp"]);
+        let sys = &mut s.systems[0];
+        sys.notes = vec!["the governor is a traitor".into()];
+        sys.worlds[0].notes = sys.notes.clone();
+        s
+    }
+
     #[test]
     fn gm_full_truth_preserves_everything() {
-        let s = make_sector();
-        let p = preset(AudiencePreset::GmFullTruth);
+        let s = sector_with_notes_and_intel();
+        let mut p = preset(AudiencePreset::GmFullTruth);
+        let json = |s: &GeneratedSector| serde_json::to_string(s).unwrap();
+        assert_eq!(json(&apply(&s, &p).sector), json(&s));
+
+        // The Builder puts the value of its slider here.
+        p.minimum_intel_confidence = 30;
+        p.observer_faction = Some("imp".into());
         let pack = apply(&s, &p);
-        assert_eq!(pack.sector.routes.len(), 2);
-        assert_eq!(pack.sector.factions.len(), 2);
+        assert_eq!(json(&pack.sector), json(&s));
+        assert!(render_markdown(&pack, &p).contains("(min intel confidence 0)"));
+    }
+
+    #[test]
+    fn only_the_gm_gets_notes_and_the_intel_of_others() {
+        let s = sector_with_notes_and_intel();
+        for audience in [
+            AudiencePreset::ImperialNavy,
+            AudiencePreset::Inquisition,
+            AudiencePreset::RogueTrader,
+            AudiencePreset::LocalGovernor,
+            AudiencePreset::PublicAtlas,
+        ] {
+            let pack = apply(&s, &preset(audience));
+            let json = serde_json::to_string(&pack.sector).unwrap();
+            assert!(!json.contains("traitor"), "{audience}: {json}");
+            assert!(!json.contains("by_observer"), "{audience}: {json}");
+        }
     }
 
     #[test]

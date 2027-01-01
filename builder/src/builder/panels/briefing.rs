@@ -158,8 +158,10 @@ fn show_observer_row(ui: &mut Ui, state: &mut BuilderState) {
         },
     );
     ui.label(
-        RichText::new("With no watcher, intel that belongs to another faction is left out.")
-            .color(palette::chrome_text_dim()),
+        RichText::new(
+            "With no watcher, intel that belongs to a faction is left out, except for the GM.",
+        )
+        .color(palette::chrome_text_dim()),
     );
 }
 
@@ -196,7 +198,7 @@ fn show_confidence_row(ui: &mut Ui, state: &mut BuilderState) {
         ui.colored_label(
             palette::warning(),
             format!(
-                "The {} audience raises the floor to {effective}.",
+                "The {} audience sets the floor to {effective}.",
                 preset_label(state.briefing_panel.preset)
             ),
         );
