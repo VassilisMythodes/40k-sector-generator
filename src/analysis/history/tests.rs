@@ -170,6 +170,20 @@ fn world_with_no_claims_still_gets_foundation() {
 }
 
 #[test]
+fn the_capital_of_a_subsector_is_told_by_name() {
+    let mut sec = empty_sector();
+    let mut sys = system("sys-0001");
+    sys.worlds.push(world("sys-0001-w01", "Alpha Prime"));
+    sec.systems.push(sys);
+    let events = derive_with(&sec, &HistoryConfig::default()).events;
+    let text = |e: &HistoryEvent| {
+        e.summary
+            .contains("Alpha Prime became the recorded capital")
+    };
+    assert!(events.iter().any(text), "{events:#?}");
+}
+
+#[test]
 fn route_events_have_refs_and_consequences() {
     let mut sec = empty_sector();
     sec.systems.push(system("sys-0001"));

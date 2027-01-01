@@ -725,13 +725,18 @@ impl GeneratedSector {
     fn reindex_stable(&mut self) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
         let mut next_sys_index = self.systems.iter().map(|s| s.index).max().unwrap_or(0) + 1;
 
-        let old_to_new_sys = BTreeMap::new();
-        let old_to_new_world = BTreeMap::new();
+        let mut old_to_new_sys = BTreeMap::new();
+        let mut old_to_new_world = BTreeMap::new();
+        // What keeps its id keeps its references, also when another one had the same id.
+        let systems = self.systems.iter().filter(|s| s.index > 0);
+        let worlds = self.all_worlds().filter(|w| w.index > 0);
+        let kept = systems.map(|s| s.id.to_string());
+        let kept: BTreeSet<_> = kept.chain(worlds.map(|w| w.id.to_string())).collect();
 
         for sys in &mut self.systems {
             if sys.id.is_empty() || sys.index == 0 {
-                let new_id = system_id(next_sys_index);
-                sys.id = new_id;
+                let old = std::mem::replace(&mut sys.id, system_id(next_sys_index));
+                old_to_new_sys.insert(old.to_string(), sys.id.to_string());
                 sys.index = next_sys_index;
                 next_sys_index += 1;
             }
@@ -741,12 +746,15 @@ impl GeneratedSector {
             for world in &mut sys.worlds {
                 if world.id.is_empty() || world.index == 0 {
                     let new_id = world_id(sys.index, next_world_index);
-                    world.id = new_id;
+                    let old = std::mem::replace(&mut world.id, new_id);
+                    old_to_new_world.insert(old.to_string(), world.id.to_string());
                     world.index = next_world_index;
                     next_world_index += 1;
                 }
             }
         }
+        old_to_new_sys.retain(|id: &String, _| !id.is_empty() && !kept.contains(id));
+        old_to_new_world.retain(|id: &String, _| !id.is_empty() && !kept.contains(id));
 
         self.apply_id_migrations(old_to_new_sys.clone(), old_to_new_world.clone());
         (old_to_new_sys, old_to_new_world)
@@ -1061,6 +1069,42 @@ mod tests {
             s.swap_systems(&a, &phantom),
             Err(MutationError::SystemNotFound(_))
         ));
+    }
+
+    #[test]
+    fn references_follow_what_had_the_number_zero() {
+        let mut s = empty();
+        let a = s.add_system(HexCoord { q: 0, r: 0 }, "A").unwrap();
+        let b = s.add_system(HexCoord { q: 1, r: 0 }, "B").unwrap();
+        let world = s.add_world_to_system(&a, "A I").unwrap();
+        s.add_route(&a, &b, RouteType::StableWarpLane, RouteStability::Stable)
+            .unwrap();
+        s.systems[0].index = 0;
+        s.systems[0].worlds[0].index = 0;
+
+        let (systems, worlds) = s.reindex_ids(true);
+        let (new, new_world) = (s.systems[0].id.clone(), s.systems[0].worlds[0].id.clone());
+        assert!(new != a && new_world != world);
+        assert_eq!(systems, [(a.to_string(), new.to_string())].into());
+        assert_eq!(worlds, [(world.to_string(), new_world.to_string())].into());
+        assert_eq!(s.routes[0].from_system_id, new);
+
+        // No system has a number: A gets the id that B had.
+        s.systems.reverse();
+        s.systems.iter_mut().for_each(|sys| sys.index = 0);
+        s.reindex_ids(true);
+        let a = s.systems[1].id.clone();
+        assert_eq!(a, b);
+        assert_eq!(s.routes[0].from_system_id, a);
+        assert_eq!(s.routes[0].to_system_id, s.systems[0].id);
+
+        // B has the id of A, or none: what names A still does.
+        for id in [a.as_str(), ""] {
+            s.systems[0].id = id.into();
+            s.systems[0].index = 0;
+            assert_eq!(s.reindex_ids(true).0, [].into());
+            assert_eq!(s.routes[0].from_system_id, a);
+        }
     }
 
     #[test]

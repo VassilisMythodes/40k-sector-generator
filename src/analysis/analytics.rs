@@ -231,7 +231,7 @@ pub fn analyze_with(sector: &GeneratedSector, cfg: &AnalyzeConfig) -> SectorAnal
     let (variety, subsector_err) = compute_subsector_variety(sector);
     a.subsector_variety = variety;
     a.low_confidence = sector.systems.len() < cfg.tiny_sector_threshold;
-    a.health_flags = evaluate_flags(&a, cfg);
+    a.health_flags = evaluate_flags(&a, sector, cfg);
     if let Some(err) = subsector_err {
         a.health_flags.push(HealthFlag {
             severity: FlagSeverity::Error,
@@ -562,7 +562,17 @@ fn compute_subsector_variety(
 
 // ── Health flags ───────────────────────────────────────────────────────────────
 
-fn evaluate_flags(a: &SectorAnalysis, cfg: &AnalyzeConfig) -> Vec<HealthFlag> {
+fn evaluate_flags(
+    a: &SectorAnalysis,
+    sector: &GeneratedSector,
+    cfg: &AnalyzeConfig,
+) -> Vec<HealthFlag> {
+    let named = |ids: &[SystemId]| -> Vec<String> {
+        let names: BTreeMap<_, _> = sector.systems.iter().map(|s| (&s.id, &s.name)).collect();
+        ids.iter()
+            .map(|id| format!("{} ({id})", names[id]))
+            .collect()
+    };
     let mut out = Vec::new();
     if let Some(top) = a.faction_balance.top_factions.first() {
         if top.share > cfg.warn_faction_share {
@@ -592,11 +602,11 @@ fn evaluate_flags(a: &SectorAnalysis, cfg: &AnalyzeConfig) -> Vec<HealthFlag> {
         });
     }
     if cfg.warn_if_articulation {
-        for id in &a.connectivity.articulation_point_ids {
+        for system in named(&a.connectivity.articulation_point_ids) {
             out.push(HealthFlag {
                 severity: FlagSeverity::Warning,
                 code: "ARTICULATION_POINT".into(),
-                message: format!("removing system {id} fragments the route graph").into(),
+                message: format!("removing {system} fragments the route graph").into(),
             });
         }
     }
@@ -619,7 +629,7 @@ fn evaluate_flags(a: &SectorAnalysis, cfg: &AnalyzeConfig) -> Vec<HealthFlag> {
             message: format!(
                 "{} system(s) have no incident routes: {}",
                 a.connectivity.isolated_system_ids.len(),
-                join_ids(&a.connectivity.isolated_system_ids)
+                named(&a.connectivity.isolated_system_ids).join(", ")
             )
             .into(),
         });
@@ -955,6 +965,30 @@ mod tests {
         assert_eq!(a.connectivity.component_count, 2);
         assert_eq!(a.connectivity.isolated_system_ids, vec!["sys-C"]);
         assert!(a.connectivity.diameter_hops.is_none());
+    }
+
+    #[test]
+    fn health_flags_name_the_systems() {
+        let mut s = mini(8, 1);
+        for (i, name) in ["Wardis", "Aurelia", "Calyx", "Drasso"].iter().enumerate() {
+            let mut system = sys(&format!("sys-000{i}"), 2 * i as i32, 0);
+            system.name = (*name).into();
+            s.systems.push(system);
+        }
+        s.routes = vec![
+            route("r1", "sys-0000", "sys-0001"),
+            route("r2", "sys-0001", "sys-0002"),
+        ];
+        let flags = analyze(&s).health_flags;
+        let text = |code: &str| &*flags.iter().find(|f| &*f.code == code).unwrap().message;
+        assert_eq!(
+            text("ARTICULATION_POINT"),
+            "removing Aurelia (sys-0001) fragments the route graph"
+        );
+        assert_eq!(
+            text("ISOLATED_SYSTEMS"),
+            "1 system(s) have no incident routes: Drasso (sys-0003)"
+        );
     }
 
     #[test]

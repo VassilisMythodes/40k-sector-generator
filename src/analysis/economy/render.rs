@@ -20,7 +20,8 @@ pub fn render_markdown(sector_id: &str, report: &EconomyReport) -> String {
     if !report.enabled {
         let _ = writeln!(
             s,
-            "\n_Economy derivation disabled. Enable in `economy.toml`._"
+            "\n_No economy figures yet: click “Re-derive economy” in the ECONOMY tab of the Builder, \
+             or set `enabled = true` in `economy.toml` and generate the sector again._"
         );
         return s;
     }

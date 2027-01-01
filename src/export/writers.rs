@@ -171,8 +171,12 @@ pub fn export_all_with_progress(
     }
 
     let bm = &output_config.bitmap;
-    let map_theme = crate::map_theme::resolve_map_theme(&bm.theme)
-        .map_err(|e| SectorError::InvalidConfig(format!("outputs.bitmap.theme: {e}")))?;
+    let opts = crate::bitmap::RenderOptions {
+        heatmap: bm.heatmap,
+        theme: crate::map_theme::resolve_map_theme(&bm.theme)
+            .map_err(|e| SectorError::InvalidConfig(format!("outputs.bitmap.theme: {e}")))?,
+        route_view_mode: crate::sector_model::RouteViewMode::default(),
+    };
     let mut wrote_image = false;
     for fmt in &output_config.formats {
         if should_cancel() {
@@ -183,17 +187,13 @@ pub fn export_all_with_progress(
             OutputFormat::Json => write_json(sector, output_dir, output_config, on_progress)?,
             OutputFormat::Markdown => write_markdown(sector, output_dir)?,
             OutputFormat::Bitmap => {
-                let opts = crate::bitmap::RenderOptions {
-                    heatmap: bm.heatmap,
-                    theme: map_theme.clone(),
-                    route_view_mode: crate::sector_model::RouteViewMode::default(),
-                };
+                let opts = opts.clone();
                 crate::bitmap::write_bitmap_with(sector, output_dir, bm.sector_scale, None, opts)?;
                 wrote_image = true;
             }
             OutputFormat::Svg => {
                 let svg_path = output_dir.join("sector.svg");
-                crate::svg_export::write_sector_svg_to(sector, &svg_path, None)?;
+                crate::svg_export::write_sector_svg_to_with(sector, &svg_path, None, &opts)?;
             }
             OutputFormat::Html => {
                 crate::html_export::write_html(sector, output_dir, &output_config.html)?;
@@ -210,7 +210,7 @@ pub fn export_all_with_progress(
     if wrote_image && bm.render_systems {
         let sys_opts = crate::system_map::SystemRenderOptions {
             faction_fill: bm.faction_fill,
-            theme: map_theme,
+            theme: opts.theme,
         };
         crate::system_map::write_system_maps(
             sector,

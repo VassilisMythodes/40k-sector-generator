@@ -127,9 +127,6 @@ mod slug_parity_tests {
             ],
 
             // ── analysis::search ────────────────────────────────────────
-            crate::search::RegionKindName => [
-                WarpStorm, Turbulence, CalmCorridor, Blackout, Anomaly,
-            ],
             // NOTE: PascalCase serde, not snake_case — the parity check covers it.
             crate::search::PresenceName => [Hidden, Minor, Significant, Dominant],
 

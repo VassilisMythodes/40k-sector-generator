@@ -177,10 +177,13 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &MissionsConfig) -> MissionsRe
     }
 
     crate::analysis::cap_per_anchor(&mut out, cfg.max_per_anchor);
+    out.extend(cfg.manual.iter().cloned());
     if cfg.player_edition {
         out.retain(|m| !m.gm_only);
+        for m in &mut out {
+            m.hidden_complication = None;
+        }
     }
-    out.extend(cfg.manual.iter().cloned());
     out.sort_by(|a, b| b.weight.cmp(&a.weight).then_with(|| a.id.cmp(&b.id)));
     MissionsReport {
         sector_id: sector.id.to_string(),
@@ -689,6 +692,42 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&a).unwrap(),
             serde_json::to_string(&b).unwrap()
+        );
+    }
+
+    #[test]
+    fn players_get_no_secret_of_a_hand_written_mission() {
+        let mission = |id: &str, gm_only| MissionSeed {
+            id: id.into(),
+            kind: MissionKind::Escort,
+            title: String::new(),
+            patron: None,
+            target: None,
+            primary_location: String::new(),
+            secondary_location: None,
+            route_ids: vec![],
+            public_objective: String::new(),
+            hidden_complication: Some("the patron is a heretic".into()),
+            reward: String::new(),
+            if_ignored: String::new(),
+            scale: MissionScale::OneShot,
+            visibility: MissionVisibility::Public,
+            weight: 50,
+            gm_only,
+        };
+        let mut cfg = MissionsConfig {
+            manual: vec![mission("open", false), mission("secret", true)],
+            ..Default::default()
+        };
+        assert_eq!(derive_with(&empty(), &cfg).missions.len(), 2);
+
+        cfg.player_edition = true;
+        let report = derive_with(&empty(), &cfg);
+        assert_eq!(report.missions.len(), 1);
+        let json = serde_json::to_string(&report).unwrap();
+        assert!(
+            !json.contains("secret") && !json.contains("heretic"),
+            "{json}"
         );
     }
 

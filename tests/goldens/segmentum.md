@@ -35,6 +35,6 @@ Generator: sectorforge v0.1.0
 - Stitch seed hash: `d9f0725e41490c20aac37d45aefb745a0b38d4bd0459a892d315efa003abf0c0`
 - Settings digest: `blake3:7863e6f45b59c2356435f39c3155d1c237a82144f66bea7affe5883b00cf13ea`
 - Child digests:
-  - `alpha` → `blake3:bd7b13d2e709469a92336ee38fbe665395428f68f56d15b49f179f9444dc18ac`
-  - `beta` → `blake3:fbdd096de23321cff685926db2c71677ab9b9d0070dbef9fb504cc9d1eff53c6`
+  - `alpha` → `blake3:db3048bedfa11c0e7bb2bd515c2a71a8adfde85a3e11bdbd70bfd83f5f6f1d9f`
+  - `beta` → `blake3:64fe8f350e4900af6c0b1dafa945553256b355f18d2af43bd2ac72f66ec4d9c3`
 

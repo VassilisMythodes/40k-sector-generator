@@ -97,14 +97,14 @@ impl RegionConditionKind {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::WarpStorm => "A raging empyric front that bleeds into realspace. Routes crossing or skirting this region are perilous. Navigation is harsh, failure carries dramatic consequences.",
-            Self::Turbulence => "An unstable region where currents buck and twist. Routes degrade by one tier (longer times, higher costs, more mishaps).",
-            Self::CalmCorridor => "A precious stretch of stable warp-space. Routes upgrade by one tier (smoother translation, predictable arrivals).",
-            Self::Blackout => "An area where augury and deep-range surveys fail. No hidden routes exist inside; its internal structure resists discovery.",
-            Self::Anomaly => "Ancient ruins, impossible physics, or ghost signals. World generation leans toward abandoned megastructures or reality-warping landmarks.",
-            Self::NecropolisDrift => "Scattered with dead worlds and void mausoleums. Travel is unnerving. World generation leans toward graveyard planets or reliquary sites.",
-            Self::BeaconChain => "Anchored by ancient navigation beacons. Routes are usually reliable (upgrades stability), but beacons attract pilgrims, raiders, and Imperial authorities.",
-            Self::EmpyricBleed => "The veil between realspace and the Warp is thin. Impossible lights and psychic echoes leak into normal space. Routes may degrade by one tier.",
+            Self::WarpStorm => "A raging empyric front that bleeds into realspace. Routes that start or end here are perilous, or hazardous if there is no other safe way.",
+            Self::Turbulence => "An unstable region where currents buck and twist. Routes that start or end here are one step more dangerous.",
+            Self::CalmCorridor => "A precious stretch of stable warp-space. Routes that start or end here are one step safer, as far as their length allows. Perilous routes stay perilous.",
+            Self::Blackout => "An area where augury and deep-range surveys fail. Generated hidden routes never start or end here.",
+            Self::Anomaly => "Ancient ruins, impossible physics, or ghost signals. Worlds generated here more often have ruins, tombs, or warp phenomena.",
+            Self::NecropolisDrift => "Dead worlds and void mausoleums drift here. Travel is unnerving, but neither routes nor worlds change.",
+            Self::BeaconChain => "Anchored by ancient navigation beacons, which attract pilgrims, raiders, and Imperial authorities. Routes that start or end here are one step safer, as far as their length allows. Perilous routes stay perilous.",
+            Self::EmpyricBleed => "The veil between realspace and the Warp is thin. Impossible lights and psychic echoes leak into normal space. Routes that start or end here are one step more dangerous.",
         }
     }
 

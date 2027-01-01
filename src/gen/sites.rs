@@ -184,10 +184,10 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &SitesConfig) -> SitesReport {
             emit_world_sites(sector, sys, w, cfg, &mut out);
         }
     }
+    out.extend(cfg.manual.clone());
     if cfg.player_edition {
         out.retain(|s| s.public_status == s.actual_status);
     }
-    out.extend(cfg.manual.clone());
     out.sort_unstable_by(|a, b| a.world_id.cmp(&b.world_id).then_with(|| a.id.cmp(&b.id)));
     SitesReport {
         sector_id: sector.id.to_string(),
@@ -830,6 +830,36 @@ mod tests {
             serde_json::to_string(&b).unwrap()
         );
         assert!(!a.sites.is_empty());
+    }
+
+    #[test]
+    fn players_get_no_hand_made_site_with_a_secret() {
+        let site = |id: &str, actual_status| WorldSite {
+            id: id.into(),
+            world_id: "sys-0001-w1".into(),
+            system_id: "sys-0001".into(),
+            region_kind: None,
+            kind: SiteKind::CultSafehouse,
+            name: String::new(),
+            controlling_faction: None,
+            known_to: vec![],
+            public_status: SiteStatus::Abandoned,
+            actual_status,
+            tags: vec![],
+            hook: String::new(),
+        };
+        let mut cfg = SitesConfig {
+            manual: vec![
+                site("open", SiteStatus::Abandoned),
+                site("secret", SiteStatus::Active),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(derive_with(&empty(), &cfg).sites.len(), 2);
+
+        cfg.player_edition = true;
+        let sites = derive_with(&empty(), &cfg).sites;
+        assert_eq!((sites.len(), sites[0].id.as_str()), (1, "open"));
     }
 
     #[test]

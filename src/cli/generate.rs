@@ -25,24 +25,24 @@ pub(super) struct GenerateArgs {
     /// Continue if validation produced warnings (but not errors).
     #[arg(long)]
     pub allow_warnings: bool,
-    /// PNG heatmap mode (§10). One of: off, control, military, trade,
-    /// industrial, covert, faith, threat, intel, tension, trade_volume,
+    /// Heatmap of the PNG and the SVG map. One of: off, control, military,
+    /// trade, industrial, covert, faith, threat, intel, tension, trade_volume,
     /// food, tithe, supply, conflict. Overrides the project's
     /// `outputs.bitmap.heatmap`.
     #[arg(long)]
     pub heatmap: Option<String>,
-    /// Disable per-system faction tint in the PNG export (§8).
+    /// Disable per-system faction tint in the PNG export.
     #[arg(long)]
     pub no_faction_fill: bool,
-    /// PNG map theme (§13). One of: gm_dark, print_mono,
+    /// Theme of the PNG and the SVG map. One of: gm_dark, print_mono,
     /// imperial_archive, navis_tactical, inquisition_redacted,
     /// subsector_political.
     #[arg(long)]
     pub theme: Option<String>,
-    /// §15 NEW2.md: Constraint file to satisfy during generation.
+    /// Constraint file to satisfy during generation.
     #[arg(long)]
     pub constraints: Option<Utf8PathBuf>,
-    /// §15 NEW2.md: Maximum number of candidate seeds to evaluate.
+    /// Maximum number of candidate seeds to evaluate.
     #[arg(long)]
     pub max_candidates: Option<u32>,
     /// Comma-separated output formats. Overrides

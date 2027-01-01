@@ -1305,6 +1305,9 @@ pub fn render_markdown(report: &PersonaeReport) -> String {
                 format!(" — _{}_", p.traits.join(", "))
             };
             let anchor = match &p.anchor {
+                PersonaAnchor::System { system_id, slot } if system_id.is_empty() => {
+                    format!("({slot:?})")
+                }
                 PersonaAnchor::System { system_id, slot } => {
                     format!("({system_id}, {slot:?})")
                 }
@@ -1673,6 +1676,39 @@ mod tests {
                 "kind {kind:?} (canon {canon:?}) falls through to placeholder Force titles"
             );
         }
+    }
+
+    #[test]
+    fn a_persona_without_a_place_has_no_comma_for_it() {
+        let mut persona = Persona {
+            id: "p".into(),
+            faction_id: "imp".into(),
+            faction_kind: "imperial".into(),
+            name: "Ana Vale".into(),
+            title: "Governor".into(),
+            traits: vec![],
+            agenda: "keep the peace".into(),
+            anchor: PersonaAnchor::System {
+                system_id: "".into(),
+                slot: SystemSlot::Sovereign,
+            },
+        };
+        let text = |persona: &Persona| {
+            render_markdown(&PersonaeReport {
+                personae: vec![persona.clone()],
+                ..Default::default()
+            })
+        };
+        assert!(
+            text(&persona).contains("Governor (Sovereign)"),
+            "{}",
+            text(&persona)
+        );
+        persona.anchor = PersonaAnchor::System {
+            system_id: "sys-0001".into(),
+            slot: SystemSlot::Sovereign,
+        };
+        assert!(text(&persona).contains("Governor (sys-0001, Sovereign)"));
     }
 
     /// Genuinely unknown kinds still resolve to the placeholder (the normalizer
