@@ -1887,6 +1887,7 @@ fn applying_a_found_seed_resets_undo_history() {
     assert!(s.has_unsaved_changes(), "the files hold another sector");
     assert!(s.revert_to_snapshot("before-search-swap"));
     assert_eq!(s.sector.systems.len(), 2);
+    assert_eq!(s.config.generation.seed, "seed");
 }
 
 // ── #35: undo, redo and snapshots lead back to exactly the same document ─────

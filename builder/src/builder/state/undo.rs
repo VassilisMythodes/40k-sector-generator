@@ -364,6 +364,7 @@ impl BuilderState {
         self.snapshots.push(Snapshot {
             name: name.clone(),
             sector: (*self.sector).clone(),
+            seed: self.config.generation.seed.clone(),
             catalogs: self.snapshot_catalogs(),
             subsector_target_systems: self.subsector_target_systems,
             subsector_system_overrides: self.subsector_system_overrides.clone(),
@@ -384,6 +385,7 @@ impl BuilderState {
             return false;
         };
         self.sector = snap.sector.into();
+        self.config.generation.seed = snap.seed;
         self.restore_catalogs(snap.catalogs);
         self.subsector_target_systems = snap.subsector_target_systems;
         self.subsector_system_overrides = snap.subsector_system_overrides;

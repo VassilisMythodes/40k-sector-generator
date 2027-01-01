@@ -14,6 +14,8 @@ use super::data_catalogs::CatalogSnapshot;
 pub struct Snapshot {
     pub name: String,
     pub sector: GeneratedSector,
+    /// Of the project settings: "View on map" replaces it together with the sector.
+    pub seed: String,
     pub catalogs: CatalogSnapshot,
     pub subsector_target_systems: u32,
     pub subsector_system_overrides: BTreeMap<SystemId, String>,
