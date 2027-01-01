@@ -276,13 +276,14 @@ pub fn check_inside(file: &str, rel: &str) -> Result<(), SectorError> {
     ))
 }
 
-/// Refuses event rules in `file` that could fill the memory: an event takes about 1.5 KB.
+/// Refuses event rules in `file` that would stop a web page for minutes: half a million events
+/// take it about 10 seconds. The largest example has 34 000.
 pub fn check_events(
     file: &str,
     history: &crate::history::HistoryConfig,
     config: &AppConfig,
 ) -> Result<(), SectorError> {
-    const MOST: u64 = 5_000_000;
+    const MOST: u64 = 500_000;
     let g = &config.generation;
     let cells = u64::from(g.sector_width) * u64::from(g.sector_height);
     let systems = cells.min(g.system_count as u64);

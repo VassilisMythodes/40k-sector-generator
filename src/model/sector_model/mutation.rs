@@ -57,8 +57,8 @@ pub enum MutationError {
 pub struct Links {
     economy: TakenRows,
     reach: Vec<(FactionId, SystemId, f32)>,
-    /// Events as they were, each with its place.
-    events: Vec<(usize, HistoryEvent)>,
+    /// Events as they were.
+    events: Vec<HistoryEvent>,
 }
 
 /// The lists of systems and worlds of each faction (0), sub-faction (1) and force (2), with its id.
@@ -108,7 +108,7 @@ impl GeneratedSector {
             let taken = taken.map(|(system, reach)| (faction.clone(), system, reach));
             links.reach.extend(taken);
         }
-        for (i, event) in self.chronicle.events.iter_mut().enumerate() {
+        for event in &mut self.chronicle.events {
             use HistoryAnchor as A;
             let anchor = match &event.anchor {
                 A::System { system_id } | A::World { system_id, .. } if is_gone(system_id) => {
@@ -128,7 +128,7 @@ impl GeneratedSector {
                 _ => None,
             };
             if anchor.is_some() || event.entities.iter().any(|e| is_gone(&e.id)) {
-                links.events.push((i, event.clone()));
+                links.events.push(event.clone());
                 event.entities.retain(|e| !is_gone(&e.id));
                 event.anchor = anchor.unwrap_or_else(|| event.anchor.clone());
             }
@@ -145,9 +145,10 @@ impl GeneratedSector {
             let systems = reach.by_faction.entry(faction.clone()).or_default();
             systems.insert(system.clone(), *value);
         }
-        for (i, event) in &links.events {
-            let now = self.chronicle.events.get_mut(*i);
-            if let Some(now) = now.filter(|now| now.id == event.id) {
+        // By id, because a save in between has put the events into another order.
+        let was: BTreeMap<_, _> = links.events.iter().map(|e| (&e.id, e)).collect();
+        for now in &mut self.chronicle.events {
+            if let Some(event) = was.get(&now.id) {
                 now.clone_from(event);
             }
         }
@@ -1162,7 +1163,9 @@ mod tests {
             let ore = s.economy.worlds.iter().map(|w| w.vector.ore);
             assert!((s.economy.sector_balance.ore - ore.sum::<f32>()).abs() < 0.1);
             let mut s = s.clone();
+            s.chronicle.events.reverse();
             s.relink(links);
+            s.chronicle.events.reverse();
             assert!(figures(&s) == figures(before), "{id}");
         };
         let mut s = generated();

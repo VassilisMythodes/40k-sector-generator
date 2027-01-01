@@ -320,10 +320,11 @@ pub fn load_segmentum_file(path: &Utf8Path) -> Result<SegmentumFile, SectorError
     Ok(parsed)
 }
 
-/// Refuses a grid with too many places, because the programs draw each of them.
+/// Refuses a grid with too many places, because the programs draw each of them. A side of 0 is
+/// drawn as 1.
 pub(crate) fn check_grid(file: &Utf8Path, columns: u32, rows: u32) -> Result<(), SectorError> {
-    const MOST: u64 = 250_000;
-    if u64::from(columns) * u64::from(rows) <= MOST {
+    const MOST: u64 = 10_000;
+    if u64::from(columns.max(1)) * u64::from(rows.max(1)) <= MOST {
         return Ok(());
     }
     let message = format!("{columns} columns x {rows} rows; at most {MOST} places are possible");

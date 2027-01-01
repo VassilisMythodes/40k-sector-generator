@@ -159,7 +159,12 @@ fn segmentum_json(columns: u32, rows: u32, child: &str) -> String {
 fn a_grid_too_large_to_draw_is_refused() {
     let (_tmp, dir) = tempdir_utf8();
     let (made, composed) = (dir.join("segmentum.toml"), dir.join("segmentum.json"));
-    for (columns, rows, opens) in [(500, 500, true), (1000, 1000, false), (!0, !0, false)] {
+    for (columns, rows, opens) in [
+        (100, 100, true),
+        (500, 500, false),
+        (0, !0, false),
+        (!0, !0, false),
+    ] {
         let mut file = base_file("seg", "Seg", "s");
         (file.segmentum.columns, file.segmentum.rows) = (columns, rows);
         std::fs::write(&made, toml::to_string(&file).unwrap()).unwrap();

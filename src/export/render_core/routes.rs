@@ -168,7 +168,10 @@ pub(crate) fn draw_route_pattern<C: Canvas>(
     let Some(g) = RouteGeom::new(x0, y0, x1, y1, thickness) else {
         return;
     };
+    // Drawn stroke by stroke, a route far longer than any map would fill the memory.
+    let endless = g.total > g.unit * 5_000.0;
     match pattern {
+        _ if endless => canvas.line(x0, y0, x1, y1, color, thickness),
         RoutePattern::Solid => canvas.line(x0, y0, x1, y1, color, thickness),
         RoutePattern::Dashed | RoutePattern::DotDash | RoutePattern::Dotted => {
             strided(canvas, g, color, thickness, pattern.strides());

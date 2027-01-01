@@ -387,7 +387,7 @@ pub fn export_bundle_with_progress(
 
     if let Some(src) = data_dir {
         fs::copy_dir(src, &sector_dir.join("data"), |path, is_dir| {
-            path == sector_dir || (!is_dir && is_image_path(path))
+            fs::same_place(path, &sector_dir) || (!is_dir && is_image_path(path))
         })?;
     }
     Ok(())

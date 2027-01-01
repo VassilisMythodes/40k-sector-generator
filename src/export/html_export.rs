@@ -235,6 +235,7 @@ fn theme_payload(theme: HtmlTheme) -> &'static str {
 
 fn redact_for_observer(sector: &GeneratedSector, observer: &str, min_conf: u8) -> GeneratedSector {
     let mut out = sector.clone();
+    crate::briefing::drop_secrets(&mut out, Some(observer));
     for sys in &mut out.systems {
         crate::intel::drop_notes_and_other_intel(sys, Some(observer));
         // Stripping per-world Hidden / low-confidence presences.
@@ -447,12 +448,14 @@ mod tests {
         let mut s = sample(90.0, 10.0);
         crate::intel::derive_intel(&mut s, &["cult", "imp"]);
         s.systems[0].worlds[0].notes = vec!["the governor is a traitor".into()];
+        s.systems[0].worlds[0].control.hidden_master = Some("cult".into());
         let cfg = HtmlConfig {
             player_observer: Some("imp".into()),
             ..Default::default()
         };
         let html = render_html(&s, &cfg).unwrap();
         assert!(!html.contains("traitor"));
+        assert!(!html.contains(r#""hidden_master":"cult""#));
         assert!(html.contains(r#""by_observer":{"imp":"#));
         assert!(!html.contains(r#""by_observer":{"cult":"#));
     }

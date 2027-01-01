@@ -34,12 +34,22 @@ pub fn is_file(path: impl AsRef<Path>) -> bool {
     metadata(path).is_ok_and(|m| m.is_file())
 }
 
+/// Whether two paths lead to the same place, also when only one of them is relative.
+pub(crate) fn same_place(a: &Utf8Path, b: &Utf8Path) -> bool {
+    let full = |p: &Utf8Path| std::path::absolute(p).unwrap_or_else(|_| p.into());
+    full(a) == full(b)
+}
+
 /// Copies the folder `from` to `to`, without what `skip(path, is_dir)` picks.
 pub(crate) fn copy_dir(
     from: &Utf8Path,
     to: &Utf8Path,
     skip: impl Fn(&Utf8Path, bool) -> bool,
 ) -> Result<(), SectorError> {
+    // A file that is copied onto itself is emptied before it is read.
+    if same_place(from, to) {
+        return Ok(());
+    }
     // Listed in full before anything is written, because `to` can be inside `from`.
     let mut found = vec![(from.to_path_buf(), true)];
     let mut next = 0;
@@ -72,4 +82,21 @@ pub(crate) fn copy_dir(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_is_copied_onto_itself_keeps_its_files() {
+        let here = std::env::current_dir().unwrap();
+        let here = Utf8Path::from_path(&here).unwrap();
+        assert!(same_place("src".into(), &here.join("src")));
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        write(root.join("worlds.toml"), "mine").unwrap();
+        copy_dir(root, root, |_, _| false).unwrap();
+        assert_eq!(read_to_string(root.join("worlds.toml")).unwrap(), "mine");
+    }
 }

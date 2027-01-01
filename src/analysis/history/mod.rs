@@ -68,6 +68,7 @@ pub fn derive_with_progress_reroll(
             eras: cfg.eras.clone(),
             events: Vec::new(),
             deleted: BTreeSet::new(),
+            reroll: reroll_suffix.to_string(),
         };
     }
     let world_count: usize = sector.systems.iter().map(|s| s.worlds.len()).sum();
@@ -158,6 +159,7 @@ pub fn derive_with_progress_reroll(
         eras: cfg.eras.clone(),
         events,
         deleted: BTreeSet::new(),
+        reroll: reroll_suffix.to_string(),
     }
 }
 

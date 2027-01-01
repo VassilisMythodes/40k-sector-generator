@@ -15,6 +15,9 @@ pub struct HistoryReport {
     /// just missing.
     #[serde(skip)]
     pub deleted: BTreeSet<String>,
+    /// The re-roll in ITERATIVE that gave it, so that an edit does not give another history.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reroll: String,
 }
 
 pub type SectorChronicle = HistoryReport;

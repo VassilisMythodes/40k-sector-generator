@@ -253,33 +253,9 @@ pub fn apply(sector: &GeneratedSector, profile: &BriefingProfile) -> BriefingPac
     // Relations.
     if !p.show_relations {
         out.relations = Default::default();
-    } else if !p.show_secret_relations {
-        // TF-P-7: project a fresh `Vec<FactionRelation>` rather than
-        // `Arc::make_mut`-cloning the entire matrix. `make_mut` triggers a
-        // deep clone whenever the matrix Arc is shared (which it almost
-        // always is — analysis pipelines hand the same sector through
-        // multiple briefing applications); the projection below clones only
-        // the pairs slice and rebuilds the Arc in one go.
-        let projected: Vec<crate::relations::FactionRelation> = out
-            .relations
-            .pairs
-            .iter()
-            .map(|rel| {
-                let mut r = rel.clone();
-                r.secret_attitude = r.public_attitude;
-                r.secret_stance = r.public_stance;
-                r.stance = r.public_stance;
-                r.a_to_b.secret_attitude = r.a_to_b.public_attitude;
-                r.a_to_b.secret_stance = r.a_to_b.public_stance;
-                r.b_to_a.secret_attitude = r.b_to_a.public_attitude;
-                r.b_to_a.secret_stance = r.b_to_a.public_stance;
-                r
-            })
-            .collect();
-        out.relations = std::sync::Arc::new(crate::relations::RelationsMatrix {
-            pairs: projected,
-            feed_conflict: out.relations.feed_conflict,
-        });
+    }
+    if !p.show_secret_relations {
+        drop_secrets(&mut out, p.observer_faction.as_deref());
     }
 
     // Drop unknown factions from top-level list.
@@ -305,6 +281,35 @@ pub fn apply(sector: &GeneratedSector, profile: &BriefingProfile) -> BriefingPac
         redacted_factions: redacted_factions.into_iter().collect(),
         redacted_routes: redacted_routes.into_iter().collect(),
     }
+}
+
+/// Takes out what only the GM and the secret services know: who rules from the shadows, the secret
+/// side of the relations, and the history, which tells of both.
+pub(crate) fn drop_secrets(sector: &mut GeneratedSector, observer: Option<&str>) {
+    let is_secret = |id: &mut FactionId| Some(id.as_str()) != observer;
+    for sys in &mut sector.systems {
+        sys.control.hidden_master.take_if(is_secret);
+        for w in &mut sys.worlds {
+            w.control.hidden_master.take_if(is_secret);
+        }
+    }
+    sector.chronicle = Default::default();
+    // Made anew instead of `Arc::make_mut`, which would copy the whole matrix first.
+    let public = sector.relations.pairs.iter().map(|rel| {
+        let mut r = rel.clone();
+        r.secret_attitude = r.public_attitude;
+        r.secret_stance = r.public_stance;
+        r.stance = r.public_stance;
+        r.a_to_b.secret_attitude = r.a_to_b.public_attitude;
+        r.a_to_b.secret_stance = r.a_to_b.public_stance;
+        r.b_to_a.secret_attitude = r.b_to_a.public_attitude;
+        r.b_to_a.secret_stance = r.b_to_a.public_stance;
+        r
+    });
+    sector.relations = std::sync::Arc::new(crate::relations::RelationsMatrix {
+        pairs: public.collect(),
+        feed_conflict: sector.relations.feed_conflict,
+    });
 }
 
 fn redact_world_presences(
@@ -711,6 +716,29 @@ mod tests {
             let json = serde_json::to_string(&pack.sector).unwrap();
             assert!(!json.contains("traitor"), "{audience}: {json}");
             assert!(!json.contains("by_observer"), "{audience}: {json}");
+        }
+    }
+
+    #[test]
+    fn who_rules_from_the_shadows_stays_a_secret() {
+        let mut s = make_sector();
+        s.systems[0].control.hidden_master = Some("cult".into());
+        s.systems[0].worlds[0].control.hidden_master = Some("cult".into());
+        s.systems[0].worlds[0].control.contested = true;
+        s.chronicle = crate::history::derive_with(&s, &Default::default());
+        for (audience, knows) in [
+            (AudiencePreset::GmFullTruth, true),
+            (AudiencePreset::Inquisition, true),
+            (AudiencePreset::ImperialNavy, false),
+            (AudiencePreset::RogueTrader, false),
+            (AudiencePreset::LocalGovernor, false),
+            (AudiencePreset::PublicAtlas, false),
+        ] {
+            let pack = apply(&s, &preset(audience));
+            let json = serde_json::to_string(&pack.sector).unwrap();
+            for secret in [r#""hidden_master":"cult""#, "covert influence"] {
+                assert_eq!(json.contains(secret), knows, "{audience}: {secret}");
+            }
         }
     }
 

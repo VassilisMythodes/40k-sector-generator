@@ -70,7 +70,7 @@ fn event_rules_that_would_fill_the_memory_are_refused() {
     copy_dir_all(fixture_dir().as_std_path(), dir.as_std_path());
     let file = dir.join("data/history.toml");
     let text = std::fs::read_to_string(&file).unwrap();
-    for (events, opens) in [(200_000, true), (300_000, false), (u32::MAX, false)] {
+    for (events, opens) in [(20_000, true), (30_000, false), (u32::MAX, false)] {
         let rule = format!("\n[[history.event_rules]]\nminimum_events = {events}\n");
         std::fs::write(&file, format!("{text}{rule}")).unwrap();
         assert_eq!(load_project(&dir).is_ok(), opens, "{events}");

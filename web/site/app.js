@@ -88,8 +88,8 @@ export async function startApp(name) {
     document.title = program.start(canvas, args);
   } catch (e) {
     note();
-    const why = e instanceof WebAssembly.RuntimeError ? 'It may have run out of memory.' : OFFLINE;
-    crashed(typeof e === 'string' ? e : `${e}. ${why}`, 'The program could not start');
+    const known = typeof e === 'string' || e instanceof WebAssembly.RuntimeError;
+    crashed(known ? e : `${e}. ${OFFLINE}`, 'The program could not start');
   }
 }
 
@@ -292,6 +292,7 @@ let down = false;
 function crashed(why, heading = 'The program stopped') {
   if (down) return;
   console.error(why); // web/check.mjs looks for it
+  if (why instanceof WebAssembly.RuntimeError) why = `${why}. It may have run out of memory.`;
   down = true;
   unsaved = false;
   const files = workAtRisk() ? [' ', make('button', { type: 'button', onclick: () => openFiles({}) }, 'Files')] : [];
