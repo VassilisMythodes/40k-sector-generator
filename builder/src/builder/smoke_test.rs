@@ -34,6 +34,8 @@ pub(super) fn generated() -> BuilderState {
     let input = state.synthesize_project_input().unwrap();
     state.sector = sectorforge::generate_sector(input).unwrap().into();
     state.index = BuilderIndex::rebuild(&state.sector);
+    state.derivations = Default::default(); // not every checkout has a sector to derive from
+    state.adopt_stored_derivations();
     state
 }
 

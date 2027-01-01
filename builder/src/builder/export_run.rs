@@ -125,8 +125,12 @@ pub fn write_overlay(
                 .clone()
                 .unwrap_or_else(|| config.history.clone());
             cfg.enabled = true;
-            let report = sectorforge::derive_history_with(sector, &cfg);
-            sectorforge::write_history(dir, &report, &cfg)
+            // The chronicle has the events of the user too.
+            if sector.chronicle.is_empty() {
+                let report = sectorforge::derive_history_with(sector, &cfg);
+                return sectorforge::write_history(dir, &report, &cfg);
+            }
+            sectorforge::write_history(dir, &sector.chronicle, &cfg)
         }
         Overlay::Personae => {
             let cfg = cats.personae.clone().unwrap_or_default();

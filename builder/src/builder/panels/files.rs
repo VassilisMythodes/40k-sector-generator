@@ -561,7 +561,14 @@ mod tests {
         open.buffer.push_str("# mine");
         std::fs::write(&file, "[relations]\nfeed_conflict = true\n").unwrap();
         super::super::conflict_resolver::reload(&mut state, "relations.toml");
-        assert!(state.data_catalogs.relations.as_ref().unwrap().feed_conflict);
+        assert!(
+            state
+                .data_catalogs
+                .relations
+                .as_ref()
+                .unwrap()
+                .feed_conflict
+        );
         let open = &state.toml_editor.open["relations.toml"];
         assert!(open.buffer.ends_with("# mine"));
         assert!(state.has_unsaved_changes());

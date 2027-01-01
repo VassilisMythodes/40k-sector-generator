@@ -1,5 +1,7 @@
 //! Output DTOs + `EventKind` taxonomy (no derivation logic).
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -9,6 +11,10 @@ pub struct HistoryReport {
     #[serde(default)]
     pub eras: Vec<super::config::HistoryEra>,
     pub events: Vec<HistoryEvent>,
+    /// Ids of the generated events that the user has deleted. A file does not name them: they are
+    /// just missing.
+    #[serde(skip)]
+    pub deleted: BTreeSet<String>,
 }
 
 pub type SectorChronicle = HistoryReport;

@@ -247,6 +247,7 @@ fn show_generate_row(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 fn regenerate_preview(state: &mut BuilderState) {
+    state.refresh_for_save(); // the pack holds relations, economy and history
     let profile = build_profile(state);
     let pack = sectorforge::apply_briefing(&state.sector, &profile);
     let md = briefing::render_markdown(&pack, &profile);

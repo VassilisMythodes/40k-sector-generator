@@ -29,7 +29,7 @@ use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::state::{BuilderTab, EntityRef};
-use crate::builder::BuilderState;
+use crate::builder::{BuilderState, DerivationKind};
 
 /// Human label for a `ResourceVector` component key (§E1). Falls back to the raw
 /// key for any future field so nothing renders blank.
@@ -164,20 +164,21 @@ fn show_header_actions(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         if ui
             .button("↺  Re-derive economy")
-            .on_hover_text("Recompute every world and system figure from the current map and economy settings")
+            .on_hover_text("Recompute every world and system figure from the current map and economy settings. Values that you set before this project was opened are replaced too.")
             .clicked()
         {
             state.recompute_economy();
         }
-        let enabled = state.sector.economy.enabled;
-        let badge = if enabled {
-            RichText::new("● Figures up to date").color(palette::success())
-        } else {
-            RichText::new("● Not derived yet — click Re-derive")
+        let badge = if !state.sector.economy.enabled {
+            RichText::new("● Not derived yet — click Re-derive").color(palette::warning())
+        } else if state.derivations.is_stale(DerivationKind::Economy) {
+            RichText::new("● Older than your last changes — click Re-derive")
                 .color(palette::warning())
+        } else {
+            RichText::new("● Figures up to date").color(palette::success())
         };
         ui.label(badge).on_hover_text(
-            "Whether the economy figures have been computed for this sector (schema: economy.enabled).",
+            "Whether the economy figures have been computed for the sector as it is now (schema: economy.enabled).",
         );
         ui.label(format!(
             "{} worlds · {} systems · {} routes · {} supply links",

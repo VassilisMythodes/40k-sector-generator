@@ -3,7 +3,7 @@
 //! debounced validation, and the synthetic `ProjectInput` builder used by
 //! both validation and per-system regeneration.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use web_time::Instant;
 
 use camino::Utf8PathBuf;
@@ -145,9 +145,11 @@ impl BuilderState {
     fn derivation_config_digest(&self, kind: DerivationKind) -> Option<String> {
         match kind {
             DerivationKind::Personae => digest_input(&self.data_catalogs.personae),
-            DerivationKind::Hooks => {
-                digest_input(&(&self.data_catalogs.hooks, self.hooks_panel.player_edition))
-            }
+            DerivationKind::Hooks => digest_input(&(
+                &self.data_catalogs.hooks,
+                self.hooks_panel.player_edition,
+                &*self.sector.economy,
+            )),
             DerivationKind::Sites => {
                 digest_input(&(&self.data_catalogs.sites, self.sites_panel.player_edition))
             }
@@ -248,6 +250,14 @@ impl BuilderState {
         if !self.derivations.is_stale(kind) {
             return;
         }
+        let known = self.derivations.fingerprints.get(&kind);
+        if known.is_some_and(String::is_empty) {
+            // It came with the sector, and only that knows what the user has set in ECONOMY.
+            if kind != DerivationKind::Economy {
+                self.recompute_derivation(kind);
+            }
+            return;
+        }
         // No usable cache key (input failed to serialize): recompute fresh and
         // leave the kind un-memoized rather than read/compare a colliding entry.
         let Some(current) = self.derivation_fingerprint(kind) else {
@@ -259,10 +269,10 @@ impl BuilderState {
             return;
         }
         self.recompute_derivation(kind);
-        self.mark_derivation_fresh(kind);
     }
 
-    /// Dispatch a stale auto-derived overlay to its `recompute_*` method.
+    /// Dispatch a stale auto-derived overlay to its `recompute_*` method, which
+    /// marks it fresh.
     /// Only the eight overlays with a state-level recompute are handled; the
     /// rest are panel-driven or computed live each frame.
     fn recompute_derivation(&mut self, kind: DerivationKind) {
@@ -419,28 +429,63 @@ impl BuilderState {
         self.mark_derivation_fresh(DerivationKind::Relations);
     }
 
+    /// For a sector from a file or the generator: what it has brought along
+    /// follows the edits from now on, like what was derived here.
+    pub(crate) fn adopt_stored_derivations(&mut self) {
+        let sector = &self.sector;
+        let stored = [
+            (DerivationKind::Economy, sector.economy.enabled),
+            (
+                DerivationKind::Relations,
+                !sector.relations.pairs.is_empty(),
+            ),
+            (DerivationKind::History, !sector.chronicle.is_empty()),
+        ];
+        for (kind, stored) in stored {
+            let known = self.derivations.fingerprints.get(&kind);
+            if stored && known.is_none_or(String::is_empty) {
+                self.derivations.mark_fresh(kind, String::new());
+            }
+        }
+    }
+
+    /// For a sector from a file, which does not name the events that the user has
+    /// deleted: they are what its sector gives and its chronicle lacks. Nobody can
+    /// tell when it has events that the sector does not give.
+    pub(crate) fn find_deleted_events(&mut self) {
+        if self.sector.chronicle.is_empty() {
+            return;
+        }
+        let ids = |c: &sectorforge::history::SectorChronicle| -> BTreeSet<String> {
+            c.events.iter().map(|e| e.id.clone()).collect()
+        };
+        let stored = ids(&self.sector.chronicle);
+        let all = ids(&self.compute_chronicle(true));
+        if stored.is_subset(&all) {
+            self.sector.chronicle.deleted = &all - &stored;
+        }
+    }
+
     /// §H6 helper: derive a fresh chronicle from the live sector + history
-    /// catalog while preserving every `manual = true` event. Pure — installs
+    /// catalog while preserving every `manual = true` event. Events that the user
+    /// has deleted stay away, unless `with_deleted`. Pure — installs
     /// nothing — so the passive ([`Self::recompute_chronicle`]) and undoable
     /// ([`Self::recompute_chronicle_undoable`]) paths share one body.
-    fn compute_chronicle(&self) -> sectorforge::history::SectorChronicle {
+    fn compute_chronicle(&self, with_deleted: bool) -> sectorforge::history::SectorChronicle {
         let cfg = self.data_catalogs.history.clone().unwrap_or_default();
-        let manual: Vec<sectorforge::history::HistoryEvent> = self
-            .sector
-            .chronicle
-            .events
-            .iter()
-            .filter(|e| e.manual)
-            .cloned()
-            .collect();
+        let old = &self.sector.chronicle;
+        let manual: Vec<sectorforge::history::HistoryEvent> =
+            old.events.iter().filter(|e| e.manual).cloned().collect();
         let mut report = sectorforge::history::derive_with(&self.sector, &cfg);
+        if !with_deleted {
+            report.deleted.clone_from(&old.deleted);
+        }
         report
             .events
-            .retain(|e| manual.iter().all(|m| m.id != e.id));
+            .retain(|e| !report.deleted.contains(&e.id) && manual.iter().all(|m| m.id != e.id));
         report.events.extend(manual);
-        report
-            .events
-            .sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
+        // Stable: on the same day the generated ones keep the order of the generator.
+        report.events.sort_by(|a, b| a.date.cmp(&b.date));
         report
     }
 
@@ -459,7 +504,7 @@ impl BuilderState {
     /// chronicle writer left; it preserves manual events and self-heals on the
     /// next pump, so it carries no data-loss risk.
     pub fn recompute_chronicle(&mut self) {
-        self.sector.chronicle = self.compute_chronicle();
+        self.sector.chronicle = self.compute_chronicle(false);
         self.dirty = true;
         self.mark_validation_dirty();
         self.trigger_auto_save();
@@ -470,13 +515,15 @@ impl BuilderState {
     /// command bus as an `EditChronicle` so the recompute is undoable. Used by
     /// the "Regenerate chronicle" button and the `history_auto_recompute`
     /// catalog-edit trigger. Manual events are preserved (via
-    /// [`Self::compute_chronicle`]); `run` captures the prior chronicle as the
-    /// undo `before`, and the overlay is re-marked fresh afterwards.
+    /// [`Self::compute_chronicle`], which knows `with_deleted`); `run` captures
+    /// the prior chronicle as the undo `before`, and the overlay is re-marked
+    /// fresh afterwards.
     pub fn recompute_chronicle_undoable(
         &mut self,
+        with_deleted: bool,
     ) -> Result<(), crate::builder::errors::BuilderError> {
         use crate::builder::command::BuilderCommand;
-        let after = self.compute_chronicle();
+        let after = self.compute_chronicle(with_deleted);
         self.run(BuilderCommand::EditChronicle {
             before: None,
             after: Box::new(after),
@@ -513,6 +560,7 @@ impl BuilderState {
     /// appended by `derive_with` itself, so the recompute path automatically
     /// preserves them across regenerates.
     pub fn recompute_hooks(&mut self) {
+        self.ensure_fresh(DerivationKind::Economy); // they tell of its stranded worlds
         let mut cfg = self.data_catalogs.hooks.clone().unwrap_or_default();
         cfg.hide_hidden_hooks = self.hooks_panel.player_edition;
         let report = sectorforge::hooks::derive_with(&self.sector, &cfg);
@@ -757,9 +805,15 @@ impl BuilderState {
         if inv_count > 0 {
             parts.push(format!("{inv_count} invariant violation(s)"));
         }
+        // Strict mode is about warnings only.
+        let or = if val_errors == 0 && inv_count == 0 {
+            " (or turn off strict mode)"
+        } else {
+            ""
+        };
         Some(format!(
             "Export refused — {}. Resolve them in the VALIDATION / INVARIANTS \
-             tabs (or turn off strict mode), then export again.",
+             tabs{or}, then export again.",
             parts.join(" + ")
         ))
     }

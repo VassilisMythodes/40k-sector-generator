@@ -381,6 +381,8 @@ pub fn open_project(project_dir: &Utf8Path) -> Result<BuilderState, BuilderError
     state.index = index;
     state.config = input.config;
     state.data_catalogs = catalogs;
+    state.adopt_stored_derivations();
+    state.find_deleted_events();
     let root = input.root_dir.clone();
     state.project_path = Some(root.clone());
     state.dirty = false;
@@ -880,7 +882,7 @@ where
 }
 
 /// §P6: best-effort MRU push. Failures are swallowed because preferences are
-/// non-critical — a missing `$HOME` or unreadable file must not block a
+/// non-critical — a missing home folder or unreadable file must not block a
 /// successful open/save.
 fn push_recent_silent(root: &Utf8Path) {
     let mut prefs = super::preferences::Preferences::load();

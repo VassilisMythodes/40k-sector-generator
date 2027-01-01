@@ -572,6 +572,7 @@ fn run_overlay(state: &mut BuilderState, overlay: Overlay) {
     let Some(dir) = state.export.output_dir.clone() else {
         return;
     };
+    state.refresh_for_save();
     let written = write_overlay(
         &state.sector,
         &state.config,
@@ -665,5 +666,45 @@ mod tests {
         assert!(dir.join("sector.json").exists());
         assert!(dir.join("sector.md").exists());
         assert!(dir.join("manifest.json").exists());
+    }
+
+    #[test]
+    fn a_single_report_is_of_the_present_sector_and_has_my_events() {
+        use crate::builder::command::BuilderCommand;
+        let tmp = tempdir().unwrap();
+        let dir = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+        let mut state = crate::builder::smoke_test::generated();
+        state.export.output_dir = Some(dir.clone());
+        state.recompute_economy();
+        let id = state.sector.systems[0].id.clone();
+        let mut mine = Box::new(state.sector.chronicle.events[0].clone());
+        (mine.id, mine.manual) = ("told-by-hand".into(), true);
+        for command in [
+            BuilderCommand::EditEvent {
+                index: 0,
+                before: None,
+                after: Some(mine),
+            },
+            BuilderCommand::RemoveSystem {
+                id: id.clone(),
+                before: None,
+                removed_routes: Vec::new(),
+            },
+        ] {
+            state.run(command).unwrap();
+        }
+        let before = serde_json::to_string(&*state.sector.relations).unwrap();
+        for overlay in [Overlay::Relations, Overlay::Economy, Overlay::History] {
+            run_overlay(&mut state, overlay);
+        }
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert!(!read("economy.json").contains(id.as_str()));
+        assert!(!read("history.json").contains(id.as_str()));
+        assert!(read("history.json").contains("told-by-hand"));
+        let now = serde_json::to_string(&*state.sector.relations).unwrap();
+        assert_ne!(now, before);
+        let written: serde_json::Value = serde_json::from_str(&read("relations.json")).unwrap();
+        let now: serde_json::Value = serde_json::from_str(&now).unwrap();
+        assert_eq!(written["matrix"]["pairs"], now["pairs"]);
     }
 }

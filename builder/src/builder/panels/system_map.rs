@@ -177,13 +177,7 @@ pub(super) fn apply_system_menu_action(state: &mut BuilderState, action: SystemM
             duplicate_world(state, &system, &world);
         }
         SystemMenuAction::RemoveWorld { world } => {
-            let cmd = BuilderCommand::RemoveWorld {
-                world,
-                before: None,
-                parent_system: None,
-                parent_position: None,
-            };
-            if let Err(e) = state.run(cmd) {
+            if let Err(e) = state.remove_world(&world) {
                 state.feedback.modal =
                     Some(ModalKind::Message(format!("Remove world failed: {e}")));
             }
@@ -314,12 +308,7 @@ fn duplicate_world(state: &mut BuilderState, system: &SystemId, source: &WorldId
     draft.name = new_name;
     // Mirror the source's orbit so the duplicate lands on the same ring.
     draft.orbit = source_payload.orbit;
-    let cmd = BuilderCommand::EditWorld {
-        world: new_id,
-        before: None,
-        after: Box::new(draft),
-    };
-    if let Err(e) = state.run(cmd) {
+    if let Err(e) = state.edit_world(new_id, |w| *w = draft) {
         state.feedback.modal = Some(ModalKind::Message(format!("Duplicate world failed: {e}")));
     }
 }

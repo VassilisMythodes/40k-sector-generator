@@ -148,12 +148,12 @@ fn show_header_actions(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         if widgets::primary_button(ui, "🔄  Regenerate chronicle")
             .on_hover_text(
-                "Rebuild the chronicle from the current sector. Events you added or hand-edited are kept.",
+                "Rebuild the chronicle from the current sector. Events you added or hand-edited are kept, and events you deleted come back.",
             )
             .clicked()
         {
             // D2/D11: undoable regenerate — lands on the command bus.
-            if let Err(e) = state.recompute_chronicle_undoable() {
+            if let Err(e) = state.recompute_chronicle_undoable(true) {
                 state.feedback.last_save_error = Some(format!("chronicle regenerate failed: {e}"));
             }
         }
@@ -1406,7 +1406,7 @@ fn on_catalog_edited(state: &mut BuilderState) {
     if state.history_panel.auto_recompute {
         // D2/D11: route through the bus so the auto-recompute is undoable and
         // cannot silently diverge from a prior EditChronicle on the undo stack.
-        if let Err(e) = state.recompute_chronicle_undoable() {
+        if let Err(e) = state.recompute_chronicle_undoable(false) {
             state.feedback.last_save_error = Some(format!("chronicle regenerate failed: {e}"));
         }
     }
