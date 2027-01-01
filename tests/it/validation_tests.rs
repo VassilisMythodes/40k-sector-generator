@@ -111,6 +111,34 @@ fn m42_rows(usable: usize, excluded: usize) -> sectorforge::ProjectInput {
     input
 }
 
+/// An orbit is a byte, so the 256th world would have none.
+#[test]
+fn a_system_with_more_than_255_worlds_is_refused() {
+    let generate = |worlds| {
+        let mut input = m42();
+        let g = &mut input.config.generation;
+        g.system_count = 1;
+        (g.min_worlds_per_system, g.max_worlds_per_system) = (worlds, worlds);
+        sectorforge::generate_sector(input)
+    };
+    assert_eq!(generate(255).unwrap().systems[0].worlds.len(), 255);
+    for worlds in [256, usize::MAX] {
+        let error = generate(worlds).unwrap_err().to_string();
+        assert!(error.contains("max_worlds_per_system"), "{error}");
+    }
+}
+
+/// These two only say how much is wanted at most.
+#[test]
+fn a_huge_wish_does_not_stop_the_generation() {
+    let mut input = m42();
+    input.config.generation.world_feature_count = usize::MAX;
+    assert!(sectorforge::generate_sector(input).is_ok());
+    let corner = sectorforge::HexCoord { q: 0, r: 0 };
+    let hexes = sectorforge::regions::seed_region("s", "d", corner, usize::MAX, 4, 4, &[]);
+    assert_eq!(hexes.len(), 16);
+}
+
 fn has_err(r: &sectorforge::ValidationReport, code: &str) -> bool {
     r.errors.iter().any(|e| e.code == code)
 }

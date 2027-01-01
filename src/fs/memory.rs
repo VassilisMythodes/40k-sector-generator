@@ -189,12 +189,24 @@ pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> 
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let entry = disk().get(&key(path.as_ref())?)?;
     let packed = entry.file.ok_or(ErrorKind::IsADirectory)?;
-    let mut bytes = Vec::with_capacity(packed.len as usize);
+    let mut bytes = Vec::new();
+    let too_large = |_| Error::new(ErrorKind::OutOfMemory, "the file is too large to be read");
+    let len = packed.len.try_into().unwrap_or(usize::MAX);
+    bytes.try_reserve_exact(len).map_err(too_large)?;
     DeflateDecoder::new(&packed.data[..]).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
 pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
+    let path = path.as_ref();
+    // Settings can take 50 times their size in memory, and an error in them shows a whole line.
+    const MOST: u64 = 8 << 20;
+    let len = metadata(path)?.len();
+    if len > MOST && path.extension().is_some_and(|e| e == "toml") {
+        let [len, most] = [len, MOST].map(crate::human_bytes);
+        let message = format!("the file has {len}; at most {most} are possible");
+        return Err(Error::new(ErrorKind::OutOfMemory, message));
+    }
     String::from_utf8(read(path)?).map_err(|e| Error::new(ErrorKind::InvalidData, e))
 }
 
@@ -217,8 +229,12 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     disk.get(&from)?;
     let tree = disk.tree(&from);
     disk.remove(&from);
-    for (k, entry) in tree {
-        disk.insert(&format!("{to}{}", &k[from.len()..]), entry.file)?;
+    for (k, entry) in &tree {
+        let moved = disk.insert(&format!("{to}{}", &k[from.len()..]), entry.file.clone());
+        if moved.is_err() {
+            disk.entries.extend(tree);
+            return moved;
+        }
     }
     Ok(())
 }
@@ -615,6 +631,29 @@ mod tests {
         assert!(metadata("/std/b/two.txt").is_err());
         remove_dir_all("/std/b").unwrap();
         assert!(metadata("/std/b/one.txt").is_err());
+    }
+
+    #[test]
+    fn a_file_too_large_to_be_read_is_an_error() {
+        for (file, len) in [("/huge.txt", u64::MAX), ("/huge.toml", 9 << 20)] {
+            let mut packed = pack(b"x").unwrap();
+            packed.len = len;
+            disk().insert(file, Some(packed)).unwrap();
+            let error = read_to_string(file).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::OutOfMemory);
+            remove_file(file).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_rename_that_fails_loses_nothing() {
+        write("/keep/x.tmp", "new").unwrap();
+        write("/keep/file", "").unwrap();
+        create_dir_all("/keep/folder").unwrap();
+        for to in ["/keep/folder", "/keep/file/x"] {
+            assert!(rename("/keep/x.tmp", to).is_err());
+            assert_eq!(read_to_string("/keep/x.tmp").unwrap(), "new");
+        }
     }
 
     #[test]

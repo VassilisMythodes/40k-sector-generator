@@ -20,6 +20,13 @@ fn scaled_render_is_larger() {
 }
 
 #[test]
+fn a_picture_larger_than_the_memory_is_an_error() {
+    let sector = empty_sector("a", "a", "a", 1 << 20, 1 << 20);
+    let error = write_sector_png_to_with(&sector, "a.png".into(), 8, None, Default::default());
+    assert!(error.unwrap_err().to_string().contains("memory"));
+}
+
+#[test]
 fn glyph_returns_blank_for_space() {
     assert_eq!(primitives::glyph(' '), [0; 7]);
 }

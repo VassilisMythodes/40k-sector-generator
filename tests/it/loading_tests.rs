@@ -64,6 +64,19 @@ fn read_relative_allows_benign_nested_paths() {
     );
 }
 
+#[test]
+fn event_rules_that_would_fill_the_memory_are_refused() {
+    let (_tmp, dir) = tempdir_utf8();
+    copy_dir_all(fixture_dir().as_std_path(), dir.as_std_path());
+    let file = dir.join("data/history.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    for (events, opens) in [(200_000, true), (300_000, false), (u32::MAX, false)] {
+        let rule = format!("\n[[history.event_rules]]\nminimum_events = {events}\n");
+        std::fs::write(&file, format!("{text}{rule}")).unwrap();
+        assert_eq!(load_project(&dir).is_ok(), opens, "{events}");
+    }
+}
+
 fn example_dir(name: &str) -> Utf8PathBuf {
     Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("examples")

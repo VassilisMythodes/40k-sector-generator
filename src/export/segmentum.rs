@@ -316,7 +316,18 @@ pub fn load_segmentum_file(path: &Utf8Path) -> Result<SegmentumFile, SectorError
     let text = fs::read_to_string(path).map_err(|e| SectorError::io(path.as_str(), e))?;
     let parsed: SegmentumFile = toml::from_str(&text)
         .map_err(|e| SectorError::config_parse(path.as_str(), e.to_string()))?;
+    check_grid(path, parsed.segmentum.columns, parsed.segmentum.rows)?;
     Ok(parsed)
+}
+
+/// Refuses a grid with too many places, because the programs draw each of them.
+pub(crate) fn check_grid(file: &Utf8Path, columns: u32, rows: u32) -> Result<(), SectorError> {
+    const MOST: u64 = 250_000;
+    if u64::from(columns) * u64::from(rows) <= MOST {
+        return Ok(());
+    }
+    let message = format!("{columns} columns x {rows} rows; at most {MOST} places are possible");
+    Err(SectorError::config_parse(file.as_str(), message))
 }
 
 // ── Compose ──────────────────────────────────────────────────────────────────
@@ -614,11 +625,7 @@ fn stitch_children(
         by_slot.insert((c.column, c.row), c);
     }
 
-    let cap = children
-        .len()
-        .saturating_mul(2)
-        .saturating_mul(file.stitch.max_links_per_pair as usize);
-    let mut links: Vec<InterSectorLink> = Vec::with_capacity(cap);
+    let mut links: Vec<InterSectorLink> = Vec::new();
     let mut link_idx: u32 = 1;
 
     // Walk slots in (col, row) order. Emit only east + south neighbours so
@@ -742,7 +749,7 @@ fn stitch_pair(
     let mut rng = rng::stage_rng(stitch_seed, "stitch", &format!("{}:{}", a.id, b.id));
 
     let cap = stitch.max_links_per_pair as usize;
-    let mut chosen: Vec<InterSectorLink> = Vec::with_capacity(cap);
+    let mut chosen: Vec<InterSectorLink> = Vec::new();
     let mut used_a: BTreeSet<usize> = BTreeSet::new();
     let mut used_b: BTreeSet<usize> = BTreeSet::new();
     if cap == 0 {
@@ -1085,6 +1092,19 @@ mod tests {
         assert_eq!(links[0].to_child_id, "beta");
         assert_eq!(links[0].from_system_id, "sys-0001"); // (q=3, r=1)
         assert_eq!(links[0].to_system_id, "sys-0001"); // (q=0, r=1)
+    }
+
+    #[test]
+    fn a_huge_number_of_links_is_only_a_wish() {
+        let text = "[segmentum]\nid = 's'\ntitle = 'S'\nstitch_seed = 's'\ncolumns = 2\nrows = 1\n\
+                    [stitch]\nmax_links_per_pair = 4294967295";
+        let sectors = BTreeMap::from([
+            ("alpha".into(), mk_sector("a", 4, 4, &[(3, 1)])),
+            ("beta".into(), mk_sector("b", 4, 4, &[(0, 1)])),
+        ]);
+        let children = [mk_child("alpha", 0, 0), mk_child("beta", 1, 0)];
+        let links = stitch_children(&toml::from_str(text).unwrap(), &children, &sectors);
+        assert_eq!(links.len(), 1);
     }
 
     #[test]

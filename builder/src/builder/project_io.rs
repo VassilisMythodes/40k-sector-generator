@@ -1029,6 +1029,8 @@ pub fn reload_catalog(
     if state.config.inputs.history.as_deref() == Some(rel) {
         let file =
             toml::from_str::<HistoryFile>(text).map_err(|e| reload_err("HistoryFile", rel, e))?;
+        sectorforge::input::check_events(rel, &file.history, &state.config)
+            .map_err(|e| reload_err("HistoryFile", rel, e))?;
         state.data_catalogs.history = Some(file.history);
         // Audit finding #21: history has no DepClass — stale the kind directly.
         state.invalidate_derivation_kinds(&[DerivationKind::History]);

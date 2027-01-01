@@ -402,6 +402,7 @@ pub fn load_segmentum_json(
     let segmentum: segmentum::Segmentum = serde_json::from_str(&text).map_err(|e| {
         SectorError::config_parse(p.as_str(), format!("invalid segmentum json: {e}"))
     })?;
+    segmentum::check_grid(p, segmentum.columns, segmentum.rows)?;
     // Each id is the name of a folder that programs read and save in.
     for child in &segmentum.children {
         input::check_inside(p.as_str(), &child.id)?;

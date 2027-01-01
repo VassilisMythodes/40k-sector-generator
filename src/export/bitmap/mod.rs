@@ -91,12 +91,8 @@ pub fn write_sector_png_to_with(
     let (_, w, h) = image_size(sector, &Geom::new(scale, &opts.theme), &opts);
     let bytes = 4 * w as u64 * h as u64;
     // A web page has 4 GB, and packing a picture can take more than five times its size.
-    let most = if cfg!(target_arch = "wasm32") {
-        512 << 20
-    } else {
-        isize::MAX as u64
-    };
-    if bytes > most {
+    let page_is_full = cfg!(target_arch = "wasm32") && bytes > 512 << 20;
+    if page_is_full || Vec::<u8>::new().try_reserve_exact(bytes as usize).is_err() {
         let message = format!(
             "a map of {w}x{h} pixels does not fit into this program's memory; \
              use a smaller scale (sector_scale) or SVG"
