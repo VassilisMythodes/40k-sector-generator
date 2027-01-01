@@ -305,7 +305,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
 
         let mut remove_at: Option<usize> = None;
         let mut edits: Vec<(usize, WorldFactionPresence)> = Vec::new();
-        let mut lock_toggles: Vec<(FactionId, bool)> = Vec::new();
+        let mut lock_toggles = Vec::new();
 
         egui::ScrollArea::vertical()
             .id_salt(("c1_scroll", world_id.as_str()))
@@ -314,9 +314,8 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                 for (i, p) in presences.iter().enumerate() {
                     let mut edit = p.clone();
                     let mut row_remove = false;
-                    let mut locked = state
-                        .dominance_locked
-                        .contains(&(world_id.clone(), p.faction_id.clone()));
+                    let lock = dominance_lock(&world_id, p);
+                    let mut locked = state.dominance_locked.contains(&lock);
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             let label = factions
@@ -427,7 +426,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             ui.checkbox(&mut locked, "Lock")
                                 .on_hover_text("Keep this dominance fixed instead of auto-deriving it");
                             if was_locked != locked {
-                                lock_toggles.push((p.faction_id.clone(), locked));
+                                lock_toggles.push((lock, locked));
                                 if !locked {
                                     edit.dominance = derived;
                                 }
@@ -449,15 +448,11 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
             });
 
         // Apply lock toggles to side-table first.
-        for (faction_id, locked) in lock_toggles {
+        for (lock, locked) in lock_toggles {
             if locked {
-                state
-                    .dominance_locked
-                    .insert((world_id.clone(), faction_id));
+                state.dominance_locked.insert(lock);
             } else {
-                state
-                    .dominance_locked
-                    .remove(&(world_id.clone(), faction_id));
+                state.dominance_locked.remove(&lock);
             }
         }
         // §R4 (CTL-1): per-presence edits + remove route through `edit_world` so
@@ -466,8 +461,8 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
         // above/below (it is UI lock state, not sector model).
         if !edits.is_empty() || remove_at.is_some() {
             if let Some(i) = remove_at {
-                let faction = presences[i].faction_id.clone();
-                state.dominance_locked.remove(&(world_id.clone(), faction));
+                let lock = dominance_lock(&world_id, &presences[i]);
+                state.dominance_locked.remove(&lock);
             }
             if let Err(e) = state.edit_world(world_id.clone(), |w| {
                 for (i, p) in edits {
@@ -485,6 +480,15 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
         ui.separator();
         show_add_presence_row(ui, state, &world_id, sys_idx, w_idx, &factions);
     });
+}
+
+/// One faction can be on a world several times, each time with another part of it.
+fn dominance_lock(
+    world: &WorldId,
+    p: &WorldFactionPresence,
+) -> (WorldId, FactionId, Option<FactionId>) {
+    let part = p.subfaction_id.clone();
+    (world.clone(), p.faction_id.clone(), part)
 }
 
 /// Compare only the panel-editable subset of a [`WorldFactionPresence`].

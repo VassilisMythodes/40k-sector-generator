@@ -1227,8 +1227,7 @@ fn read_catalog(state: &mut BuilderState, rel: &str, text: &str) -> Result<(), C
 
 /// Puts a sector from a file in the place of the one in memory.
 fn take_over(state: &mut BuilderState, sector: GeneratedSector) {
-    state.sector = sector.into();
-    state.index = BuilderIndex::rebuild(&state.sector);
+    state.replace_sector(sector);
     // The sector brings these along, with what the user has set by hand.
     let ledger = &mut state.derivations;
     for kind in [

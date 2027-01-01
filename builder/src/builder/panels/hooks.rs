@@ -479,9 +479,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             );
         }
     }
-    // §FRIENDLY_PANEL_PASS transform #7: a hand-written hook bypasses the undo bus,
-    // so the in-card 🗑 only *requests* the delete; confirm it after the `cfg`
-    // borrow ends (the label is read while it is still live).
+    // §FRIENDLY_PANEL_PASS transform #7: the 🗑 only asks, with a label from `cfg`.
     let pending_delete = remove_idx.and_then(|idx| {
         cfg.manual.get(idx).map(|h| {
             let label = if h.title.is_empty() {
@@ -507,7 +505,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
 
 /// §FRIENDLY_PANEL_PASS transform #7: delete the manual hook at `idx` (confirmed
 /// payload of [`ModalKind::ConfirmDestructive`]) and run the catalogue-edited
-/// bookkeeping. Manual hooks bypass the undo bus.
+/// bookkeeping.
 pub(crate) fn delete_manual(state: &mut BuilderState, idx: usize) {
     // Audit finding #8: dispatched from the confirm modal (out of session), so
     // commit immediately via `edit_catalogs` for one undoable entry.

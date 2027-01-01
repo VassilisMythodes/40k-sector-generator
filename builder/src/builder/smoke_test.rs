@@ -288,7 +288,8 @@ fn the_dominance_that_the_user_picks_stays() {
     let mut state = generated();
     let worlds = &state.sector.systems[0].worlds;
     let world = worlds.iter().find(|w| w.factions.len() == 1).unwrap();
-    let (id, faction) = (world.id.clone(), world.factions[0].faction_id.clone());
+    let (id, p) = (world.id.clone(), &world.factions[0]);
+    let lock = (id.clone(), p.faction_id.clone(), p.subfaction_id.clone());
     let set = |w: &mut sectorforge::sector_model::GeneratedWorld| {
         w.factions[0].dominance = DominanceState::Influence;
     };
@@ -301,7 +302,7 @@ fn the_dominance_that_the_user_picks_stays() {
     paint_one_frame(&mut state);
     let world = state.sector.all_worlds().find(|w| w.id == id).unwrap();
     assert_eq!(world.factions[0].dominance, DominanceState::Stronghold);
-    assert!(state.dominance_locked.contains(&(id, faction)));
+    assert!(state.dominance_locked.contains(&lock));
 }
 
 #[test]

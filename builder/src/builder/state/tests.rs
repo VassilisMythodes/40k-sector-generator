@@ -935,6 +935,7 @@ fn advance_conflict_ticks_command_apply_revert() {
         let before = serde_json::to_string(&s.sector).unwrap();
         s.run(BuilderCommand::AdvanceConflictTicks {
             ticks: 0,
+            relations: None,
             before_world: vec![],
             before_system: vec![],
             before_dominant: vec![],
@@ -960,6 +961,7 @@ fn advance_conflict_ticks_command_apply_revert() {
         let before = serde_json::to_string(&s.sector).unwrap();
         s.run(BuilderCommand::AdvanceConflictTicks {
             ticks: 3,
+            relations: None,
             before_world: vec![],
             before_system: vec![],
             before_dominant: vec![],
@@ -3579,4 +3581,155 @@ fn a_system_follows_its_worlds_unless_it_was_set_by_hand() {
     let sys = &s.sector.systems[at];
     assert_eq!(sys.conflict.intensity, 5);
     assert_eq!(sys.primary_factions, listed);
+}
+
+#[test]
+fn ticks_come_out_the_same_after_undo_and_redo() {
+    use sectorforge::relations::{PairOverride, Stance};
+    let mut s = crate::builder::smoke_test::generated();
+    let worlds = s.sector.systems.iter().flat_map(|x| &x.worlds);
+    let at_odds = worlds.enumerate().find_map(|(at, w)| {
+        let (a, b) = (w.conflict.attacker.clone()?, w.conflict.defender.clone()?);
+        (a != b).then_some((at, a, b))
+    });
+    let (at, a, b) = at_odds.unwrap();
+    let config = s.data_catalogs.relations.as_mut().unwrap();
+    config.feed_conflict = true;
+    config.pair_overrides = vec![PairOverride {
+        a: a.to_string(),
+        b: b.to_string(),
+        stance: Stance::Neutral,
+        cause: None,
+    }];
+    s.recompute_relations();
+    s.edit_catalogs(|lists| {
+        let config = lists.catalogs.relations.as_mut().unwrap();
+        config.pair_overrides[0].stance = Stance::AtWar;
+    })
+    .unwrap();
+
+    let conflicts = |s: &BuilderState| -> Vec<_> {
+        let worlds = s.sector.systems.iter().flat_map(|x| &x.worlds);
+        worlds.map(|w| w.conflict.intensity).collect()
+    };
+    let before = conflicts(&s);
+    s.advance_conflict_ticks(3).unwrap();
+    let then = conflicts(&s);
+    assert!(then[at] > before[at]);
+    s.undo().unwrap();
+    s.refresh_for_save();
+    s.redo().unwrap();
+    assert_eq!(conflicts(&s), then);
+}
+
+#[test]
+fn a_rebuilt_system_takes_no_name_that_another_has() {
+    let mut s = crate::builder::smoke_test::generated();
+    let names = s.data_catalogs.names.as_mut().unwrap();
+    names.system_names = Default::default();
+    names.system_names.single_names = vec!["Alpha".into(), "Beta".into()];
+    names.world_names.roots.clear();
+    let mut hexes = (0..12).flat_map(|q| (0..12).map(move |r| HexCoord { q, r }));
+    let free = hexes.find(|c| s.sector.systems.iter().all(|x| x.coord != *c));
+    let names =
+        |s: &BuilderState| -> Vec<_> { s.sector.systems.iter().map(|x| x.name.clone()).collect() };
+
+    let corner = |q, r| HexCoord { q, r };
+    for (a, b) in [(0, 5), (6, 11)] {
+        let half = super::types::PartialRegenRect::from_corners(corner(a, 0), corner(b, 11));
+        s.map_view.partial_regen_rect = Some(half);
+        assert!(s.regenerate_partial().unwrap() > 5);
+        s.generate_system_here(free.unwrap(), 99, None).unwrap();
+        let mut all = names(&s);
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), s.sector.systems.len());
+    }
+
+    // What is rebuilt under its old name has worlds of that name.
+    let before = names(&s);
+    s.selection.systems = s.sector.systems.iter().map(|x| x.id.clone()).collect();
+    s.config.generation.seed = "another seed".into();
+    s.regenerate_selected().unwrap();
+    assert_eq!(names(&s), before);
+    for x in &s.sector.systems {
+        assert_eq!(*x.worlds[0].name, format!("{} I", x.name));
+    }
+}
+
+/// An undo gives them back.
+#[test]
+fn own_values_do_not_go_to_a_later_thing_with_the_same_number() {
+    let mut s = crate::builder::smoke_test::generated();
+    let last = s.sector.systems.last_mut().unwrap();
+    last.worlds.truncate(1);
+    let (system, world, coord) = (last.id.clone(), last.worlds[0].id.clone(), last.coord);
+    s.index = crate::builder::index::BuilderIndex::rebuild(&s.sector);
+    s.world_strategic_overrides
+        .insert(world.clone(), Default::default());
+    s.system_tithe_overrides
+        .insert(system.clone(), Default::default());
+    let prose = s.data_catalogs.prose.get_or_insert_default();
+    prose.overrides.systems.insert(system.clone(), "Own".into());
+    s.primary_factions_locked.insert(system.clone());
+    let own = |s: &BuilderState| {
+        let prose = &s.data_catalogs.prose.as_ref().unwrap().overrides.systems;
+        [
+            s.world_strategic_overrides.contains_key(&world),
+            s.system_tithe_overrides.contains_key(&system),
+            prose.contains_key(&system),
+        ]
+    };
+    let there_and_back = |s: &mut BuilderState, after: [bool; 3]| {
+        let steps = s.command_cursor;
+        assert_eq!(own(s), after);
+        for _ in 0..2 {
+            (0..steps).for_each(|_| s.undo().unwrap());
+            assert_eq!(own(s), [true; 3]);
+            (0..steps).for_each(|_| s.redo().unwrap());
+            assert_eq!(own(s), after);
+        }
+        (0..steps).for_each(|_| s.undo().unwrap());
+    };
+
+    s.remove_world(&world).unwrap();
+    assert_eq!(own(&s), [true; 3]);
+    s.run(BuilderCommand::AddWorld {
+        system: system.clone(),
+        name: "New".into(),
+        result_id: None,
+    })
+    .unwrap();
+    assert!(s.index.worlds.contains_key(&world));
+    assert_eq!(s.command_cursor, 2);
+    there_and_back(&mut s, [false, true, true]);
+
+    s.run(BuilderCommand::RemoveSystem {
+        id: system.clone(),
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    assert!(s.primary_factions_locked.contains(&system));
+    s.run(BuilderCommand::AddSystem {
+        coord,
+        name: "New".into(),
+        result_id: None,
+    })
+    .unwrap();
+    assert!(s.index.systems.contains_key(&system));
+    assert!(!s.primary_factions_locked.contains(&system));
+    there_and_back(&mut s, [true, false, false]);
+
+    s.config.generation.seed = "another seed".into();
+    let here = super::types::PartialRegenRect::from_corners(coord, coord);
+    s.map_view.partial_regen_rect = Some(here);
+    s.regenerate_partial().unwrap();
+    there_and_back(&mut s, [false; 3]);
+
+    let input = s.synthesize_project_input().unwrap();
+    s.generation.preview.sector = Some(sectorforge::generate_sector(input).unwrap());
+    assert!(s.apply_preview());
+    assert!(s.index.worlds.contains_key(&world));
+    assert_eq!(own(&s), [false; 3]);
 }

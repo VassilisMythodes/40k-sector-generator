@@ -1388,17 +1388,12 @@ fn ensure_history_catalog_if_needed(state: &mut BuilderState) {
 
 fn on_catalog_edited(state: &mut BuilderState) {
     // Audit finding #8: arm the coalescing session so the history-config edit
-    // itself is undoable. (The chronicle recompute below already routes through
-    // the bus as an `EditChronicle`, a separate undo entry.)
+    // itself is undoable. The chronicle below follows it, also at an undo.
     state.note_catalog_edit();
     state.mark_catalog_dirty(|i| &mut i.history, DEFAULT_HISTORY_PATH);
     state.mark_validation_dirty();
     if state.history_panel.auto_recompute {
-        // D2/D11: route through the bus so the auto-recompute is undoable and
-        // cannot silently diverge from a prior EditChronicle on the undo stack.
-        if let Err(e) = state.recompute_chronicle_undoable(false) {
-            state.feedback.last_save_error = Some(format!("chronicle regenerate failed: {e}"));
-        }
+        state.recompute_chronicle();
     }
 }
 

@@ -539,9 +539,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             });
         }
     }
-    // §FRIENDLY_PANEL_PASS transform #7: a hand-written persona bypasses the undo
-    // bus, so confirm the delete the row's 🗑 requested (label read while `cfg` is
-    // still borrowed; dispatch happens after it is released).
+    // §FRIENDLY_PANEL_PASS transform #7: the 🗑 only asks, with a label from `cfg`.
     let pending_delete = remove_idx.and_then(|idx| {
         cfg.manual.get(idx).map(|p| {
             let label = if p.name.is_empty() {
@@ -648,7 +646,7 @@ fn manual_persona_editor(
 
 /// §FRIENDLY_PANEL_PASS transform #7: delete the manual persona at `idx`
 /// (confirmed payload of [`ModalKind::ConfirmDestructive`]) and run the
-/// catalogue-edited bookkeeping. Manual personae bypass the undo bus.
+/// catalogue-edited bookkeeping.
 pub(crate) fn delete_manual(state: &mut BuilderState, idx: usize) {
     // Audit finding #8: dispatched from the confirm modal (out of session), so
     // commit immediately via `edit_catalogs` for one undoable entry.

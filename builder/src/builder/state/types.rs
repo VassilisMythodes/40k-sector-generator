@@ -250,7 +250,9 @@ impl BuilderTab {
     pub fn is_catalog_editor(self) -> bool {
         matches!(
             self,
-            Self::Factions
+            Self::Project
+                | Self::Routes
+                | Self::Factions
                 | Self::Regions
                 | Self::Economy
                 | Self::Relations
@@ -508,7 +510,8 @@ pub struct TickLogEntry {
 /// §S2 cache behind the MAP and SUBSECTORS tabs: the subsector clustering and
 /// the per-hex lookup tables. Rebuilt once `sector` is not the live sector any
 /// more: while a `Weak` points at it, `Arc::make_mut` gives every edit a new
-/// address, so no change can be missed.
+/// address, so no change can be missed. After an edit of regions alone only the
+/// tables are made again.
 pub struct MapViewCache {
     pub sector: std::sync::Weak<sectorforge::sector_model::GeneratedSector>,
     pub subsectors: Vec<sectorforge::subsectors::Subsector>,

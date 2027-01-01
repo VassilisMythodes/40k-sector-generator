@@ -196,28 +196,13 @@ impl App {
             self.export_status = "no sector loaded".into();
             return None;
         };
-        let Some(sys) = sector.systems.iter_mut().find(|s| &s.id == system_id) else {
+        let Some(sys) = sector.systems.iter().find(|s| &s.id == system_id) else {
             self.export_status = "system not found".into();
             return None;
         };
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
-        let mut world =
-            sectorforge::sector_model::empty_world(sys.index, next, format!("Planet {next}"));
-        // Two worlds on one orbit would cover each other in the picture.
-        let outermost = sys.worlds.iter().map(|w| w.orbit).max().unwrap_or(0);
-        world.orbit = outermost.saturating_add(1);
-        let old = world.world.clone();
-        if let Some(star) = &sys.star {
-            world.world.star_colour = star
-                .colour_code
-                .parse()
-                .unwrap_or(sectorforge::worlds::StarColour::White);
-        } else {
-            world.world.star_colour = sectorforge::worlds::StarColour::White;
-        }
-        sectorforge::generation::renew_tags(&mut world, &old);
-        sys.worlds.push(world);
-        let count = sys.worlds.len();
+        let count = sys.worlds.len() + 1;
+        let _ = sector.add_world_to_system(system_id, &format!("Planet {next}")); // just found
         let system = self.name_of(system_id);
         self.mark_live_sector_dirty(format!("added Planet {next} to {system}"));
         let stable_ids = self.editor.stable_ids_on_rename;

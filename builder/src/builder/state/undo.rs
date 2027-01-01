@@ -3,16 +3,20 @@
 //! [`BuilderState::run`], invariants re-check, the ring buffer trims, and the
 //! auto-save fires when configured.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use sectorforge::sector_model::GeneratedSector;
+use sectorforge::MutationError;
+use sectorforge_gui_core::sector_view::SectorMapCache;
 use web_time::Instant;
 
 use super::super::command::BuilderCommand;
-use super::super::derivation_cache::DepClass;
+use super::super::derivation_cache::{DepClass, DerivationKind};
 use super::super::errors::BuilderError;
 use super::super::index::BuilderIndex;
 use super::super::snapshot::Snapshot;
-use super::BuilderState;
+use super::{BuilderState, LiveSector, MapViewCache};
 
 /// Audit finding #46: decide whether a mutation's [`DepClass`] set can change
 /// the [`BuilderIndex`] (the ID → positional-index maps for systems / worlds /
@@ -36,6 +40,25 @@ fn dep_classes_touch_index(classes: &[DepClass]) -> bool {
             DepClass::SystemsWorlds | DepClass::Factions | DepClass::Routes
         )
     })
+}
+
+/// Runs an `edit` of these `classes`. The subsectors of the map know nothing of regions, and
+/// in a large sector it takes long to make them.
+pub(super) fn edit_sector<R>(
+    sector: &mut LiveSector,
+    map: &mut Option<MapViewCache>,
+    classes: &[DepClass],
+    edit: impl FnOnce(&mut GeneratedSector) -> R,
+) -> R {
+    let before = Arc::downgrade(&sector.share());
+    let result = edit(sector);
+    if let Some(map) = map.as_mut().filter(|m| m.sector.ptr_eq(&before)) {
+        if classes == [DepClass::Regions] {
+            map.sector = Arc::downgrade(&sector.share());
+            map.lookup = SectorMapCache::new(sector, &map.subsectors);
+        }
+    }
+    result
 }
 
 impl BuilderState {
@@ -81,12 +104,13 @@ impl BuilderState {
         let mut dragged = false;
         if self.drag_step == Some(self.command_cursor) {
             if let Some(last) = self.command_log.pop_if(|last| cmd.replaces(last)) {
-                last.revert(self.sector_mut())?;
+                let (map, classes) = (&mut self.map_view.cache, last.dep_classes());
+                edit_sector(&mut self.sector, map, classes, |s| last.revert(s))?;
                 self.command_cursor -= 1;
                 dragged = true;
             }
         }
-        cmd.apply(self.sector_mut())?;
+        self.apply(&mut cmd)?;
         // Not a step, so what was taken back can still be redone. A drag back to where it
         // began is none either, but what was derived on the way is old.
         let nothing = cmd.changed_nothing(&self.sector);
@@ -99,9 +123,11 @@ impl BuilderState {
         // live edits already match `after` (the panel mutated `data_catalogs`
         // in place), so this clone is a harmless idempotent re-assign for the
         // first apply — but it is what makes `redo` re-install the slice.
-        if let BuilderCommand::EditCatalog { after, .. } = &cmd {
-            let after = (**after).clone();
-            self.restore_catalogs(after);
+        if let Some((_, after)) = cmd.lists() {
+            self.restore_catalogs(after.clone());
+        }
+        if let Some(forgotten) = self.forget_own_values(&cmd.newcomers()) {
+            cmd = BuilderCommand::Several(vec![cmd, forgotten]);
         }
         // Audit finding #46: only rebuild the structural lookup index when this
         // command's `dep_classes` could have changed it. A field-only edge of
@@ -129,6 +155,20 @@ impl BuilderState {
         self.mark_validation_dirty();
         self.trigger_auto_save();
         Ok(())
+    }
+
+    /// Conflict ticks read the relations out of the sector, and each edit makes these old.
+    fn apply(&mut self, cmd: &mut BuilderCommand) -> Result<(), MutationError> {
+        if let BuilderCommand::AdvanceConflictTicks { relations, .. } = cmd {
+            let old = self.derivations.is_stale(DerivationKind::Relations);
+            let now = || match old {
+                true => Arc::new(self.derive_relations()),
+                false => self.sector.relations.clone(),
+            };
+            relations.get_or_insert_with(now);
+        }
+        let (map, classes) = (&mut self.map_view.cache, cmd.dep_classes());
+        edit_sector(&mut self.sector, map, classes, |s| cmd.apply(s))
     }
 
     /// Keeps the first `len` commands. A snapshot taken after them no longer knows
@@ -278,11 +318,9 @@ impl BuilderState {
         // reverting the sector so we never hold a `&self.command_log` borrow and
         // a `&mut self` borrow at once. `revert` is a no-op on the sector for
         // `EditCatalog`; the slice restore happens right after.
-        let restore_before = match cmd {
-            BuilderCommand::EditCatalog { before, .. } => Some((**before).clone()),
-            _ => None,
-        };
-        cmd.revert(&mut self.sector)?;
+        let restore_before = cmd.lists().map(|(before, _)| before.clone());
+        let map = &mut self.map_view.cache;
+        edit_sector(&mut self.sector, map, classes, |s| cmd.revert(s))?;
         if let Some(before) = restore_before {
             self.restore_catalogs(before);
         }
@@ -307,12 +345,11 @@ impl BuilderState {
         }
         let mut cmd = self.command_log[self.command_cursor].clone();
         let classes = cmd.dep_classes();
-        cmd.apply(self.sector_mut())?;
+        self.apply(&mut cmd)?;
         // Audit finding #8: re-install the catalog/override slice the redone
         // `EditCatalog` carries (its `apply` is a no-op on the sector).
-        if let BuilderCommand::EditCatalog { after, .. } = &cmd {
-            let after = (**after).clone();
-            self.restore_catalogs(after);
+        if let Some((_, after)) = cmd.lists() {
+            self.restore_catalogs(after.clone());
         }
         self.command_log[self.command_cursor] = cmd;
         self.command_cursor += 1;
@@ -340,7 +377,6 @@ impl BuilderState {
     /// the sector, so they do not affect the persisted artifact and are
     /// refreshed lazily by the normal LD3/LD4 pump.
     pub(crate) fn refresh_for_save(&mut self) {
-        use crate::builder::derivation_cache::DerivationKind;
         // Suspend immediate auto-save writes so the internal `recompute_*`
         // writes during this burst collapse into the single trailing
         // `trigger_auto_save` the caller issues against the consistent sector —

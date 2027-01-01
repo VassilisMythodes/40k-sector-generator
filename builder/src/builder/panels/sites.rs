@@ -651,9 +651,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             );
         }
     }
-    // §FRIENDLY_PANEL_PASS transform #7: a hand-added site bypasses the undo bus,
-    // so confirm the delete the in-card 🗑 requested (label read while `cfg` is
-    // still borrowed; dispatch happens after it is released).
+    // §FRIENDLY_PANEL_PASS transform #7: the 🗑 only asks, with a label from `cfg`.
     let pending_delete = remove_idx.and_then(|idx| {
         cfg.manual.get(idx).map(|s| {
             let label = if s.name.is_empty() {
@@ -679,7 +677,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
 
 /// §FRIENDLY_PANEL_PASS transform #7: delete the manual site at `idx` (confirmed
 /// payload of [`ModalKind::ConfirmDestructive`]) and run the catalogue-edited
-/// bookkeeping. Manual sites bypass the undo bus.
+/// bookkeeping.
 pub(crate) fn delete_manual(state: &mut BuilderState, idx: usize) {
     // Audit finding #8: dispatched from the confirm modal (out of session), so
     // commit immediately via `edit_catalogs` for one undoable entry.

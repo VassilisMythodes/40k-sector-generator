@@ -586,6 +586,30 @@ mod tests {
         }
     }
 
+    /// As with the Override box in CONTROL.
+    #[test]
+    fn a_choice_for_the_selection_outlives_an_edit_of_the_worlds() {
+        use super::bulk_ops::apply_bulk_clear_factions;
+        let mut state = crate::builder::smoke_test::generated();
+        let systems = state.sector.systems.iter();
+        let worlds = systems.flat_map(|s| s.worlds.iter().map(|w| (s.id.clone(), w.clone())));
+        let (id, world) = { worlds }.find(|(_, w)| w.factions.len() > 1).unwrap();
+        state.selection.systems = [id.clone()].into();
+        let listed = |s: &BuilderState| s.system_by_id(&id).unwrap().primary_factions.clone();
+
+        apply_bulk_primary_faction(&mut state, "new".into());
+        let edit = state.edit_world(world.id.clone(), |w| {
+            w.factions.last_mut().unwrap().dimensions.military = 1e6;
+        });
+        edit.unwrap();
+        assert!(listed(&state).contains(&"new".into()));
+
+        apply_bulk_clear_factions(&mut state);
+        let edit = state.edit_world(world.id, |w| w.factions = world.factions);
+        edit.unwrap();
+        assert!(listed(&state).is_empty());
+    }
+
     #[test]
     fn bulk_control_state_flips_selection() {
         let mut state = blank();
