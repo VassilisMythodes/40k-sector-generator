@@ -441,6 +441,7 @@ fn apply_confirm_action(workspace: &mut BuilderWorkspace, action: ConfirmAction)
     match action {
         A::DeleteSnapshot(name) => panels::project::delete_snapshot(state, &name),
         A::RevertToSnapshot(name) => panels::project::revert_snapshot(state, &name),
+        A::ApplyPreview => panels::generation::apply_preview(state),
         A::ClearSubsectorOverrides => panels::subsectors::clear_all_overrides(state),
         A::DeleteSegmentumChild(id) => panels::segmentum::delete_child(state, &id),
         A::DeleteSegmentumLink(i) => panels::segmentum::delete_link(state, i),

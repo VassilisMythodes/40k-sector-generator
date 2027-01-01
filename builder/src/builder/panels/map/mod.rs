@@ -1016,6 +1016,8 @@ mod tests {
         assert!(state.sector.systems.iter().all(|s| s.id != a && s.id != b));
         assert!(state.selection.systems.is_empty());
         assert!(state.selection.system_id.is_none());
+        state.undo().unwrap();
+        assert_eq!(state.sector.systems.len(), 2, "one click is one undo step");
     }
 
     #[test]

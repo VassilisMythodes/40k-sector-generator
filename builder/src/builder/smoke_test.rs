@@ -10,7 +10,7 @@
 use crate::builder::command::BuilderCommand;
 use crate::builder::index::BuilderIndex;
 use crate::builder::panels::nav::show_active_panel;
-use crate::builder::state::{BuilderState, BuilderTab};
+use crate::builder::state::{BuilderState, BuilderTab, ConfirmAction, ModalKind};
 use sectorforge::sector_model::DominanceState;
 use sectorforge_gui_core::{fonts, theme::Theme};
 
@@ -331,6 +331,35 @@ fn route_rules_and_world_data_can_be_taken_back() {
         state.undo().unwrap();
         assert_eq!(before, catalogs(&state), "{section}");
     }
+}
+
+#[test]
+fn a_preview_replaces_edits_only_after_a_question() {
+    let mut state = generated();
+    state.active_tab = BuilderTab::Project;
+    let ctx = egui::Context::default();
+    click(&ctx, &mut state, "Generation");
+    for (seed, edited) in [("first", false), ("second", true)] {
+        if edited {
+            state
+                .edit_system(state.sector.systems[0].id.clone(), |s| s.tags.clear())
+                .unwrap();
+        }
+        let mut preview = (*state.sector).clone();
+        preview.seed = seed.into();
+        state.generation.preview.sector = Some(preview);
+        click(&ctx, &mut state, "✅  Apply preview");
+        assert_eq!(&*state.sector.seed == seed, !edited);
+    }
+    assert!(matches!(
+        state.feedback.modal,
+        Some(ModalKind::ConfirmDestructive {
+            action: ConfirmAction::ApplyPreview,
+            ..
+        })
+    ));
+    crate::builder::panels::generation::apply_preview(&mut state);
+    assert_eq!(&*state.sector.seed, "second");
 }
 
 #[test]

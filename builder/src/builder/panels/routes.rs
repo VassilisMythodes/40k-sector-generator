@@ -133,14 +133,7 @@ fn show_route_roster(ui: &mut Ui, state: &mut BuilderState) {
             .clicked()
         {
             if let Some(id) = state.selection.route_id.clone() {
-                let cmd = BuilderCommand::RemoveRoute { id, before: None };
-                if let Err(e) = state.run(cmd) {
-                    state.feedback.modal =
-                        Some(ModalKind::Message(format!("Delete route failed: {e}")));
-                } else {
-                    apply_ensure_connected_if_enabled(state);
-                    state.selection.route_id = state.sector.routes.first().map(|r| r.id.clone());
-                }
+                delete_route(state, id);
             }
         }
     });
@@ -579,6 +572,16 @@ fn replace_routes(state: &mut BuilderState, mut routes: Vec<GeneratedRoute>) {
     if let Err(e) = state.run(cmd) {
         state.feedback.modal = Some(ModalKind::Message(format!("Route update failed: {e}")));
     }
+}
+
+/// One undo step, also when the gap has to be bridged.
+fn delete_route(state: &mut BuilderState, id: RouteId) {
+    let mut routes = state.sector.routes.clone();
+    routes.retain(|r| r.id != id);
+    if routes.len() < state.sector.routes.len() {
+        replace_routes(state, routes);
+    }
+    state.selection.route_id = state.sector.routes.first().map(|r| r.id.clone());
 }
 
 // ── R4 bulk ops ──────────────────────────────────────────────────────────────
@@ -1352,6 +1355,21 @@ mod tests {
             .iter()
             .any(|r| (r.from_system_id == c || r.to_system_id == c)
                 && r.tags.iter().any(|t| t.as_ref() == "bridge")));
+    }
+
+    #[test]
+    fn a_deleted_route_and_its_bridge_are_one_undo_step() {
+        let mut state = blank();
+        state.config.generation.routes.ensure_connected_graph = true;
+        let [a, b] = [0, 3].map(|q| state.sector.add_system(HexCoord { q, r: 0 }, "S").unwrap());
+        let (lane, stability) = (RouteType::Webway, RouteStability::Perilous);
+        let id = state.sector.add_route(&a, &b, lane, stability).unwrap();
+        let before = state.sector.routes.clone();
+        delete_route(&mut state, id);
+        let bridge = &state.sector.routes[0];
+        assert!(bridge.tags.iter().any(|t| t.as_ref() == "bridge"));
+        state.undo().unwrap();
+        assert_eq!(state.sector.routes, before);
     }
 
     #[test]

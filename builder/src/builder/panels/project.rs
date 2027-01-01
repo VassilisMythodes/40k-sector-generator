@@ -290,7 +290,7 @@ fn show_metadata(ui: &mut egui::Ui, state: &mut BuilderState) {
 fn show_snapshots(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.label(
         RichText::new(
-            "Named save points. Capture one before risky edits; reverting restores the sector to that point.",
+            "Named save points. Capture one before risky edits; reverting restores the sector and its data files to that point.",
         )
         .color(palette::chrome_text_dim()),
     );

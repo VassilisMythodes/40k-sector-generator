@@ -86,7 +86,8 @@ pub struct SearchState {
     /// §SR3 the sector of a found seed being generated, see
     /// [`BuilderState::start_search_seed`](crate::builder::BuilderState::start_search_seed).
     pub applying: Option<JobHandle<PreviewJobResult>>,
-    /// Whether the user agreed that this sector takes the place of unsaved work.
+    /// Whether this sector may take the place of the one on the map: the user agreed,
+    /// or that one is a found seed too, and nothing was changed on it.
     pub may_replace: bool,
     /// Human-readable error from the most recent failed run.
     pub error: Option<String>,

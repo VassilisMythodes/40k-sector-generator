@@ -70,6 +70,9 @@ impl BuilderState {
     /// the report exposes the violation so the user can choose to undo. This
     /// matches the spec's "soft" invariant policy outside of export.
     pub fn run(&mut self, mut cmd: BuilderCommand) -> Result<(), BuilderError> {
+        if matches!(&cmd, BuilderCommand::Several(commands) if commands.is_empty()) {
+            return Ok(());
+        }
         cmd.apply(self.sector_mut())?;
         // Audit finding #8: `EditCatalog::apply` is a no-op on the sector; the
         // catalog/override slice it carries is swapped here, sequentially after
@@ -91,7 +94,7 @@ impl BuilderState {
         }
         // LD2: stale exactly the overlays this mutation's inputs feed.
         self.derivations.invalidate(classes);
-        self.command_log.truncate(self.command_cursor);
+        self.truncate_command_log(self.command_cursor);
         self.command_log.push(cmd);
         self.command_cursor = self.command_log.len();
         self.enforce_command_log_capacity();
@@ -99,6 +102,17 @@ impl BuilderState {
         self.mark_validation_dirty();
         self.trigger_auto_save();
         Ok(())
+    }
+
+    /// Keeps the first `len` commands. A snapshot taken after them no longer knows
+    /// how it came about. Every change of the document comes by here.
+    pub(super) fn truncate_command_log(&mut self, len: usize) {
+        self.search.may_replace = false;
+        self.command_log.truncate(len);
+        self.command_cursor = len;
+        for snap in &mut self.snapshots {
+            snap.command_log_position = snap.command_log_position.filter(|p| *p <= len);
+        }
     }
 
     /// §U2: drop the oldest commands when the log exceeds the configured
@@ -114,7 +128,8 @@ impl BuilderState {
         self.command_log.drain(0..drop);
         self.command_cursor = self.command_cursor.saturating_sub(drop);
         for snap in &mut self.snapshots {
-            snap.command_log_position = snap.command_log_position.saturating_sub(drop);
+            let position = snap.command_log_position;
+            snap.command_log_position = position.and_then(|p| p.checked_sub(drop));
         }
     }
 
@@ -322,24 +337,39 @@ impl BuilderState {
         self.suspend_auto_save_writes = prev;
     }
 
-    /// Capture a named snapshot at the current command-log position.
-    pub fn snapshot(&mut self, name: impl Into<String>) {
-        self.snapshots.push(Snapshot::new(
-            name,
-            (*self.sector).clone(),
-            self.command_cursor,
-        ));
+    /// Capture a named snapshot at the current command-log position. Returns its
+    /// name: the first free one of `name`, `name-2`, `name-3` …
+    pub fn snapshot(&mut self, name: impl Into<String>) -> String {
+        // Else the undo step of a catalogue edit would lie after the snapshot.
+        let _ = self.flush_catalog_session();
+        let wanted = name.into();
+        let mut name = wanted.clone();
+        let mut n = 2;
+        while self.snapshots.iter().any(|s| s.name == name) {
+            name = format!("{wanted}-{n}");
+            n += 1;
+        }
+        self.snapshots.push(Snapshot {
+            name: name.clone(),
+            sector: (*self.sector).clone(),
+            catalogs: self.snapshot_catalogs(),
+            command_log_position: Some(self.command_cursor),
+        });
+        name
     }
 
-    /// Revert to a named snapshot: restores the sector and rewinds the
-    /// command cursor. Subsequent `run` calls evict the redo tail.
+    /// Revert to a named snapshot: restores the sector and the data lists, and
+    /// drops the commands after it, or all of them when they do not lead to it.
     pub fn revert_to_snapshot(&mut self, name: &str) -> bool {
+        // Else the next catalogue edit would count from before the revert.
+        let _ = self.flush_catalog_session();
         let Some(snap) = self.snapshots.iter().find(|s| s.name == name).cloned() else {
             return false;
         };
         self.sector = snap.sector.into();
+        self.restore_catalogs(snap.catalogs);
         self.index = BuilderIndex::rebuild(&self.sector);
-        self.command_cursor = snap.command_log_position.min(self.command_log.len());
+        self.truncate_command_log(snap.command_log_position.unwrap_or(0));
         self.derivations.invalidate_all();
         self.dirty = true;
         self.mark_validation_dirty();

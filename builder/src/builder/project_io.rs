@@ -963,6 +963,13 @@ pub fn reload_catalog(
 ) -> Result<(), CatalogReloadError> {
     // Or the next undo would take the reload back too.
     let _ = state.flush_catalog_session();
+    let old = state.data_catalogs.clone();
+    read_catalog(state, rel, text)?;
+    state.keep_reload(&old);
+    Ok(())
+}
+
+fn read_catalog(state: &mut BuilderState, rel: &str, text: &str) -> Result<(), CatalogReloadError> {
     if rel == "sectorforge.toml" {
         state.config = read_config(text).map_err(|e| reload_err("AppConfig", rel, e))?;
         // Audit finding #21: a config reload can change any generation knob the

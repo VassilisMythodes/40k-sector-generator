@@ -226,64 +226,7 @@ pub(in crate::builder::panels::map) fn apply_sector_menu_action(
             state.drag.pending_route_start = Some(id);
         }
         SectorMenuAction::AddWorld { id } => {
-            let (sys_name, next_orbit, next_index) = state
-                .sector
-                .systems
-                .iter()
-                .find(|s| s.id == id)
-                .map(|s| {
-                    (
-                        s.name.to_string(),
-                        s.worlds
-                            .iter()
-                            .map(|w| w.orbit)
-                            .max()
-                            .unwrap_or(0)
-                            .saturating_add(1),
-                        s.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1,
-                    )
-                })
-                .unwrap_or((String::new(), 1, 1));
-            let name = format!(
-                "{sys_name} {}",
-                sectorforge::names::roman_numeral(next_orbit as usize)
-            );
-            let cmd = BuilderCommand::AddWorld {
-                system: id.clone(),
-                name,
-                result_id: None,
-            };
-            match state.run(cmd) {
-                Err(e) => {
-                    state.feedback.modal =
-                        Some(ModalKind::Message(format!("Add world failed: {e}")));
-                }
-                Ok(()) => {
-                    // §R4: pin the new world's orbit through the command bus
-                    // rather than writing `w.orbit` directly. Resolve the new
-                    // world's id (found via `next_index`) into an owned value
-                    // first so no `state.sector` borrow is held across the
-                    // dispatch. `SetWorldOrbit::apply` captures `before`.
-                    let new_world = state
-                        .sector
-                        .systems
-                        .iter()
-                        .find(|s| s.id == id)
-                        .and_then(|s| s.worlds.iter().find(|w| w.index == next_index))
-                        .map(|w| w.id.clone());
-                    if let Some(world) = new_world {
-                        let orbit_cmd = BuilderCommand::SetWorldOrbit {
-                            world,
-                            before: 0,
-                            after: next_orbit,
-                        };
-                        if let Err(e) = state.run(orbit_cmd) {
-                            state.feedback.modal =
-                                Some(ModalKind::Message(format!("Set world orbit failed: {e}")));
-                        }
-                    }
-                }
-            }
+            crate::builder::panels::system_map::add_world(state, id);
         }
         SectorMenuAction::RegenerateSystem { id, coord } => {
             if state.pinned_systems.contains(&id) {
@@ -356,19 +299,15 @@ pub(in crate::builder::panels::map) fn apply_sector_menu_action(
             }
         }
         SectorMenuAction::MultiDeleteAllConfirmed => {
-            let ids: Vec<SystemId> = state.selection.systems.iter().cloned().collect();
-            for id in ids {
-                let cmd = BuilderCommand::RemoveSystem {
-                    id: id.clone(),
-                    before: None,
-                    removed_routes: Vec::new(),
-                };
-                if let Err(e) = state.run(cmd) {
-                    state.feedback.modal = Some(ModalKind::Message(format!(
-                        "Bulk delete failed at {id}: {e}"
-                    )));
-                    break;
-                }
+            let ids = state.selection.systems.iter().cloned();
+            let removals = ids.map(|id| BuilderCommand::RemoveSystem {
+                id,
+                before: None,
+                removed_routes: Vec::new(),
+            });
+            let cmd = BuilderCommand::Several(removals.collect());
+            if let Err(e) = state.run(cmd) {
+                state.feedback.modal = Some(ModalKind::Message(format!("Bulk delete failed: {e}")));
             }
             state.selection.systems.clear();
             state.selection.system_id = None;
