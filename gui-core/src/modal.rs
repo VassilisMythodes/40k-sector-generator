@@ -9,7 +9,7 @@
 //! `&mut`-free, `BuilderState`-free — both apps call it from their dialog router.
 
 use egui::text_edit::TextEditState;
-use egui::{Area, Color32, Context, Id, Key, Order, Pos2, Response, Sense, Ui};
+use egui::{Area, Color32, Context, Id, Key, LayerId, Order, Pos2, Response, Sense, Ui};
 
 use crate::design;
 
@@ -42,8 +42,8 @@ pub fn scrim(ctx: &Context, open: bool) -> f32 {
         return 0.0;
     }
     let alpha = (150.0 * t) as u8;
-    Area::new(Id::new("gui_core_modal_scrim_area"))
-        .order(Order::Middle)
+    Area::new(scrim_layer().id)
+        .order(scrim_layer().order)
         // Capture clicks only while genuinely open, so a brief fade-out doesn't
         // swallow the click that follows closing the dialog.
         .interactable(open)
@@ -57,6 +57,11 @@ pub fn scrim(ctx: &Context, open: bool) -> f32 {
             }
         });
     t
+}
+
+/// It holds something to click on while a window is open.
+pub(crate) fn scrim_layer() -> LayerId {
+    LayerId::new(Order::Middle, Id::new("gui_core_modal_scrim_area"))
 }
 
 /// The keyboard of a window with buttons: the cursor starts in the first field,

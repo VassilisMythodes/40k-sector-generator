@@ -1,8 +1,9 @@
 use egui::{RichText, ScrollArea, TopBottomPanel};
 
 use super::{dashboard, palette, App, View};
-use crate::editor::ui_helpers::{field_height, follow_focus, rows_in_view};
+use crate::editor::ui_helpers::{field_height, rows_in_view};
 use crate::system_view::SystemSelection;
+use crate::ui_kit::follow_focus;
 
 impl App {
     pub(super) fn draw_dashboard_layout(&mut self, ctx: &egui::Context) {

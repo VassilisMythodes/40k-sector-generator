@@ -203,7 +203,8 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
     let painter = ui.painter_at(rect);
     let fill = palette::with_alpha(danger, (200.0 * t_hover) as u8);
     painter.rect_filled(rect, r, fill);
-    painter.rect_stroke(rect, r, Stroke::new(1.0, danger));
+    // Inside the painter's own area, which would cut half of the line off.
+    painter.rect_stroke(rect.shrink(0.5), r, Stroke::new(1.0, danger));
     let ink = design::lerp_color(danger, palette::ink_on(&[danger], INKS), t_hover);
     painter.text(rect.center(), Align2::CENTER_CENTER, label, font, ink);
     response

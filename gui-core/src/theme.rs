@@ -289,7 +289,6 @@ fn build_visuals(p: &Pal) -> Visuals {
     // §DESIGN: one radius family + soft layered elevation, derived from tokens.
     let round = Rounding::same(design::RADIUS_SM);
 
-    v.override_text_color = Some(p.text);
     v.hyperlink_color = p.accent;
     v.faint_bg_color = p.faint;
     v.extreme_bg_color = p.extreme;
@@ -303,14 +302,17 @@ fn build_visuals(p: &Pal) -> Visuals {
     v.popup_shadow = design::elev_med(p.dark);
 
     v.selection.bg_fill = p.sel;
-    v.selection.stroke = Stroke::new(1.0, p.accent);
+    // Also the colour of a selected text. The accent is too close to its background.
+    v.selection.stroke = Stroke::new(1.0, p.text);
 
     let w = &mut v.widgets;
     // Backdrop surfaces (labels, separators, panel frames).
     w.noninteractive.bg_fill = p.panel;
     w.noninteractive.weak_bg_fill = p.panel;
     w.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, p.text_weak);
+    // The colour of all texts without one. `override_text_color` would also colour the
+    // hint in an empty field, which then looks like typed text.
+    w.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
     w.noninteractive.rounding = round;
 
     // Resting interactive widgets (buttons, combos).
@@ -431,6 +433,33 @@ mod tests {
                 "{}: warning must differ from accent (D7)",
                 theme.label()
             );
+        }
+    }
+
+    #[test]
+    fn a_hint_does_not_look_like_typed_text() {
+        let _guard = CHROME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for theme in Theme::ALL {
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            theme.apply(&ctx);
+            let [hint, typed] = ["", "typed"].map(|text| {
+                let mut text = text.to_string();
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut text).hint_text("hint"))
+                    });
+                });
+                let color = |shape: &egui::Shape| match shape {
+                    egui::Shape::Text(t) => match t.galley.job.sections.first()?.format.color {
+                        egui::Color32::PLACEHOLDER => Some(t.fallback_color),
+                        color => Some(color),
+                    },
+                    _ => None,
+                };
+                output.shapes.iter().find_map(|s| color(&s.shape)).unwrap()
+            });
+            assert_ne!(hint, typed, "{}", theme.label());
         }
     }
 
