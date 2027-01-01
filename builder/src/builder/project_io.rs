@@ -431,8 +431,9 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     let mut digests: BTreeMap<String, String> = BTreeMap::new();
 
     // An undo can take back a catalog that `[inputs]` already names. Without its
-    // file the project would not open again.
-    let (inputs, catalogs) = (&mut state.config.inputs, &state.data_catalogs);
+    // file the project would not open again. `state` keeps the path for a redo.
+    let mut config = state.config.clone();
+    let (inputs, catalogs) = (&mut config.inputs, &state.data_catalogs);
     for (path, missing) in [
         (&mut inputs.factions, catalogs.factions.is_none()),
         (&mut inputs.route_rules, catalogs.route_rules.is_none()),
@@ -452,7 +453,7 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     }
 
     let read = |old: &str| read_config(old).ok();
-    save_as_read(root, "sectorforge.toml", &state.config, read, &mut digests)?;
+    save_as_read(root, "sectorforge.toml", &config, read, &mut digests)?;
 
     // Worlds catalog (mandatory).
     let rel_dir = state.config.inputs.world_data_dir.trim_end_matches('/');
@@ -963,6 +964,13 @@ pub fn reload_catalog(
 ) -> Result<(), CatalogReloadError> {
     // Or the next undo would take the reload back too.
     let _ = state.flush_catalog_session();
+    let old = state.data_catalogs.clone();
+    read_catalog(state, rel, text)?;
+    state.keep_reload(&old);
+    Ok(())
+}
+
+fn read_catalog(state: &mut BuilderState, rel: &str, text: &str) -> Result<(), CatalogReloadError> {
     if rel == "sectorforge.toml" {
         state.config = read_config(text).map_err(|e| reload_err("AppConfig", rel, e))?;
         // Audit finding #21: a config reload can change any generation knob the
@@ -1370,12 +1378,18 @@ mod tests {
         let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
         state.data_catalogs.worlds = Some(Default::default());
         state.begin_catalog_session();
-        state.data_catalogs.personae = Some(Default::default());
+        let personae = state.data_catalogs.personae.get_or_insert_default();
+        personae.max_per_world = 9;
         state.config.inputs.personae = Some("data/personae.toml".into());
         state.note_catalog_edit();
         state.undo().unwrap();
         save_project_as(&mut state, &root).unwrap();
         open_project(&root).unwrap();
+
+        state.redo().unwrap();
+        save_project(&mut state).unwrap();
+        let personae = open_project(&root).unwrap().data_catalogs.personae;
+        assert_eq!(personae.unwrap().max_per_world, 9);
     }
 
     #[test]

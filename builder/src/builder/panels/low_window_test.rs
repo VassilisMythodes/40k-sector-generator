@@ -7,10 +7,11 @@ use egui::{Event, Pos2, Rect};
 use sectorforge::config::OutputFormat;
 use sectorforge::random_sector::{build_random_config, SectorSize};
 use sectorforge::search::{CandidateReport, SearchOutcome, WishesFile};
-use sectorforge::sector_model::GeneratedSector;
+use sectorforge::sector_model::{GeneratedSector, HexCoord};
 use sectorforge_gui_core::{fonts, theme::Theme};
 
 use super::nav::show_active_panel;
+use crate::builder::command::BuilderCommand;
 use crate::builder::preview::PreviewJobResult;
 use crate::builder::search_run::NewConstraintKind;
 use crate::builder::state::{BuilderTab, GenStep, IterativeGenSession, ModalKind};
@@ -147,20 +148,57 @@ fn a_found_seed_replaces_unsaved_work_only_after_a_question() {
     state.dirty = true;
 
     let window = Window::new(WIDTHS[1]);
+    let finish = |state: &mut BuilderState, seed: &str| {
+        let (done, receiver) = std::sync::mpsc::channel();
+        let mut found = (*state.sector).clone();
+        found.seed = seed.into();
+        done.send(PreviewJobResult::Ready(found)).unwrap();
+        state.search.applying.as_mut().unwrap().receiver = receiver;
+        window.show(state, vec![])
+    };
     window.click(&mut state, "👁  View on map");
-    let (done, receiver) = std::sync::mpsc::channel();
-    let mut found = (*state.sector).clone();
-    found.seed = "seed-3".into();
-    done.send(PreviewJobResult::Ready(found)).unwrap();
-    state.search.applying.as_mut().unwrap().receiver = receiver;
-    assert!(seen(
-        &window.show(&mut state, vec![]),
-        "Your unsaved changes will be lost."
-    ));
+    let texts = finish(&mut state, "seed-3");
+    assert!(seen(&texts, "Your unsaved changes will be lost."));
     assert_eq!(&*state.sector.seed, "mine");
     window.click(&mut state, "Replace my sector");
     assert_eq!(&*state.sector.seed, "seed-3");
     assert_eq!(state.active_tab, BuilderTab::Map);
+
+    // A look at the next one takes no question, until something is edited.
+    let look = |state: &mut BuilderState, seed| {
+        state.start_search_seed(&window.ctx, seed, false).unwrap();
+        finish(state, seed)
+    };
+    look(&mut state, "seed-4");
+    assert_eq!(&*state.sector.seed, "seed-4");
+    let add = BuilderCommand::AddSystem {
+        coord: HexCoord { q: 0, r: 0 },
+        name: "mine".into(),
+        result_id: None,
+    };
+    state.run(add).unwrap();
+    let texts = look(&mut state, "seed-5");
+    assert!(seen(&texts, "Your unsaved changes will be lost."));
+    state.dirty = false; // saved
+    let texts = window.show(&mut state, vec![]);
+    assert!(seen(&texts, "Your undo history will be lost."));
+    assert_eq!(&*state.sector.seed, "seed-4");
+}
+
+#[test]
+fn the_comparison_takes_the_snapshot_that_was_just_made() {
+    let mut state = example(BuilderTab::Diff);
+    let window = Window::new(WIDTHS[1]);
+    let button = "📸  Snapshot as 'before'";
+    window.click(&mut state, button);
+    window.click(&mut state, button);
+    state.snapshots.remove(0);
+    window.click(&mut state, button);
+    let [older, newer] = &state.snapshots[..] else {
+        panic!("{}", state.snapshots.len());
+    };
+    assert_ne!(older.name, newer.name);
+    assert_eq!(state.diff.before_snapshot.as_ref(), Some(&newer.name));
 }
 
 #[test]

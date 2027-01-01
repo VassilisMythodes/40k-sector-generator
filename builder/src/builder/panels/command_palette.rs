@@ -390,7 +390,9 @@ pub fn invoke(state: &mut BuilderState, action: PaletteAction) {
                 }
             }
             AppAction::Save => super::save_project::save_everything(state),
-            AppAction::TakeSnapshot => state.snapshot("palette: snapshot"),
+            AppAction::TakeSnapshot => {
+                state.snapshot("palette: snapshot");
+            }
         },
     }
 }

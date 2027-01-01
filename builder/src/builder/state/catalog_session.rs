@@ -27,7 +27,7 @@
 //! borrow checker forbids touching the sector and the catalogs at once.
 
 use super::super::command::BuilderCommand;
-use super::super::data_catalogs::CatalogSnapshot;
+use super::super::data_catalogs::{CatalogSnapshot, DataCatalogs};
 use super::super::errors::BuilderError;
 use super::BuilderState;
 
@@ -60,6 +60,32 @@ impl BuilderState {
         self.system_priority_overrides = snap.system_priority_overrides;
     }
 
+    /// Puts the list that was read again from disk since `old` into every undo step
+    /// and snapshot: going back must not bring the old one back, because the next
+    /// save would write it over the file.
+    pub(crate) fn keep_reload(&mut self, old: &DataCatalogs) {
+        let snapshots = self.snapshots.iter_mut().map(|s| &mut s.catalogs.catalogs);
+        let mut all: Vec<&mut DataCatalogs> = snapshots.collect();
+        for cmd in &mut self.command_log {
+            if let BuilderCommand::EditCatalog { before, after } = cmd {
+                all.extend([&mut before.catalogs, &mut after.catalogs]);
+            }
+        }
+        macro_rules! keep {
+            ($($list:ident),+) => {
+                // Without `..`, so that a new list cannot be forgotten here.
+                let DataCatalogs { $($list),+ } = &self.data_catalogs;
+                $(if !same_json(&old.$list, $list) {
+                    all.iter_mut().for_each(|lists| lists.$list.clone_from($list));
+                })+
+            };
+        }
+        keep! {
+            worlds, names, factions, relations, route_rules, regions, economy, history, personae,
+            hooks, sites, missions, prose
+        }
+    }
+
     /// Discrete one-shot catalog edit: snapshot the slice, run `f` against a
     /// working copy of the live state, and commit a single
     /// `BuilderCommand::EditCatalog` capturing `before → after`. Used by the
@@ -82,7 +108,7 @@ impl BuilderState {
         f(&mut after);
         // No-diff guard: a closure that changed nothing (e.g. an `ensure_*` that
         // found the catalog already present) must not push an empty undo entry.
-        if catalog_snapshots_eq(&before, &after) {
+        if same_json(&before, &after) {
             return Ok(());
         }
         self.run(BuilderCommand::EditCatalog {
@@ -141,7 +167,7 @@ impl BuilderState {
         };
         self.catalog_edit_uncommitted = false;
         let after = self.snapshot_catalogs();
-        if catalog_snapshots_eq(&baseline, &after) {
+        if same_json(&*baseline, &after) {
             return Ok(());
         }
         self.run(BuilderCommand::EditCatalog {
@@ -165,11 +191,11 @@ impl BuilderState {
     }
 }
 
-/// Equality over the serialized form of two snapshots. `CatalogSnapshot` (and
+/// Equality over the serialized form. `CatalogSnapshot` (and
 /// the configs it nests) deliberately does not derive `PartialEq`, so the
 /// no-diff guards compare canonical JSON instead — cheap relative to the user
 /// edits that trigger a commit, and exact.
-fn catalog_snapshots_eq(a: &CatalogSnapshot, b: &CatalogSnapshot) -> bool {
+fn same_json<T: serde::Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_vec(a).unwrap_or_default() == serde_json::to_vec(b).unwrap_or_default()
 }
 
@@ -211,6 +237,41 @@ mod tests {
             style_border: None,
             legend_visible: None,
         }
+    }
+
+    /// The next save would write an older list over the file.
+    #[test]
+    fn no_way_back_brings_a_list_from_before_its_reload() {
+        let mut state = blank();
+        state.config.inputs.personae = Some("p.toml".into());
+        let economy = |snap: &mut CatalogSnapshot| snap.catalogs.economy = Some(Default::default());
+        let personae = |snap: &mut CatalogSnapshot| {
+            snap.catalogs.personae = Some(PersonaeConfig::default());
+        };
+        state.edit_catalogs(economy).unwrap();
+        state.edit_catalogs(personae).unwrap();
+        state.snapshot("here");
+        crate::builder::project_io::reload_catalog(&mut state, "p.toml", "max_per_world = 9\n")
+            .unwrap();
+
+        let lists = |state: &BuilderState| {
+            let personae = state.data_catalogs.personae.as_ref();
+            let most = personae.map(|p| p.max_per_world);
+            (state.data_catalogs.economy.is_some(), most)
+        };
+        for economy in [true, false] {
+            state.undo().unwrap();
+            assert_eq!(lists(&state), (economy, Some(9)));
+        }
+        for _ in 0..2 {
+            state.redo().unwrap();
+            assert_eq!(lists(&state), (true, Some(9)));
+        }
+        state
+            .edit_catalogs(|snap| snap.catalogs.economy = None)
+            .unwrap();
+        assert!(state.revert_to_snapshot("here"));
+        assert_eq!(lists(&state), (true, Some(9)));
     }
 
     /// Family 1 — an economy *config* edit (a `data/*.toml` mirror) round-trips:

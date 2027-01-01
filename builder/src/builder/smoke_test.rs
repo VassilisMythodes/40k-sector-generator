@@ -10,7 +10,7 @@
 use crate::builder::command::BuilderCommand;
 use crate::builder::index::BuilderIndex;
 use crate::builder::panels::nav::show_active_panel;
-use crate::builder::state::{BuilderState, BuilderTab};
+use crate::builder::state::{BuilderState, BuilderTab, ConfirmAction, ModalKind};
 use sectorforge::sector_model::DominanceState;
 use sectorforge_gui_core::{fonts, theme::Theme};
 
@@ -242,34 +242,42 @@ fn showing_a_number_does_not_change_it() {
     }
 }
 
+fn draw(
+    ctx: &egui::Context,
+    state: &mut BuilderState,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    let input = egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    let output = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| show_active_panel(ui, state));
+    });
+    output.shapes
+}
+
+fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }
+}
+
 /// Clicks on the first place in the active tab that shows exactly this text.
 fn click(ctx: &egui::Context, state: &mut BuilderState, text: &str) {
-    let mut draw = |events| {
-        let input = egui::RawInput {
-            events,
-            ..Default::default()
-        };
-        let output = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| show_active_panel(ui, state));
-        });
-        output.shapes
-    };
-    draw(Vec::new());
-    let shapes = draw(Vec::new());
+    draw(ctx, state, Vec::new());
+    let shapes = draw(ctx, state, Vec::new());
     let pos = shapes.iter().find_map(|s| match &s.shape {
         egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
         _ => None,
     });
     let pos = pos.unwrap_or_else(|| panic!("{text:?} is not shown"));
     for pressed in [true, false] {
-        let (button, modifiers) = (egui::PointerButton::Primary, Default::default());
-        let press = egui::Event::PointerButton {
-            pos,
-            button,
-            pressed,
-            modifiers,
-        };
-        draw(vec![egui::Event::PointerMoved(pos), press]);
+        let moved = egui::Event::PointerMoved(pos);
+        draw(ctx, state, vec![moved, button(pos, pressed)]);
     }
 }
 
@@ -331,6 +339,76 @@ fn route_rules_and_world_data_can_be_taken_back() {
         state.undo().unwrap();
         assert_eq!(before, catalogs(&state), "{section}");
     }
+}
+
+/// Else a few seconds of dragging push everything before them out of the undo list.
+#[test]
+fn a_drag_is_one_undo_step() {
+    for (tab, label) in [
+        (BuilderTab::System, "Count"),
+        (BuilderTab::World, "Momentum"),
+        (BuilderTab::History, "Severity"),
+    ] {
+        let mut state = filled(None);
+        state.active_tab = tab;
+        let ctx = egui::Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true)); // the folded sections too
+        let pictures = (0..3).map(|_| draw(&ctx, &mut state, vec![]));
+        let shapes = pictures.last().unwrap();
+        let mut texts = shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t),
+            _ => None,
+        });
+        texts.find(|t| t.galley.text() == label).unwrap();
+        let number = texts.find(|t| t.galley.text().parse::<f32>().is_ok());
+        let start = number.unwrap().visual_bounding_rect().center();
+
+        let before = serde_json::to_string(&state.sector).unwrap();
+        for drags in 1..=2 {
+            draw(&ctx, &mut state, vec![button(start, true)]);
+            let mut pos = start;
+            for _ in 0..4 {
+                pos.x += 10.0;
+                draw(&ctx, &mut state, vec![egui::Event::PointerMoved(pos)]);
+            }
+            draw(&ctx, &mut state, vec![button(pos, false)]);
+            draw(&ctx, &mut state, vec![egui::Event::PointerMoved(start)]);
+            assert_eq!(state.command_log.len(), drags, "{label}");
+        }
+        state.undo().unwrap();
+        state.undo().unwrap();
+        let after = serde_json::to_string(&state.sector).unwrap();
+        assert!(after == before, "{label}");
+    }
+}
+
+#[test]
+fn a_preview_replaces_edits_only_after_a_question() {
+    let mut state = generated();
+    state.active_tab = BuilderTab::Project;
+    let ctx = egui::Context::default();
+    click(&ctx, &mut state, "Generation");
+    for (seed, edited) in [("first", false), ("second", true)] {
+        if edited {
+            state
+                .edit_system(state.sector.systems[0].id.clone(), |s| s.tags.clear())
+                .unwrap();
+        }
+        let mut preview = (*state.sector).clone();
+        preview.seed = seed.into();
+        state.generation.preview.sector = Some(preview);
+        click(&ctx, &mut state, "✅  Apply preview");
+        assert_eq!(&*state.sector.seed == seed, !edited);
+    }
+    assert!(matches!(
+        state.feedback.modal,
+        Some(ModalKind::ConfirmDestructive {
+            action: ConfirmAction::ApplyPreview,
+            ..
+        })
+    ));
+    crate::builder::panels::generation::apply_preview(&mut state);
+    assert_eq!(&*state.sector.seed, "second");
 }
 
 #[test]

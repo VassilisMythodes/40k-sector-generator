@@ -828,6 +828,8 @@ mod tests {
         super::clear_all_overrides(&mut state);
         assert_eq!(state.snapshots.len(), 1, "clear-all should snapshot first");
         assert_eq!(state.snapshots[0].name, "auto: clear subsector overrides");
+        assert!(state.revert_to_snapshot("auto: clear subsector overrides"));
+        assert!(state.subsector_manual.contains("subsector-x"));
     }
 
     // #25: the `catch_build_subsectors` wrapper. A well-formed sector returns

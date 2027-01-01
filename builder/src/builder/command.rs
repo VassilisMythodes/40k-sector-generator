@@ -103,10 +103,10 @@ pub enum BuilderCommand {
     },
     RemoveSystem {
         id: SystemId,
-        /// Filled by `apply` so `revert` can restore the removed entity.
-        before: Option<Box<(GeneratedSystem, Links)>>,
-        /// Routes removed alongside the system. Used by `revert`.
-        removed_routes: Vec<GeneratedRoute>,
+        /// Filled by `apply` so `revert` can restore the removed entity in its place.
+        before: Option<Box<((usize, GeneratedSystem), Links)>>,
+        /// Routes removed alongside the system, and their places. Used by `revert`.
+        removed_routes: Vec<(usize, GeneratedRoute)>,
     },
     MoveSystem {
         id: SystemId,
@@ -153,7 +153,7 @@ pub enum BuilderCommand {
     },
     RemoveRoute {
         id: RouteId,
-        before: Option<Box<(GeneratedRoute, Links)>>,
+        before: Option<Box<((usize, GeneratedRoute), Links)>>,
     },
     ReplaceRoutes {
         before: Vec<GeneratedRoute>,
@@ -253,7 +253,7 @@ pub enum BuilderCommand {
     /// (including its painted hex list) so `revert` restores it exactly.
     RemoveRegion {
         id: String,
-        before: Option<Box<WarpRegion>>,
+        before: Option<Box<(usize, WarpRegion)>>,
     },
     /// §REG / D1: replace a warp region wholesale — the undoable unit behind a
     /// paint/erase brush *stroke* (coalesced on drag-release), the REG1 table
@@ -388,6 +388,9 @@ pub enum BuilderCommand {
         before: Box<CatalogSnapshot>,
         after: Box<CatalogSnapshot>,
     },
+    /// §S4: what one click changes on several systems or in several ways, so that
+    /// one undo takes all of it back. Never holds an [`Self::EditCatalog`].
+    Several(Vec<BuilderCommand>),
 }
 
 /// D-S1/D3 dedup: collapse the "find the entity or raise `*NotFound`" chain
@@ -486,19 +489,21 @@ fn update_presence(
 }
 
 /// Puts `new` in the place of `old`, or at `index` when the chronicle has no such event.
+/// Returns what was there.
 fn replace_event(
     sector: &mut GeneratedSector,
     index: usize,
     old: &Option<Box<HistoryEvent>>,
     new: &Option<Box<HistoryEvent>>,
-) {
+) -> Option<Box<HistoryEvent>> {
     let events = &mut sector.chronicle.events;
     let found = old
         .as_ref()
         .and_then(|old| events.iter().position(|e| e.id == old.id));
     let start = found.unwrap_or(index.min(events.len()));
     let end = start + usize::from(found.is_some());
-    events.splice(start..end, new.as_deref().cloned());
+    let mut gone = events.splice(start..end, new.as_deref().cloned());
+    gone.next().map(Box::new)
 }
 
 /// Puts `new` in the place of the system `id`, and returns that one.
@@ -540,6 +545,17 @@ fn replace_world(
     sys.worlds[at] = new;
     let id = sys.id.clone();
     Ok(replace_system(sector, &id, sys)?.worlds.swap_remove(at))
+}
+
+/// The first item that `is` finds, and its place in the list for [`put_back`].
+fn place_of<T: Clone>(list: &[T], is: impl FnMut(&T) -> bool) -> Option<(usize, T)> {
+    let at = list.iter().position(is)?;
+    Some((at, list[at].clone()))
+}
+
+/// Every list has the order from before again: files and exports follow it.
+fn put_back<T: Clone>(list: &mut Vec<T>, (at, item): &(usize, T)) {
+    list.insert((*at).min(list.len()), item.clone());
 }
 
 fn count_systems_and_worlds(sector: &mut GeneratedSector) {
@@ -644,7 +660,35 @@ impl BuilderCommand {
             Self::EditCatalog { .. } => &[D::SystemsWorlds],
             // Nothing is derived from the chronicle.
             Self::EditChronicle { .. } | Self::EditEvent { .. } => &[],
+            Self::Several(_) => &[D::SystemsWorlds, D::Routes],
         }
+    }
+
+    /// What this command gives a new value as a whole.
+    fn sets(&self) -> Option<&str> {
+        match self {
+            Self::EditWorld { world, .. }
+            | Self::SetSurfaceRegions { world, .. }
+            | Self::SetWorldStability { world, .. } => Some(world.as_str()),
+            Self::EditSystem { system, .. }
+            | Self::SetArchetype { system, .. }
+            | Self::SetOrbitalAssets { system, .. }
+            | Self::SetBlockadeReport { system, .. }
+            | Self::SetSystemConflict { system, .. } => Some(system.as_str()),
+            Self::EditRegion { region, .. } => Some(region),
+            Self::EditEvent {
+                after: Some(event), ..
+            } => Some(&event.id),
+            Self::ReplaceRoutes { .. } | Self::EditChronicle { .. } => Some(""),
+            _ => None,
+        }
+    }
+
+    /// Whether nothing of `old` is left after this command. A slider sends one for each
+    /// picture of a drag.
+    pub(crate) fn replaces(&self, old: &Self) -> bool {
+        let same_kind = std::mem::discriminant(self) == std::mem::discriminant(old);
+        same_kind && self.sets().is_some() && self.sets() == old.sets()
     }
 
     pub fn apply(&mut self, sector: &mut GeneratedSector) -> Result<(), MutationError> {
@@ -663,20 +707,17 @@ impl BuilderCommand {
                 before,
                 removed_routes,
             } => {
-                let sys = sector
-                    .systems
-                    .iter()
-                    .find(|s| s.id == *id)
-                    .cloned()
+                let (at, sys) = place_of(&sector.systems, |s| s.id == *id)
                     .ok_or_else(|| MutationError::SystemNotFound(id.to_string()))?;
                 *removed_routes = sector
                     .routes
                     .iter()
-                    .filter(|r| r.from_system_id == *id || r.to_system_id == *id)
-                    .cloned()
+                    .enumerate()
+                    .filter(|(_, r)| r.from_system_id == *id || r.to_system_id == *id)
+                    .map(|(at, r)| (at, r.clone()))
                     .collect();
                 let links = sector.remove_system(id)?;
-                *before = Some(Box::new((sys, links)));
+                *before = Some(Box::new(((at, sys), links)));
                 Ok(())
             }
             // D4: `move_system`/`swap_systems` refresh route `distance` (which is
@@ -762,11 +803,7 @@ impl BuilderCommand {
                 Ok(())
             }
             Self::RemoveRoute { id, before } => {
-                let r = sector
-                    .routes
-                    .iter()
-                    .find(|r| r.id == *id)
-                    .cloned()
+                let r = place_of(&sector.routes, |r| r.id == *id)
                     .ok_or_else(|| MutationError::RouteNotFound(id.to_string()))?;
                 let links = sector.remove_route(id)?;
                 *before = Some(Box::new((r, links)));
@@ -901,11 +938,7 @@ impl BuilderCommand {
                 Ok(())
             }
             Self::RemoveRegion { id, before } => {
-                let r = sector
-                    .regions
-                    .iter()
-                    .find(|r| r.id == *id)
-                    .cloned()
+                let r = place_of(&sector.regions, |r| r.id == *id)
                     .ok_or_else(|| MutationError::RegionNotFound(id.clone()))?;
                 sector.remove_region(id)?;
                 *before = Some(Box::new(r));
@@ -1023,7 +1056,7 @@ impl BuilderCommand {
                 before,
                 after,
             } => {
-                replace_event(sector, *index, before, after);
+                *before = replace_event(sector, *index, before, after);
                 Ok(())
             }
             Self::BulkEditWorlds { before, after } => {
@@ -1064,6 +1097,16 @@ impl BuilderCommand {
             // outside `GeneratedSector` and is swapped in `BuilderState::run`
             // (and `redo`) right after this returns.
             Self::EditCatalog { .. } => Ok(()),
+            Self::Several(commands) => {
+                for i in 0..commands.len() {
+                    if let Err(e) = commands[i].apply(sector) {
+                        commands.truncate(i);
+                        self.revert(sector)?;
+                        return Err(e);
+                    }
+                }
+                Ok(())
+            }
         }
     }
 
@@ -1080,14 +1123,14 @@ impl BuilderCommand {
                 removed_routes,
                 ..
             } => {
-                if let Some((sys, links)) = before.as_deref() {
-                    sector.systems.push(sys.clone());
-                    update_presence(&mut sector.factions, &[], &[sys]);
+                if let Some((old, links)) = before.as_deref() {
+                    put_back(&mut sector.systems, old);
+                    update_presence(&mut sector.factions, &[], &[&old.1]);
                     sector.relink(links);
                     count_systems_and_worlds(sector);
                 }
                 for r in removed_routes {
-                    sector.routes.push(r.clone());
+                    put_back(&mut sector.routes, r);
                 }
                 sector.manifest.route_count = sector.routes.len();
                 Ok(())
@@ -1145,8 +1188,8 @@ impl BuilderCommand {
                 Ok(())
             }
             Self::RemoveRoute { before, .. } => {
-                if let Some((r, links)) = before.as_deref() {
-                    sector.routes.push(r.clone());
+                if let Some((old, links)) = before.as_deref() {
+                    put_back(&mut sector.routes, old);
                     sector.relink(links);
                     sector.manifest.route_count = sector.routes.len();
                 }
@@ -1231,15 +1274,11 @@ impl BuilderCommand {
                 let _ = with_region_mut(sector, region, |reg| reg.name = before.clone());
                 Ok(())
             }
-            // D1: `add_region` appends, so revert removes by id. Like the
-            // `RemoveSystem` revert, a re-add lands at the end of the vector —
-            // region order isn't load-bearing for output.
+            // D1: `add_region` appends, so revert removes by id.
             Self::AddRegion { id, .. } => sector.remove_region(id),
             Self::RemoveRegion { before, .. } => {
                 if let Some(r) = before {
-                    let mut regions = (*sector.regions).clone();
-                    regions.push((**r).clone());
-                    sector.regions = std::sync::Arc::new(regions);
+                    put_back(Arc::make_mut(&mut sector.regions), r);
                 }
                 Ok(())
             }
@@ -1359,6 +1398,7 @@ impl BuilderCommand {
             // No-op on the sector — `BuilderState::undo` restores the prior
             // catalog/override snapshot (`before`) right after this returns.
             Self::EditCatalog { .. } => Ok(()),
+            Self::Several(commands) => commands.iter().rev().try_for_each(|c| c.revert(sector)),
         }
     }
 }
@@ -1366,6 +1406,7 @@ impl BuilderCommand {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::builder::state::BuilderState;
 
     fn empty() -> GeneratedSector {
         GeneratedSector::empty("t", "T", "seed", 8, 8)
@@ -1426,69 +1467,87 @@ pub(crate) mod tests {
         );
     }
 
-    /// #35 / D-S1/D3: build one of every `BuilderCommand` variant against a
-    /// small prepared sector, returning both the sector and the variant list so
-    /// callers can run the commands against the same state the ids reference.
+    /// One of every variant for a generated project, each with something to change.
+    /// They can also run one after the other: what removes something comes last.
     ///
-    /// This is the single source of truth for "every variant" — reused by
-    /// [`dep_classes_cover_all_variants`] and by the `apply ∘ revert == identity`
-    /// test in `state/tests.rs`. The prepared sector has: systems `A`@(0,0),
-    /// `B`@(1,0), `C`@(2,0), world `W` on `A` (with a star on `A`), route
-    /// `A↔B`, region `reg-0001`.
-    ///
-    /// #35: the fixture is built so that *every* variant's `apply` precondition
-    /// is satisfied — `A` carries a star (for `SetStarSpectral`), and the
-    /// `AddRoute` variant targets the spare `A↔C` pair (the `A↔B` slot is
-    /// already taken by `rid`, and `add_route` rejects duplicates).
-    pub(crate) fn all_variants() -> (GeneratedSector, Vec<BuilderCommand>) {
-        let mut s = empty();
-        let a = s.add_system(HexCoord { q: 0, r: 0 }, "A").unwrap();
-        let b = s.add_system(HexCoord { q: 1, r: 0 }, "B").unwrap();
-        let c = s.add_system(HexCoord { q: 2, r: 0 }, "C").unwrap();
-        let wid = s.add_world_to_system(&a, "W").unwrap();
-        let rid = s
-            .add_route(&a, &b, RouteType::StableWarpLane, RouteStability::Stable)
-            .unwrap();
-        s.add_region(
-            "reg-0001",
-            "R",
-            RegionConditionKind::Blackout,
-            HexCoord { q: 0, r: 0 },
-        );
-        let star = GeneratedStar {
-            colour_code: Arc::from("G"),
-            colour_name: Arc::from("Yellow"),
-            spectral_type: Some(Arc::from("G2V")),
-            source_row_index: None,
+    /// D-S1/D3: the single list of "every variant", for
+    /// [`dep_classes_cover_all_variants`] and for the test in `state/tests.rs` that
+    /// takes each one back.
+    pub(crate) fn every_variant(state: &BuilderState) -> Vec<BuilderCommand> {
+        let s = &*state.sector;
+        let route = s.routes[0].clone();
+        let (a, b) = (route.from_system_id.clone(), route.to_system_id.clone());
+        let routed = |x: &GeneratedSystem| {
+            let id = sectorforge::ids::route_id(&a, &x.id);
+            s.routes.iter().any(|r| r.id == id)
         };
-        // Give A a star so `SetStarSpectral` (which requires `star.is_some()`)
-        // applies cleanly. Captured into the `system` clone below.
-        if let Some(sys) = s.systems.iter_mut().find(|x| x.id == a) {
-            sys.star = Some(star.clone());
-        }
-        let world = s.get_world(&wid).unwrap().clone();
+        let far = s.systems.iter().find(|x| x.id != a && !routed(x)).unwrap();
         let system = s.get_system(&a).unwrap().clone();
-        let region = s.regions[0].clone();
+        let worlds = system.worlds.iter();
+        let world = worlds.max_by_key(|w| w.factions.len()).unwrap().clone();
+        let region = s.regions[1].clone();
+        let event = s.chronicle.events[1].clone();
+        let side = s.width as i32;
+        let mut free = (0..side * side)
+            .map(|i| HexCoord {
+                q: i % side,
+                r: i / side,
+            })
+            .filter(|c| s.systems.iter().all(|x| x.coord != *c));
+        let mut free = || free.next().unwrap();
 
-        let all = vec![
+        let mut rebuilt = s.get_system(&b).unwrap().clone();
+        rebuilt.name = "rebuilt".into();
+        rebuilt.worlds.truncate(1);
+        let spare = sectorforge::ids::system_id(999);
+        let mut extra = far.clone();
+        (extra.id, extra.index) = (spare.clone(), 999);
+        extra.coord = free();
+        extra.worlds.clear();
+        let mut settler = s.factions[0].clone();
+        settler.id = "settler".into();
+        settler.subfactions.clear();
+        settler.system_presence.clear();
+        settler.world_presence.clear();
+
+        let mut left = world.clone();
+        left.factions.remove(0);
+        let mut calmer = s.get_system(&b).unwrap().clone();
+        calmer.primary_factions.clear();
+        calmer.worlds.pop();
+        let mut wider = region.clone();
+        wider.hexes.push(free());
+        let mut shorter = s.chronicle.clone();
+        shorter.events.truncate(20);
+        let quiet = |w: &GeneratedWorld| {
+            let mut w = w.clone();
+            w.factions.clear();
+            (w.id.clone(), w)
+        };
+        let power = PowerProfile {
+            military: 12.5,
+            ..Default::default()
+        };
+        let lists = state.snapshot_catalogs();
+        let mut taxed = lists.clone();
+        taxed
+            .system_tithe_overrides
+            .insert(a.clone(), Default::default());
+
+        vec![
             BuilderCommand::AddSystem {
-                coord: HexCoord { q: 5, r: 5 },
+                coord: free(),
                 name: "N".into(),
                 result_id: None,
             },
-            BuilderCommand::RemoveSystem {
-                id: a.clone(),
-                before: None,
-                removed_routes: Vec::new(),
-            },
             BuilderCommand::MoveSystem {
                 id: a.clone(),
-                from: HexCoord { q: 0, r: 0 },
-                to: HexCoord { q: 2, r: 2 },
+                from: system.coord,
+                to: free(),
             },
             BuilderCommand::RenameSystem {
                 id: a.clone(),
-                from: "A".into(),
+                from: system.name.to_string(),
                 to: "A2".into(),
             },
             BuilderCommand::SwapSystems {
@@ -1496,8 +1555,8 @@ pub(crate) mod tests {
                 b: b.clone(),
             },
             BuilderCommand::ReplaceSystems {
-                systems: vec![system.clone()],
-                new_factions: Vec::new(),
+                systems: vec![rebuilt, extra],
+                new_factions: vec![settler],
                 before: Vec::new(),
                 before_factions: Vec::new(),
             },
@@ -1506,36 +1565,30 @@ pub(crate) mod tests {
                 name: "W2".into(),
                 result_id: None,
             },
-            BuilderCommand::RemoveWorld {
-                world: wid.clone(),
-                before: None,
-                parent_system: None,
-                parent_position: None,
-            },
             BuilderCommand::AddRoute {
-                // #35: target the spare A↔C pair — A↔B is already `rid`, and
-                // `add_route` rejects duplicates, so applying A↔B would error.
                 from: a.clone(),
-                to: c.clone(),
+                to: far.id.clone(),
                 route_type: RouteType::ChartedPassage,
                 stability: RouteStability::Stable,
                 result_id: None,
             },
-            BuilderCommand::RemoveRoute {
-                id: rid.clone(),
-                before: None,
-            },
             BuilderCommand::ReplaceRoutes {
                 before: Vec::new(),
-                after: Vec::new(),
+                after: s.routes[..60].to_vec(),
             },
             BuilderCommand::SetArchetype {
                 system: a.clone(),
                 before: None,
-                after: ArchetypeState::default(),
+                after: ArchetypeState {
+                    ork_waaagh: 77,
+                    ..Default::default()
+                },
             },
             BuilderCommand::AutoAssignArchetypes {
-                flags: ArchetypeApplyFlags::default(),
+                flags: ArchetypeApplyFlags {
+                    imperial: false,
+                    ..Default::default()
+                },
                 before: Vec::new(),
             },
             BuilderCommand::SetOrbitalAssets {
@@ -1546,122 +1599,163 @@ pub(crate) mod tests {
             BuilderCommand::SetBlockadeReport {
                 system: a.clone(),
                 before: None,
-                after: BlockadeReport::default(),
+                after: BlockadeReport {
+                    under_blockade: !system.blockade.under_blockade,
+                    ..Default::default()
+                },
             },
             BuilderCommand::SetSurfaceRegions {
-                world: wid.clone(),
+                world: world.id.clone(),
                 before: None,
-                after: Vec::new(),
+                after: world.regions[1..].to_vec(),
             },
             BuilderCommand::SetSystemConflict {
                 system: a.clone(),
                 before: None,
-                after: ConflictState::default(),
+                after: ConflictState {
+                    intensity: 42,
+                    ..Default::default()
+                },
             },
             BuilderCommand::SetWorldStability {
-                world: wid.clone(),
+                world: world.id.clone(),
                 before: None,
-                after: StabilityState::default(),
+                after: StabilityState {
+                    fear: 12.5,
+                    ..Default::default()
+                },
             },
             BuilderCommand::SetRouteType {
-                id: rid.clone(),
-                before: RouteType::StableWarpLane,
-                after: RouteType::SmugglingLane,
+                id: route.id.clone(),
+                before: route.route_type,
+                after: RouteType::Webway,
             },
             BuilderCommand::SetRouteStability {
-                id: rid.clone(),
-                before: RouteStability::Stable,
-                after: RouteStability::Perilous,
+                id: route.id.clone(),
+                before: route.stability,
+                after: match route.stability {
+                    RouteStability::Perilous => RouteStability::Stable,
+                    _ => RouteStability::Perilous,
+                },
             },
             BuilderCommand::SetRegionKind {
-                region: "reg-0001".into(),
-                before: RegionConditionKind::Blackout,
+                region: region.id.clone(),
+                before: region.kind,
                 after: RegionConditionKind::WarpStorm,
             },
             BuilderCommand::RenameRegion {
-                region: "reg-0001".into(),
-                before: "R".into(),
+                region: region.id.clone(),
+                before: region.name.clone(),
                 after: "R2".into(),
             },
             BuilderCommand::AddRegion {
-                id: "reg-0002".into(),
-                name: "R2".into(),
+                id: "reg-9999".into(),
+                name: "R3".into(),
                 kind: RegionConditionKind::Blackout,
-                centre: HexCoord { q: 0, r: 0 },
-            },
-            BuilderCommand::RemoveRegion {
-                id: "reg-0001".into(),
-                before: None,
+                centre: free(),
             },
             BuilderCommand::EditRegion {
-                region: "reg-0001".into(),
+                region: region.id.clone(),
                 before: None,
-                after: Box::new(region.clone()),
-            },
-            BuilderCommand::SetStar {
-                system: a.clone(),
-                before: None,
-                after: Some(star.clone()),
+                after: Box::new(wider),
             },
             BuilderCommand::SetStarSpectral {
                 system: a.clone(),
                 before: None,
-                after: Some(Arc::from("M5V")),
+                after: Some(Arc::from("X9")),
+            },
+            BuilderCommand::SetStar {
+                system: a.clone(),
+                before: None,
+                after: None,
             },
             BuilderCommand::RenameWorld {
-                world: wid.clone(),
-                before: "W".into(),
+                world: world.id.clone(),
+                before: world.name.to_string(),
                 after: "W3".into(),
             },
             BuilderCommand::SetWorldOrbit {
-                world: wid.clone(),
-                before: 0,
-                after: 3,
+                world: world.id.clone(),
+                before: world.orbit,
+                after: world.orbit + 9,
             },
             BuilderCommand::AdvanceConflictTicks {
-                ticks: 1,
+                ticks: 30,
                 before_world: Vec::new(),
                 before_system: Vec::new(),
                 before_dominant: Vec::new(),
             },
             BuilderCommand::EditWorld {
-                world: wid.clone(),
+                world: world.id.clone(),
                 before: None,
-                after: Box::new(world.clone()),
+                after: Box::new(left),
             },
             BuilderCommand::EditSystem {
-                system: a.clone(),
+                system: b.clone(),
                 before: None,
-                after: Box::new(system.clone()),
+                after: Box::new(calmer),
             },
             BuilderCommand::EditChronicle {
                 before: None,
-                after: Box::new(s.chronicle.clone()),
+                after: Box::new(shorter),
             },
             BuilderCommand::EditEvent {
-                index: 0,
-                before: None,
+                index: 1,
+                before: Some(Box::new(event)),
                 after: None,
             },
             BuilderCommand::BulkEditWorlds {
                 before: Vec::new(),
-                after: Vec::new(),
+                after: system.worlds.iter().map(quiet).collect(),
             },
             BuilderCommand::DeriveBaselineIntel {
-                observers: Vec::new(),
+                observers: vec!["ork".into()],
                 before_systems: Vec::new(),
                 before_worlds: Vec::new(),
             },
             BuilderCommand::ApplyFactionPower {
                 before: Vec::new(),
-                after: std::collections::BTreeMap::new(),
+                after: BTreeMap::from([(s.factions[1].id.clone(), power)]),
             },
             BuilderCommand::EditCatalog {
-                before: Box::new(crate::builder::CatalogSnapshot::default()),
-                after: Box::new(crate::builder::CatalogSnapshot::default()),
+                before: Box::new(lists),
+                after: Box::new(taxed),
             },
-        ];
-        (s, all)
+            // The second one also removes what the first one adds.
+            BuilderCommand::Several(vec![
+                BuilderCommand::AddRoute {
+                    from: b.clone(),
+                    to: spare.clone(),
+                    route_type: RouteType::Webway,
+                    stability: RouteStability::Stable,
+                    result_id: None,
+                },
+                BuilderCommand::RemoveSystem {
+                    id: spare,
+                    before: None,
+                    removed_routes: Vec::new(),
+                },
+            ]),
+            BuilderCommand::RemoveRoute {
+                id: route.id.clone(),
+                before: None,
+            },
+            BuilderCommand::RemoveWorld {
+                world: world.id.clone(),
+                before: None,
+                parent_system: None,
+                parent_position: None,
+            },
+            BuilderCommand::RemoveRegion {
+                id: region.id.clone(),
+                before: None,
+            },
+            BuilderCommand::RemoveSystem {
+                id: a.clone(),
+                before: None,
+                removed_routes: Vec::new(),
+            },
+        ]
     }
 
     /// D-S1/D3: every variant must classify into a *non-empty* dependency set,
@@ -1672,10 +1766,10 @@ pub(crate) mod tests {
     /// surface, and the length tripwire forces this list to grow with the enum.
     #[test]
     fn dep_classes_cover_all_variants() {
-        let (_s, all) = all_variants();
+        let all = every_variant(&crate::builder::smoke_test::generated());
         assert_eq!(
             all.len(),
-            38,
+            39,
             "add the new BuilderCommand variant to this exhaustive list"
         );
         for cmd in &all {

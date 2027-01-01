@@ -540,6 +540,49 @@ mod tests {
         assert!(names.contains(&"Bulk-2".to_string()));
     }
 
+    /// The undo list holds one step here, so a click that makes two cannot be taken back.
+    #[test]
+    fn one_undo_takes_back_everything_that_a_click_did() {
+        use super::bulk_ops::apply_bulk_clear_factions;
+        use crate::builder::panels::orbital::derive_and_apply_orbital_assets;
+        use crate::builder::panels::system_map::{self, SystemMenuAction};
+        let mut state = crate::builder::smoke_test::generated();
+        state.command_log_capacity = 1;
+        let system = &mut state.sector.systems[0];
+        system.orbital_assets.clear();
+        system.blockade.under_blockade ^= true;
+        let systems = state.sector.systems.iter();
+        let ids: Vec<_> = systems.map(|s| s.id.clone()).collect();
+        state.selection.systems = ids[..5].iter().cloned().collect();
+        state.pinned_systems.insert(ids[1].clone());
+        let text = |s: &BuilderState| serde_json::to_string(&*s.sector).unwrap();
+        let (first, world) = (&ids[0], state.sector.systems[0].worlds[0].id.clone());
+        let duplicate = SystemMenuAction::DuplicateWorld {
+            system: first.clone(),
+            world,
+        };
+        type Click<'a> = &'a dyn Fn(&mut BuilderState);
+        let clicks: [(&str, Click); 8] = [
+            ("rename", &|s| apply_bulk_rename(s, "S-{n}")),
+            ("primary", &|s| apply_bulk_primary_faction(s, "new".into())),
+            ("clear", &apply_bulk_clear_factions),
+            ("control", &|s| apply_bulk_control_state(s, None)),
+            ("reseed", &apply_bulk_reseed),
+            ("add", &|s| system_map::add_world(s, first.clone())),
+            ("duplicate", &|s| {
+                system_map::apply_system_menu_action(s, duplicate.clone());
+            }),
+            ("orbital", &|s| derive_and_apply_orbital_assets(s, first)),
+        ];
+        for (name, click) in clicks {
+            let before = text(&state);
+            click(&mut state);
+            assert!(text(&state) != before, "{name}");
+            state.undo().unwrap();
+            assert!(text(&state) == before, "{name}");
+        }
+    }
+
     #[test]
     fn bulk_control_state_flips_selection() {
         let mut state = blank();

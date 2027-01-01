@@ -43,10 +43,12 @@ fn ring_buffer_shifts_snapshot_positions() {
     add_n_systems(&mut state, 2);
     state.snapshot("after-2");
     let snap_pos_before = state.snapshots[0].command_log_position;
-    assert_eq!(snap_pos_before, 2);
-    add_n_systems(&mut state, 6);
+    assert_eq!(snap_pos_before, Some(2));
+    add_n_systems(&mut state, 3);
     assert_eq!(state.command_log.len(), 4);
-    assert_eq!(state.snapshots[0].command_log_position, 0);
+    assert_eq!(state.snapshots[0].command_log_position, Some(1));
+    add_n_systems(&mut state, 3);
+    assert_eq!(state.snapshots[0].command_log_position, None);
 }
 
 #[test]
@@ -421,25 +423,16 @@ fn round_trip_add_system() {
 
 #[test]
 fn round_trip_remove_system() {
-    let mut s = seeded();
+    let s = seeded();
     let id = s.sector.systems[0].id.clone();
-    let count = s.sector.systems.len();
-    s.run(BuilderCommand::RemoveSystem {
-        id: id.clone(),
-        before: None,
-        removed_routes: Vec::new(),
-    })
-    .unwrap();
-    assert_eq!(s.sector.systems.len(), count - 1);
-    assert!(s.sector.systems.iter().all(|x| x.id != id));
-    s.undo().unwrap();
-    // Restored set contains the removed id again (order may differ — undo
-    // re-inserts at the tail, not the original index).
-    assert_eq!(s.sector.systems.len(), count);
-    assert!(s.sector.systems.iter().any(|x| x.id == id));
-    s.redo().unwrap();
-    assert_eq!(s.sector.systems.len(), count - 1);
-    assert!(s.sector.systems.iter().all(|x| x.id != id));
+    assert_round_trip(
+        s,
+        BuilderCommand::RemoveSystem {
+            id,
+            before: None,
+            removed_routes: Vec::new(),
+        },
+    );
 }
 
 #[test]
@@ -1862,8 +1855,8 @@ fn regenerate_world_routes_through_command_bus() {
 }
 
 /// REVIEW §P5 — `apply_preview` (a wholesale sector swap) resets the undo
-/// history: command_log cleared, command_cursor rewound to 0, snapshots dropped.
-/// Removing any one of those three resets re-fails this test. No worlds catalog
+/// history: command_log cleared, command_cursor rewound to 0. A snapshot still
+/// leads back. No worlds catalog
 /// is needed — the swap consumes whatever GeneratedSector sits in the preview
 /// slot, so a tiny 1×1 empty sector (square: §geometry) is the cleanest source.
 #[test]
@@ -1871,16 +1864,11 @@ fn apply_preview_resets_undo_history() {
     let mut s = BuilderState::new_blank("t", "T", "seed", 8, 8);
     // Run >= 1 real bus command so the log is non-empty and the cursor > 0.
     add_n_systems(&mut s, 2);
-    // Capture a snapshot so `snapshots.clear()` is genuinely exercised (the bus
-    // does not auto-create snapshots; `snapshot()` is the explicit seam, used by
-    // the ring-buffer tests above). This is precondition setup, not a document
-    // mutation under test.
     s.snapshot("before-swap");
 
-    // All three preconditions hold before the swap — self-documenting.
+    // Both preconditions hold before the swap — self-documenting.
     assert!(!s.command_log.is_empty(), "precondition: log non-empty");
     assert!(s.command_cursor > 0, "precondition: cursor advanced");
-    assert!(!s.snapshots.is_empty(), "precondition: a snapshot exists");
 
     // Put a sector into the preview slot so apply_preview proceeds. `apply_preview`
     // does `self.sector = preview_sector.into()`, mirroring this empty-sector path.
@@ -1897,31 +1885,30 @@ fn apply_preview_resets_undo_history() {
         "apply_preview clears the command log"
     );
     assert_eq!(s.command_cursor, 0, "apply_preview rewinds the cursor to 0");
-    assert!(s.snapshots.is_empty(), "apply_preview drops all snapshots");
+    assert!(s.revert_to_snapshot("before-swap"));
+    assert_eq!(s.sector.systems.len(), 2);
 }
 
-/// REVIEW §P5 — `pump_search_seed` shares the same history-reset block as
-/// `apply_preview` (clear log / rewind cursor / drop snapshots), executed
+/// REVIEW §P5 — `pump_search_seed` resets the history as `apply_preview` does
+/// (clear log / rewind cursor), executed
 /// *before* the `if commit` branch. It needs a loaded worlds catalog because it
 /// runs a full `generate_sector`; the single-row catalog above
-/// provides a non-empty pool. `commit = false` is the non-destructive "view on
+/// provides a non-empty pool. `commit = false` is the "view on
 /// map" action — it avoids the auto-save trigger while still performing the swap
 /// and the reset.
 #[test]
 fn applying_a_found_seed_resets_undo_history() {
     let mut s = BuilderState::new_blank("t", "T", "seed", 16, 16);
     s.data_catalogs.worlds = Some(single_row_worlds_catalog());
-    // Run >= 1 real bus command and capture a snapshot so all three resets are
-    // exercised.
+    // Run >= 1 real bus command so that both resets are exercised.
     add_n_systems(&mut s, 2);
     s.snapshot("before-search-swap");
 
     assert!(!s.command_log.is_empty(), "precondition: log non-empty");
     assert!(s.command_cursor > 0, "precondition: cursor advanced");
-    assert!(!s.snapshots.is_empty(), "precondition: a snapshot exists");
 
-    // commit = false: swap the searched-seed sector in (so it renders) without
-    // marking the project dirty / triggering auto-save.
+    // As after a save.
+    s.dirty = false;
     let seed = "review-p5-seed";
     s.start_search_seed(&egui::Context::default(), seed, false)
         .unwrap();
@@ -1935,117 +1922,124 @@ fn applying_a_found_seed_resets_undo_history() {
         "a found seed clears the command log"
     );
     assert_eq!(s.command_cursor, 0, "a found seed rewinds the cursor to 0");
-    assert!(s.snapshots.is_empty(), "a found seed drops all snapshots");
+    assert!(s.has_unsaved_changes(), "the files hold another sector");
+    assert!(s.revert_to_snapshot("before-search-swap"));
+    assert_eq!(s.sector.systems.len(), 2);
+    assert_eq!(s.config.generation.seed, "seed");
 }
 
-// ── #35: apply ∘ revert == identity for EVERY BuilderCommand variant ──────────
+// ── #35: undo, redo and snapshots lead back to exactly the same document ─────
 //
-// Parametric coverage layered on top of the bespoke per-command round-trip
-// tests above. The single source of truth for "one of every variant" is
-// `command::tests::all_variants()` (also reused by
-// `dep_classes_cover_all_variants`), so a new variant is automatically picked up
-// here the moment it is added there.
-//
-// For each variant: deep-clone the prepared fixture sector, `apply` the command
-// to the clone, then `revert` it, and assert the resulting sector matches the
-// pre-apply clone. This exercises each command's own mutation contract directly
-// (`BuilderCommand::apply`/`revert`) — the same surface the round-trip tests
-// above drive, just exhaustively. (`#[cfg(test)]` may build the fixture sector
-// off the bus, which is exactly what `all_variants()` does.)
-//
-// Two facts shape the comparison:
-//   * GeneratedSector has no PartialEq (leaf f32), so equality is over JSON.
-//   * Several reverts re-insert a removed/replaced entity at the *tail* of its
-//     vector rather than its original index (documented in command.rs — vec
-//     order is not load-bearing for output: "a re-add lands at the end of the
-//     vector — region order isn't load-bearing"). Equality is therefore
-//     compared with id-bearing arrays recursively sorted by id, i.e. "same
-//     entities, same field values, order-insensitive".
-//
-// `EditCatalog::{apply,revert}` are documented no-ops on the sector (the catalog
-// slice it carries lives outside `GeneratedSector` and is swapped in
-// `BuilderState::{run,undo}`), so identity on the sector holds trivially and
-// correctly for it; its catalog-slice round-trip is covered by the command-bus
-// tests above (e.g. the `EditCatalog` handling in `run`/`undo`/`redo`).
-#[cfg(test)]
-mod apply_revert_identity {
-    use crate::builder::command::tests::all_variants;
-    use sectorforge::sector_model::GeneratedSector;
+// `command::tests::every_variant()` is the list of commands, so a new variant is
+// picked up here the moment it is added there. Compared as text, because the order
+// of every list has to be the one from before too.
 
-    /// Recursively sort every JSON array whose elements are all objects with a
-    /// string `"id"` field, keyed by that id. Canonicalises the order-insensitive
-    /// document collections (systems / routes / factions / regions / worlds) so
-    /// a tail-reinserting revert compares equal to the original.
-    fn canonicalize(v: &mut serde_json::Value) {
-        match v {
-            serde_json::Value::Array(items) => {
-                for item in items.iter_mut() {
-                    canonicalize(item);
-                }
-                let all_have_id = !items.is_empty()
-                    && items
-                        .iter()
-                        .all(|i| i.get("id").and_then(|x| x.as_str()).is_some());
-                if all_have_id {
-                    items.sort_by(|a, b| {
-                        let ak = a.get("id").and_then(|x| x.as_str()).unwrap_or("");
-                        let bk = b.get("id").and_then(|x| x.as_str()).unwrap_or("");
-                        ak.cmp(bk)
-                    });
-                }
-            }
-            serde_json::Value::Object(map) => {
-                for (_k, val) in map.iter_mut() {
-                    canonicalize(val);
-                }
-            }
-            _ => {}
+fn document(s: &BuilderState) -> String {
+    serde_json::to_string(&(&s.sector, s.snapshot_catalogs())).unwrap()
+}
+
+/// Names the first difference, because the texts are megabytes long.
+fn assert_same(s: &BuilderState, then: &str, what: &str) {
+    let now = document(s);
+    let pairs = now.bytes().zip(then.bytes());
+    let at = pairs.take_while(|(a, b)| a == b).count();
+    let around = |s: &str| {
+        let part = at.saturating_sub(150)..(at + 50).min(s.len());
+        String::from_utf8_lossy(&s.as_bytes()[part]).into_owned()
+    };
+    let (now, then) = (now == then, [around(&now), around(then)]);
+    assert!(now, "{what}: {then:#?}");
+}
+
+#[test]
+fn every_step_leads_back_to_exactly_the_same_document() {
+    let mut s = crate::builder::smoke_test::generated();
+    let mut steps = vec![("the start".to_string(), document(&s))];
+    for cmd in crate::builder::command::tests::every_variant(&s) {
+        let name = format!("{cmd:?}");
+        let name = name.split([' ', '(']).next().unwrap().to_string();
+        s.drag_step = Some(usize::MAX); // a mouse button goes down
+        if cmd.replaces(&cmd) {
+            s.run(cmd.clone()).unwrap();
         }
+        s.run(cmd).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(s.command_log.len(), steps.len(), "{name}");
+        let text = document(&s);
+        assert!(text != steps.last().unwrap().1, "{name} changes nothing");
+        steps.push((name, text));
     }
-
-    /// Canonical (id-sorted) JSON snapshot of a sector.
-    fn canonical_sector(sector: &GeneratedSector) -> serde_json::Value {
-        let mut v = serde_json::to_value(sector).expect("serialize sector");
-        canonicalize(&mut v);
-        v
+    for (name, text) in steps.iter().rev().skip(1) {
+        s.undo().unwrap();
+        assert_same(&s, text, &format!("back to {name}"));
     }
+    for (name, text) in &steps[1..] {
+        s.redo().unwrap();
+        assert_same(&s, text, &format!("forward to {name}"));
+    }
+}
 
-    #[test]
-    fn every_variant_round_trips_to_identity() {
-        let (fixture, variants) = all_variants();
-        // Sanity tripwire: the reused list is the full command surface (mirrors
-        // the length assertion in `dep_classes_cover_all_variants`). If this
-        // drifts, the brief's "EVERY variant" guarantee has silently shrunk.
-        assert_eq!(
-            variants.len(),
-            38,
-            "all_variants() must cover every BuilderCommand variant"
-        );
+#[test]
+fn a_drag_on_a_world_is_one_step() {
+    let mut s = crate::builder::smoke_test::generated();
+    let world = s.sector.systems[0].worlds[0].id.clone();
+    let before = document(&s);
+    s.drag_step = Some(usize::MAX);
+    // Its system takes over the first change, but not the second.
+    s.edit_world(world.clone(), |w| w.conflict.intensity = 99)
+        .unwrap();
+    s.edit_world(world, |w| w.orbit += 1).unwrap();
+    s.undo().unwrap();
+    assert_same(&s, &before, "undo of the drag");
+}
 
-        for mut cmd in variants {
-            let label = format!("{cmd:?}");
-            let label = label
-                .split_whitespace()
-                .next()
-                .unwrap_or(&label)
-                .to_string();
+#[test]
+fn snapshots_with_the_same_name_are_told_apart() {
+    let mut s = BuilderState::new_blank("t", "T", "seed", 8, 8);
+    for name in ["here", "here-2", "here-3"] {
+        add_n_systems(&mut s, 1);
+        assert_eq!(s.snapshot("here"), name);
+    }
+    for (systems, name) in [(2, "here-2"), (1, "here"), (3, "here-3")] {
+        assert!(s.revert_to_snapshot(name));
+        assert_eq!(s.sector.systems.len(), systems);
+    }
+}
 
-            // Fresh deep clone of the prepared document state per variant.
-            let mut sector = fixture.clone();
-            let before = canonical_sector(&sector);
+/// Also when the user went back and then another way: the undo list is not the one
+/// of the snapshot then.
+#[test]
+fn a_revert_gives_the_document_of_the_snapshot() {
+    let mut s = crate::builder::smoke_test::generated();
+    let rename = |s: &BuilderState, i: usize| BuilderCommand::RenameSystem {
+        id: s.sector.systems[i].id.clone(),
+        from: s.sector.systems[i].name.to_string(),
+        to: "new".into(),
+    };
+    for i in 0..3 {
+        s.run(rename(&s, i)).unwrap();
+    }
+    s.snapshot("here");
+    let here = document(&s);
+    s.undo().unwrap();
+    let earlier = document(&s);
+    s.redo().unwrap();
 
-            cmd.apply(&mut sector)
-                .unwrap_or_else(|e| panic!("{label}: apply failed: {e:?}"));
-            cmd.revert(&mut sector)
-                .unwrap_or_else(|e| panic!("{label}: revert failed: {e:?}"));
+    // The steps before the snapshot can still be taken back after a revert.
+    s.run(rename(&s, 3)).unwrap();
+    assert!(s.revert_to_snapshot("here"));
+    assert_same(&s, &here, "revert");
+    s.redo().unwrap();
+    assert_same(&s, &here, "redo after the revert");
+    s.undo().unwrap();
+    assert_same(&s, &earlier, "undo after the revert");
 
-            let after = canonical_sector(&sector);
-            assert_eq!(
-                before, after,
-                "{label}: apply ∘ revert must restore the sector exactly \
-                 (compared as id-canonicalised JSON)"
-            );
-        }
+    s.run(rename(&s, 4)).unwrap();
+    s.edit_catalogs(|c| c.catalogs.economy = None).unwrap();
+    assert!(s.revert_to_snapshot("here"));
+    for _ in 0..2 {
+        assert_same(&s, &here, "revert from another way");
+        s.undo().unwrap();
+        s.redo().unwrap();
     }
 }
 

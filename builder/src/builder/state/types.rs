@@ -121,6 +121,8 @@ pub enum ConfirmAction {
     /// name, discarding the commands logged after it. Confirmed because the
     /// rewind drops the redo tail and can't itself be undone.
     RevertToSnapshot(String),
+    /// PROJECT → Generation: put the preview in the place of the edited sector.
+    ApplyPreview,
     /// SUBSECTORS: drop every manual move / capital / colour override.
     ClearSubsectorOverrides,
     /// SEGMENTUM: remove the child sector with this id from the grid.
@@ -156,6 +158,7 @@ impl ConfirmAction {
     pub fn confirm_label(&self) -> &'static str {
         match self {
             Self::RevertToSnapshot(_) => "↩  Revert",
+            Self::ApplyPreview => "Replace my sector",
             Self::CloseWorkspace | Self::CloseSegmentum => "✖  Close",
             _ => "🗑  Delete",
         }

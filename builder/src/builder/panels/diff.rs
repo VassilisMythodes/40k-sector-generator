@@ -271,8 +271,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             .on_hover_text("Save the current sector as a snapshot and use it as the before")
             .clicked()
         {
-            let name = format!("diff-before-{}", state.snapshots.len());
-            state.snapshot(name.clone());
+            let name = state.snapshot(format!("diff-before-{}", state.snapshots.len()));
             state.diff.before_kind = SlotKind::Snapshot;
             state.diff.before_snapshot = Some(name);
         }

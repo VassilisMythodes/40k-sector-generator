@@ -168,6 +168,9 @@ pub struct BuilderState {
     /// Position of the cursor inside `command_log`. Used for redo: commands
     /// past `cursor` are redo candidates; commands before are undoable.
     pub(crate) command_cursor: usize,
+    /// While a mouse button is held: the undo step that this drag has made, or
+    /// `usize::MAX` before the first one.
+    pub(crate) drag_step: Option<usize>,
     pub(crate) snapshots: Vec<Snapshot>,
     /// §U2: bounded ring-buffer cap for `command_log`. When the log exceeds
     /// this size after a new mutation, the oldest commands are dropped and
@@ -481,6 +484,7 @@ impl BuilderState {
             index,
             command_log: Vec::new(),
             command_cursor: 0,
+            drag_step: None,
             snapshots: Vec::new(),
             command_log_capacity: DEFAULT_COMMAND_LOG_CAPACITY,
             pinned_systems: BTreeSet::new(),

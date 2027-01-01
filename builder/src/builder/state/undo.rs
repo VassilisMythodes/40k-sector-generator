@@ -70,6 +70,20 @@ impl BuilderState {
     /// the report exposes the violation so the user can choose to undo. This
     /// matches the spec's "soft" invariant policy outside of export.
     pub fn run(&mut self, mut cmd: BuilderCommand) -> Result<(), BuilderError> {
+        if let BuilderCommand::Several(commands) = &mut cmd {
+            match commands.len() {
+                0 => return Ok(()),
+                1 => cmd = commands.remove(0),
+                _ => {}
+            }
+        }
+        // All that one drag does to the same thing is one step.
+        if self.drag_step == Some(self.command_cursor) {
+            if let Some(last) = self.command_log.pop_if(|last| cmd.replaces(last)) {
+                last.revert(self.sector_mut())?;
+                self.command_cursor -= 1;
+            }
+        }
         cmd.apply(self.sector_mut())?;
         // Audit finding #8: `EditCatalog::apply` is a no-op on the sector; the
         // catalog/override slice it carries is swapped here, sequentially after
@@ -91,14 +105,26 @@ impl BuilderState {
         }
         // LD2: stale exactly the overlays this mutation's inputs feed.
         self.derivations.invalidate(classes);
-        self.command_log.truncate(self.command_cursor);
+        self.truncate_command_log(self.command_cursor);
         self.command_log.push(cmd);
         self.command_cursor = self.command_log.len();
         self.enforce_command_log_capacity();
+        self.drag_step = self.drag_step.map(|_| self.command_cursor);
         self.dirty = true;
         self.mark_validation_dirty();
         self.trigger_auto_save();
         Ok(())
+    }
+
+    /// Keeps the first `len` commands. A snapshot taken after them no longer knows
+    /// how it came about. Every change of the document comes by here.
+    pub(super) fn truncate_command_log(&mut self, len: usize) {
+        self.search.may_replace = false;
+        self.command_log.truncate(len);
+        self.command_cursor = len;
+        for snap in &mut self.snapshots {
+            snap.command_log_position = snap.command_log_position.filter(|p| *p <= len);
+        }
     }
 
     /// §U2: drop the oldest commands when the log exceeds the configured
@@ -114,7 +140,8 @@ impl BuilderState {
         self.command_log.drain(0..drop);
         self.command_cursor = self.command_cursor.saturating_sub(drop);
         for snap in &mut self.snapshots {
-            snap.command_log_position = snap.command_log_position.saturating_sub(drop);
+            let position = snap.command_log_position;
+            snap.command_log_position = position.and_then(|p| p.checked_sub(drop));
         }
     }
 
@@ -322,24 +349,51 @@ impl BuilderState {
         self.suspend_auto_save_writes = prev;
     }
 
-    /// Capture a named snapshot at the current command-log position.
-    pub fn snapshot(&mut self, name: impl Into<String>) {
-        self.snapshots.push(Snapshot::new(
-            name,
-            (*self.sector).clone(),
-            self.command_cursor,
-        ));
+    /// Capture a named snapshot at the current command-log position. Returns its
+    /// name: the first free one of `name`, `name-2`, `name-3` …
+    pub fn snapshot(&mut self, name: impl Into<String>) -> String {
+        // Else the undo step of a catalogue edit would lie after the snapshot.
+        let _ = self.flush_catalog_session();
+        let wanted = name.into();
+        let mut name = wanted.clone();
+        let mut n = 2;
+        while self.snapshots.iter().any(|s| s.name == name) {
+            name = format!("{wanted}-{n}");
+            n += 1;
+        }
+        self.snapshots.push(Snapshot {
+            name: name.clone(),
+            sector: (*self.sector).clone(),
+            seed: self.config.generation.seed.clone(),
+            catalogs: self.snapshot_catalogs(),
+            subsector_target_systems: self.subsector_target_systems,
+            subsector_system_overrides: self.subsector_system_overrides.clone(),
+            subsector_manual: self.subsector_manual.clone(),
+            subsector_capital_overrides: self.subsector_capital_overrides.clone(),
+            subsector_colour_overrides: self.subsector_colour_overrides.clone(),
+            command_log_position: Some(self.command_cursor),
+        });
+        name
     }
 
-    /// Revert to a named snapshot: restores the sector and rewinds the
-    /// command cursor. Subsequent `run` calls evict the redo tail.
+    /// Revert to a named snapshot: restores all that it holds, and drops the
+    /// commands after it, or all of them when they do not lead to it.
     pub fn revert_to_snapshot(&mut self, name: &str) -> bool {
+        // Else the next catalogue edit would count from before the revert.
+        let _ = self.flush_catalog_session();
         let Some(snap) = self.snapshots.iter().find(|s| s.name == name).cloned() else {
             return false;
         };
         self.sector = snap.sector.into();
+        self.config.generation.seed = snap.seed;
+        self.restore_catalogs(snap.catalogs);
+        self.subsector_target_systems = snap.subsector_target_systems;
+        self.subsector_system_overrides = snap.subsector_system_overrides;
+        self.subsector_manual = snap.subsector_manual;
+        self.subsector_capital_overrides = snap.subsector_capital_overrides;
+        self.subsector_colour_overrides = snap.subsector_colour_overrides;
         self.index = BuilderIndex::rebuild(&self.sector);
-        self.command_cursor = snap.command_log_position.min(self.command_log.len());
+        self.truncate_command_log(snap.command_log_position.unwrap_or(0));
         self.derivations.invalidate_all();
         self.dirty = true;
         self.mark_validation_dirty();

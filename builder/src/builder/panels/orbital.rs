@@ -5,8 +5,7 @@
 //! [`BuilderCommand::SetBlockadeReport`] so every edit is undoable. The
 //! "Auto-fill from system" button calls
 //! [`sectorforge::orbital_assets::derive_orbital_assets`] and writes both
-//! the assets list and the blockade report in a single batched pair of
-//! commands.
+//! the assets list and the blockade report in one undo step.
 
 use egui::{RichText, Ui};
 
@@ -49,43 +48,41 @@ fn kind_label(kind: OrbitalAssetKind) -> &'static str {
 
 /// §CTX1 Phase 6 (§6.9) — derive-and-dispatch helper extracted so the
 /// SYSTEM-tab right-click `DERIVE ORBITAL ASSETS` row can reuse the same
-/// command path the panel's "Derive now" button takes. Skips the dispatch
-/// when the derived value equals the current one so the command log stays
-/// clean; surfaces errors through [`ModalKind::Message`] like the panel does.
+/// command path the panel's "Derive now" button takes.
 pub(crate) fn derive_and_apply_orbital_assets(state: &mut BuilderState, system: &SystemId) {
-    let Some(sys) = state.sector.systems.iter().find(|s| &s.id == system) else {
+    if let Some(sys) = state.sector.get_system(system) {
+        let (assets, report) = derive_orbital_assets(sys);
+        set_orbital_state(state, system, assets, report);
+    }
+}
+
+/// Sets what differs from now, as one undo step.
+fn set_orbital_state(
+    state: &mut BuilderState,
+    system: &SystemId,
+    assets: Vec<OrbitalAsset>,
+    report: BlockadeReport,
+) {
+    let Some(sys) = state.sector.get_system(system) else {
         return;
     };
-    let (assets, report) = derive_orbital_assets(sys);
+    let mut commands = Vec::new();
     if assets != sys.orbital_assets {
-        let cmd = BuilderCommand::SetOrbitalAssets {
+        commands.push(BuilderCommand::SetOrbitalAssets {
             system: system.clone(),
             before: None,
             after: assets,
-        };
-        if let Err(e) = state.run(cmd) {
-            state.feedback.modal = Some(ModalKind::Message(format!(
-                "Orbital asset derive failed: {e}"
-            )));
-            return;
-        }
+        });
     }
-    let prior = state
-        .sector
-        .systems
-        .iter()
-        .find(|s| &s.id == system)
-        .map(|s| s.blockade.clone())
-        .unwrap_or_default();
-    if report != prior {
-        let cmd = BuilderCommand::SetBlockadeReport {
+    if report != sys.blockade {
+        commands.push(BuilderCommand::SetBlockadeReport {
             system: system.clone(),
             before: None,
             after: report,
-        };
-        if let Err(e) = state.run(cmd) {
-            state.feedback.modal = Some(ModalKind::Message(format!("Blockade derive failed: {e}")));
-        }
+        });
+    }
+    if let Err(e) = state.run(BuilderCommand::Several(commands)) {
+        state.feedback.modal = Some(ModalKind::Message(format!("Orbital update failed: {e}")));
     }
 }
 
@@ -100,7 +97,6 @@ pub(crate) fn show_orbital_section(ui: &mut Ui, state: &mut BuilderState, sys_id
             .collect();
 
         let mut assets_working = state.sector.systems[sys_idx].orbital_assets.clone();
-        let assets_original = assets_working.clone();
         show_assets_editor(ui, &sys_id, &mut assets_working, &factions);
 
         ui.add_space(6.0);
@@ -112,7 +108,6 @@ pub(crate) fn show_orbital_section(ui: &mut Ui, state: &mut BuilderState, sys_id
         );
 
         let mut report_working = state.sector.systems[sys_idx].blockade.clone();
-        let report_original = report_working.clone();
         show_report_editor(ui, &mut report_working, &factions);
 
         ui.add_space(6.0);
@@ -146,29 +141,7 @@ pub(crate) fn show_orbital_section(ui: &mut Ui, state: &mut BuilderState, sys_id
             }
         });
 
-        if assets_working != assets_original {
-            let cmd = BuilderCommand::SetOrbitalAssets {
-                system: sys_id.clone(),
-                before: None,
-                after: assets_working,
-            };
-            if let Err(e) = state.run(cmd) {
-                state.feedback.modal = Some(ModalKind::Message(format!(
-                    "Orbital asset update failed: {e}"
-                )));
-            }
-        }
-        if report_working != report_original {
-            let cmd = BuilderCommand::SetBlockadeReport {
-                system: sys_id,
-                before: None,
-                after: report_working,
-            };
-            if let Err(e) = state.run(cmd) {
-                state.feedback.modal =
-                    Some(ModalKind::Message(format!("Blockade update failed: {e}")));
-            }
-        }
+        set_orbital_state(state, &sys_id, assets_working, report_working);
     });
 }
 

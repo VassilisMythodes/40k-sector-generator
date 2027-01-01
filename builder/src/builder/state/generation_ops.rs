@@ -162,7 +162,10 @@ impl BuilderState {
         if leading != leading_factions(old) && !self.primary_factions_locked.contains(&old.id) {
             draft.primary_factions = leading;
         }
-        if draft.conflict != old.conflict || draft.primary_factions != old.primary_factions {
+        let follows =
+            draft.conflict != old.conflict || draft.primary_factions != old.primary_factions;
+        // One kind of command for a whole drag, so that it stays one undo step.
+        if follows || self.drag_step.is_some() {
             return self.run(BuilderCommand::EditSystem {
                 system: draft.id.clone(),
                 before: None,
@@ -312,13 +315,10 @@ impl BuilderState {
         self.dirty = true;
         self.invariant_report = Some(check_sector(&self.sector));
         self.mark_validation_dirty();
-        // The undo/redo log and snapshots described the *pre-swap* sector. After
+        // The undo/redo log described the *pre-swap* sector. After
         // a wholesale sector replacement those commands would replay against an
-        // unrelated document (phantom no-op reverts), so the history is reset:
-        // clear the command log, rewind the cursor to 0, and drop all snapshots.
-        self.command_log.clear();
-        self.command_cursor = 0;
-        self.snapshots.clear();
+        // unrelated document (phantom no-op reverts), so the history is reset.
+        self.truncate_command_log(0);
         self.generation.preview.clear();
         true
     }
@@ -333,20 +333,37 @@ impl BuilderState {
         let rect = self.map_view.partial_regen_rect.ok_or_else(|| {
             BuilderError::Refused("type the edges of the box, or set its corners on the map".into())
         })?;
-        let input = self.synthesize_project_input().ok_or_else(no_worlds)?;
+        self.regenerate(|s| rect.contains(s.coord), false)
+    }
 
-        let in_box = |s: &&GeneratedSystem| rect.contains(s.coord) && !self.is_pinned(s);
-        let old: Vec<_> = self.sector.systems.iter().filter(in_box).collect();
+    /// §S4: the same for the selected systems, which keep their names.
+    pub(crate) fn regenerate_selected(&mut self) -> Result<usize, BuilderError> {
+        let selected = self.selection.systems.clone();
+        self.regenerate(|s| selected.contains(&s.id), true)
+    }
+
+    fn regenerate(
+        &mut self,
+        chosen: impl Fn(&GeneratedSystem) -> bool,
+        keep_names: bool,
+    ) -> Result<usize, BuilderError> {
+        let chosen = |s: &&GeneratedSystem| chosen(s) && !self.is_pinned(s);
+        let old: Vec<_> = self.sector.systems.iter().filter(chosen).collect();
+        if old.is_empty() {
+            return Ok(0);
+        }
+        let input = self.synthesize_project_input().ok_or_else(no_worlds)?;
         let slots: Vec<_> = old.iter().map(|s| (s.index, s.coord)).collect();
         let mut rebuilt = sectorforge::generate_systems_standalone(&input, &slots)
             .map_err(|e| BuilderError::Refused(e.to_string()))?;
         for (new, old) in rebuilt.iter_mut().zip(old) {
             take_number(new, old.index, old.id.clone());
+            if keep_names {
+                new.name = old.name.clone();
+            }
         }
         let count = rebuilt.len();
-        if count > 0 {
-            self.place_systems(rebuilt)?;
-        }
+        self.place_systems(rebuilt)?;
         Ok(count)
     }
 
@@ -375,10 +392,10 @@ impl BuilderState {
     /// `None` while the sector of [`Self::start_search_seed`] is being generated. Then pins
     /// `generation.seed` to `seed` and replaces the working sector.
     ///
-    /// `commit == true` is the "Apply" action — it marks the project dirty and
-    /// triggers auto-save. `commit == false` is the non-destructive "View on
-    /// map" action — the sector is swapped in so it renders, but the project is
-    /// left clean. Either way the index, derivation cache, and invariant report
+    /// `commit == true` is the "Apply" action — it triggers auto-save.
+    /// `commit == false` is the "View on map" action — the sector is swapped in so
+    /// it renders, but no file follows until the user saves. Either way the project
+    /// is dirty, and the index, derivation cache, and invariant report
     /// are refreshed. A search-found seed describes a *fresh* sector, so pinned
     /// systems are intentionally not preserved here (unlike §G4 apply-preview).
     pub fn pump_search_seed(&mut self, seed: &str, commit: bool) -> Option<Result<(), String>> {
@@ -399,16 +416,14 @@ impl BuilderState {
         self.derivations.invalidate_all();
         self.invariant_report = Some(check_sector(&self.sector));
         self.mark_validation_dirty();
-        // The undo/redo log and snapshots described the sector that was just
+        // The undo/redo log described the sector that was just
         // replaced wholesale. Whether or not this swap is committed, those
         // commands would now replay against an unrelated document, so the
-        // history is reset: clear the command log, rewind the cursor to 0, and
-        // drop all snapshots.
-        self.command_log.clear();
-        self.command_cursor = 0;
-        self.snapshots.clear();
+        // history is reset.
+        self.truncate_command_log(0);
+        self.search.may_replace = true;
+        self.dirty = true;
         if commit {
-            self.dirty = true;
             self.trigger_auto_save();
         }
         Some(Ok(()))

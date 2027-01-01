@@ -22,7 +22,7 @@ use sectorforge_gui_core::{
 };
 
 use crate::builder::project_io::{new_project, size_fault, NewProjectOptions};
-use crate::builder::state::PartialRegenRect;
+use crate::builder::state::{ConfirmAction, PartialRegenRect};
 use crate::builder::{BuilderError, BuilderState, BuilderWorkspace, ModalKind};
 
 const DEBOUNCE_SECONDS: f64 = 0.20;
@@ -429,11 +429,18 @@ fn show_g3_g4_preview(ui: &mut Ui, state: &mut BuilderState) {
                     "Replace the current sector with this preview. This starts a fresh session and clears undo history; pinned systems are kept.",
                 )
                 .clicked()
-                && state.apply_preview()
             {
-                state.feedback.modal = Some(ModalKind::Message(
-                    "The preview is your sector now. Pinned systems were kept.".into(),
-                ));
+                if state.command_log.is_empty() {
+                    apply_preview(state);
+                } else {
+                    state.feedback.modal = Some(ModalKind::ConfirmDestructive {
+                        title: "Replace your sector?".into(),
+                        body: "The preview will replace your sector, and your undo history will be lost. \
+                               Pinned systems and snapshots are kept."
+                            .into(),
+                        action: ConfirmAction::ApplyPreview,
+                    });
+                }
             }
         } else if state.generation.preview.job.is_some() {
             ui.horizontal(|ui| {
@@ -446,6 +453,14 @@ fn show_g3_g4_preview(ui: &mut Ui, state: &mut BuilderState) {
             ui_kit::placeholder(ui, "No preview yet — edit any setting above to build one.");
         }
     });
+}
+
+pub(crate) fn apply_preview(state: &mut BuilderState) {
+    if state.apply_preview() {
+        state.feedback.modal = Some(ModalKind::Message(
+            "The preview is your sector now. Pinned systems were kept.".into(),
+        ));
+    }
 }
 
 // ── G5 ──────────────────────────────────────────────────────────────────────
@@ -729,6 +744,8 @@ mod tests {
             max_q: 1,
             max_r: 1,
         });
+        let coord = sectorforge::sector_model::HexCoord { q: 0, r: 0 };
+        state.sector.add_system(coord, "A").unwrap();
         // No worlds catalog -> synthesize returns None.
         assert!(state.regenerate_partial().is_err());
     }

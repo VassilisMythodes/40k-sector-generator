@@ -467,12 +467,10 @@ fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
             }
         });
 
-    // Apply / view regenerate the working sector from the chosen seed. Apply
-    // commits (dirty + auto-save) and jumps to MAP; View is a non-destructive
-    // look that leaves the project clean.
+    // Apply / view regenerate the working sector from the chosen seed and jump to
+    // MAP. Only Apply lets the auto-save write it.
     let commit = apply_seed.is_some();
     if let Some(seed) = apply_seed.or(view_seed) {
-        state.search.may_replace = false;
         if let Err(e) = state.start_search_seed(ui.ctx(), &seed, commit) {
             state.search.error = Some(e.to_string());
         }
@@ -482,10 +480,16 @@ fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
 /// The popup [`ModalKind::ApplySeed`](crate::builder::ModalKind::ApplySeed).
 pub fn show_applying(ui: &mut egui::Ui, state: &mut BuilderState, seed: &str, commit: bool) {
     let keys = modal::Keys::new(ui);
-    let ask = state.has_unsaved_changes() && !state.search.may_replace;
+    let unsaved = state.has_unsaved_changes();
+    let ask = (unsaved || !state.command_log.is_empty()) && !state.search.may_replace;
     if ask {
         ui.label(format!("The sector of seed “{seed}” will replace yours."));
-        ui.colored_label(palette::warning(), "Your unsaved changes will be lost.");
+        let lost = if unsaved {
+            "Your unsaved changes will be lost."
+        } else {
+            "Your undo history will be lost."
+        };
+        ui.colored_label(palette::warning(), lost);
     } else {
         let progress = state.search.applying.as_ref().map_or(1.0, |j| j.progress());
         ui.label(format!("Generating the sector of seed “{seed}”…"));
@@ -496,6 +500,7 @@ pub fn show_applying(ui: &mut egui::Ui, state: &mut BuilderState, seed: &str, co
             if let Some(job) = state.search.applying.take() {
                 job.cancel();
             }
+            state.search.may_replace = false;
             state.feedback.modal = None;
         } else if ask {
             state.search.may_replace = widgets::danger_button(ui, "Replace my sector").clicked();
@@ -503,7 +508,10 @@ pub fn show_applying(ui: &mut egui::Ui, state: &mut BuilderState, seed: &str, co
             state.feedback.modal = None;
             match result {
                 Ok(()) => state.active_tab = BuilderTab::Map,
-                Err(why) => state.search.error = Some(format!("Seed “{seed}”: {why}")),
+                Err(why) => {
+                    state.search.may_replace = false;
+                    state.search.error = Some(format!("Seed “{seed}”: {why}"));
+                }
             }
         }
     });
