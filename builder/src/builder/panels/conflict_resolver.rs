@@ -25,10 +25,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut close = false;
     ui.horizontal(|ui| {
         if ui.button("Reload from disk").clicked() {
+            project_io::refresh_watcher_baseline(state, &rel_path);
             reload(state, &rel_path);
             close = true;
         }
         if keys.cancel(&ui.button("Keep in-memory edits")) {
+            project_io::refresh_watcher_baseline(state, &rel_path);
             close = true;
         }
     });

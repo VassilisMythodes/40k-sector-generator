@@ -133,7 +133,7 @@ impl BuilderState {
 
     /// Keeps the first `len` commands. A snapshot taken after them no longer knows
     /// how it came about. Every change of the document comes by here.
-    pub(super) fn truncate_command_log(&mut self, len: usize) {
+    pub(crate) fn truncate_command_log(&mut self, len: usize) {
         self.search.may_replace = false;
         self.command_log.truncate(len);
         self.command_cursor = len;

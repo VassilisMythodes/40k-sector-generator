@@ -2539,6 +2539,15 @@ mod iterative_gen_session {
 
         commit_to(&mut state, "project");
         assert_eq!(state.project_path, Some(root.join("project")));
+
+        // What it has written is no change from outside.
+        let id = state.sector.systems[0].id.clone();
+        state.edit_system(id, |s| s.name = "Mine".into()).unwrap();
+        std::thread::sleep(Duration::from_millis(1100)); // one look a second
+        crate::builder::project_io::drain_watcher_events(&mut state);
+        assert!(state.feedback.modal.is_none());
+        state.undo().unwrap();
+        assert_ne!(&*state.sector.systems[0].name, "Mine");
     }
 
     #[test]

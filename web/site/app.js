@@ -52,8 +52,8 @@ export async function load(name) {
   for (const changes of [await stored(), ...early]) receive(changes);
   others.onmessage = ({ data }) => {
     receive(data);
-    // The programs look for changed data files, but not for a changed sector.
-    if (!watched || ![...data.keys()].some(path => path.endsWith('.json') && (path === watched || path.startsWith(watched + '/')))) return;
+    // The Builder, which has a folder open, finds a changed sector itself, but not a deleted one.
+    if (!watched || ![...data.keys()].some(path => path.endsWith('.json') && (path === watched || (!data.get(path) && path.startsWith(watched + '/'))))) return;
     const outdated = watched;
     warned = path => watched !== outdated || path.startsWith(outdated);
     note('Another tab changed or deleted the sector that is open here. Reload this page to see that, or save to keep the sector that you see.');

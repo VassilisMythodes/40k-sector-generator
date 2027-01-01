@@ -10,10 +10,7 @@
 //! every child sector sequentially, so this module only owns the result
 //! channel.
 //!
-//! Cancellation note: `compose_segmentum_with_progress` has no early-out hook,
-//! so [`SegmentumState::cancel`] only *detaches* the in-flight job — the worker
-//! runs to completion in the background and its result is dropped on revision
-//! mismatch.
+//! A cancelled job stops before its next file and then says so, see [`SegmentumState::pump`].
 
 use std::sync::mpsc::TryRecvError;
 
@@ -25,9 +22,10 @@ use sectorforge::segmentum::{
     FactionMode, InterSectorLink, Segmentum, SegmentumConfig, SegmentumFile, SegmentumProgress,
     StitchConfig,
 };
-use sectorforge::{ExportProgress, Stage};
+use sectorforge::{ExportProgress, SectorError, Stage};
 use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
 
+use super::export_run::cancelled;
 use super::state::iterative_gen::preview_progress_fraction;
 
 /// Result the compose worker posts back over the channel.
@@ -66,9 +64,13 @@ impl Job for ComposeJob {
                     job_ctx.set_status(what);
                 }
             },
+            &|| job_ctx.is_cancelled(),
         );
         match result {
             Ok(seg) => ComposeJobResult::Done(Box::new(seg)),
+            Err(SectorError::GenerationCancelled) => {
+                ComposeJobResult::Failed(cancelled(&self.output_dir))
+            }
             Err(err) => ComposeJobResult::Failed(format!("Composing failed: {err}")),
         }
     }
@@ -127,7 +129,7 @@ pub struct SegmentumState {
     pub composed_dir: Option<Utf8PathBuf>,
     /// What the last compose / load / save says about itself, good or bad.
     pub result: Option<Result<String, String>>,
-    /// Bumped on every dispatch / cancel; stale worker results are dropped.
+    /// Bumped on every dispatch; stale worker results are dropped.
     pub revision: u64,
     /// §SG4 transient "add link" form.
     pub new_link: NewLinkDraft,
@@ -219,13 +221,11 @@ impl SegmentumState {
         ));
     }
 
-    /// Detach the in-flight job (see module note — the worker keeps running to
-    /// completion and its result is dropped on the revision bump).
+    /// Stops the in-flight job before its next file. It runs until [`Self::pump`] hears from it.
     pub fn cancel(&mut self) {
-        if let Some(job) = self.job.take() {
+        if let Some(job) = &self.job {
             job.cancel();
         }
-        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Per-frame drain. Returns `true` when a fresh, current-revision result
@@ -236,6 +236,11 @@ impl SegmentumState {
             .as_ref()
             .and_then(|job| match job.receiver.try_recv() {
                 Ok(result) => Some((job.revision, result)),
+                // A web worker takes its files with it.
+                Err(TryRecvError::Disconnected) if job.is_cancelled() => Some((
+                    job.revision,
+                    ComposeJobResult::Failed("Cancelled. Nothing was written.".into()),
+                )),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
                     ComposeJobResult::Failed(stopped("Composing", "it gave no result.")),
@@ -353,7 +358,8 @@ mod tests {
 
         let (mut said, out) = (Vec::new(), dir.join("out"));
         let on_progress = |p| said.extend(progress_of(&p));
-        sectorforge::compose_segmentum_with_progress(&file, dir, &out, on_progress).unwrap();
+        sectorforge::compose_segmentum_with_progress(&file, dir, &out, on_progress, &|| false)
+            .unwrap();
         let done = [
             "Sector 1 of 1, a: reading its project…",
             "Sector 1 of 1, a: generating it…",

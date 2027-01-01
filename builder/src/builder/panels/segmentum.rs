@@ -222,7 +222,7 @@ fn may_write_to(state: &mut BuilderState, dir: &Utf8Path) -> bool {
     true
 }
 
-fn save_toml(state: &mut BuilderState) {
+pub(super) fn save_toml(state: &mut BuilderState) {
     let Some(file) = state.segmentum.file.clone() else {
         return;
     };
@@ -240,6 +240,7 @@ fn save_toml(state: &mut BuilderState) {
                 state.segmentum.result = Some(Ok(format!("Saved {target}")));
                 state.segmentum.file_path = Some(target);
                 state.segmentum.saved_file = Some(file);
+                project_io::refresh_open_texts(state);
             }
             Err(e) => state.segmentum.result = Some(Err(format!("Saving failed: {e}"))),
         },
@@ -542,6 +543,11 @@ fn grid_preview(ui: &mut Ui, file: &sectorforge::segmentum::SegmentumFile) {
     ui_kit::collapsing_section(ui, "sg_grid_preview", "Super-grid layout", true, |ui| {
         let cols = file.segmentum.columns.max(1);
         let rows = file.segmentum.rows.max(1);
+        // Every picture would take seconds.
+        if cols.max(rows) > 64 {
+            ui_kit::placeholder(ui, "A grid of more than 64 × 64 places is not shown here.");
+            return;
+        }
         egui::Grid::new("seg_grid_preview")
             .num_columns(cols as usize)
             .spacing([6.0, 6.0])
@@ -654,7 +660,11 @@ fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
     // §SG2: live per-child progress while a worker is in flight.
     if let Some(job) = &state.segmentum.job {
         ui.add(egui::ProgressBar::new(job.progress()).show_percentage());
-        let label = job.status().unwrap_or_else(|| "starting…".to_string());
+        let label = if job.is_cancelled() {
+            "Cancelling…".to_string()
+        } else {
+            job.status().unwrap_or_else(|| "starting…".to_string())
+        };
         ui.label(RichText::new(label).monospace());
     }
 

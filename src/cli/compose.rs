@@ -52,6 +52,7 @@ pub(crate) fn run_compose(args: ComposeArgs) -> Result<ExitCode, sectorforge::Se
         &base_dir,
         out,
         log_segmentum_progress,
+        &|| false,
     )?;
     if json {
         log_progress("segmentum: emitting JSON to stdout");

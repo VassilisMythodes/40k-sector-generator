@@ -350,7 +350,7 @@ pub fn compose(
     base_dir: &Utf8Path,
     output_dir: &Utf8Path,
 ) -> Result<Segmentum, SectorError> {
-    compose_with_progress(file, base_dir, output_dir, |_| {})
+    compose_with_progress(file, base_dir, output_dir, |_| {}, &|| false)
 }
 
 /// Compose a segmentum with progress callbacks.
@@ -362,12 +362,14 @@ pub fn compose(
 ///
 /// # Errors
 ///
-/// Same as [`compose`].
+/// Same as [`compose`], plus [`SectorError::GenerationCancelled`] when `should_cancel` returns
+/// `true`. The files that are written by then stay.
 pub fn compose_with_progress<F>(
     file: &SegmentumFile,
     base_dir: &Utf8Path,
     output_dir: &Utf8Path,
     mut progress: F,
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<Segmentum, SectorError>
 where
     F: FnMut(SegmentumProgress),
@@ -431,14 +433,19 @@ where
             id: child.id.clone(),
         });
         let child_id = child.id.clone();
-        let sector = crate::generation::generate_with_progress(input, |event| {
+        let on_progress = |event| {
             progress(SegmentumProgress::ChildSectorProgress {
                 index,
                 total: total_children,
                 id: child_id.clone(),
                 event,
             });
-        })?;
+        };
+        let sector = crate::generation::generate_with_progress_and_cancel(
+            input,
+            on_progress,
+            should_cancel,
+        )?;
         let inv = crate::validate_sector(&sector);
         if !inv.ok {
             return Err(SectorError::InvalidConfig(format!(
@@ -460,14 +467,21 @@ where
             id: child.id.clone(),
             output_dir: child_out.to_string(),
         });
-        crate::export_sector_with_progress(&sector, &output_cfg, &child_out, |event| {
+        let on_progress = &mut |event| {
             progress(SegmentumProgress::ChildExportProgress {
                 index,
                 total: total_children,
                 id: child_id.clone(),
                 event,
             });
-        })?;
+        };
+        super::export_all_with_progress(
+            &sector,
+            &output_cfg,
+            &child_out,
+            on_progress,
+            should_cancel,
+        )?;
 
         let digest = digest_sector(&sector)?;
         let sector_systems = sector.manifest.system_count;
