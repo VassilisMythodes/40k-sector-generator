@@ -11,6 +11,7 @@ use sectorforge_gui_core::dialogs;
 
 use super::{App, View};
 use crate::data_editor::DataEditor;
+use crate::editor::file_ops::{file_time, may_replace};
 use crate::jobs::{self, FromJobPanic, Job, JobContext};
 
 /// Makes the sector of a project that has none yet, and saves it there.
@@ -94,6 +95,8 @@ impl App {
         sector: GeneratedSector,
         source_path: Option<String>,
     ) -> bool {
+        // Before the question, which can stay open for long.
+        let time = source_path.as_deref().and_then(file_time);
         let question = "Open something else? Your unsaved changes will be lost.";
         if self.has_unsaved_changes() && !(self.editor.confirm)(question) {
             return false;
@@ -116,6 +119,7 @@ impl App {
         }
 
         self.replace_sector(sector, source_path);
+        self.editor.file_time = time;
         true
     }
 
@@ -169,10 +173,18 @@ impl App {
     }
 
     pub(super) fn save_sector_to_source(&mut self) {
-        if let Some(path) = self.editor.loaded_from.clone() {
-            self.write_sector_to_path(Utf8Path::new(&path));
-        } else {
-            self.save_sector_as();
+        let Some(path) = self.editor.loaded_from.clone() else {
+            return self.save_sector_as();
+        };
+        if may_replace(&path, self.editor.file_time, self.editor.confirm) {
+            return self.write_sector_to_path(Utf8Path::new(&path));
+        }
+        self.export_status = "Not saved: the file was changed by another program or tab. \
+                              SAVE AS in EDIT-MAP keeps both versions."
+            .into();
+        // Or it would ask again at the next letter.
+        if std::mem::take(&mut self.editor.auto_save) {
+            self.export_status += " AUTO-SAVE is off now.";
         }
     }
 
@@ -281,6 +293,7 @@ impl App {
         match fs::write(path, text) {
             Ok(()) => {
                 self.editor.dirty = false;
+                self.editor.file_time = file_time(path);
                 self.editor.loaded_from = Some(path.to_string());
                 self.export_status = format!("saved {path}");
                 self.update_segmentum_child();
@@ -308,6 +321,7 @@ fn panic_msg(payload: &(dyn std::any::Any + Send)) -> String {
 mod tests {
     use super::*;
     use sectorforge::sector_model::empty_sector;
+    use std::time::Duration;
 
     /// A web worker receives the job as JSON.
     #[test]
@@ -371,6 +385,55 @@ mod tests {
             app.set_loaded_sector(empty_sector("other", "Other", "s", 8, 8), None);
         };
         assert_eq!(shown_after(open_other), "other");
+    }
+
+    /// The Builder or another tab can save the same file.
+    #[test]
+    fn a_file_that_changed_since_is_replaced_only_when_the_user_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = Utf8Path::from_path(tmp.path()).unwrap().join("sector.json");
+        let somebody_writes = |title: &str, seconds_ago| {
+            sectorforge::write_sector_json(&file, &empty_sector("s", title, "s", 8, 8)).unwrap();
+            let time = std::time::SystemTime::now() - Duration::from_secs(seconds_ago);
+            let file = std::fs::File::options().write(true).open(&file).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        let title = || sectorforge::load_sector_json(&file).unwrap().title;
+        let change = |app: &mut App, title: &str| {
+            app.editor.sector.as_mut().unwrap().title = title.into();
+            app.editor.mark_dirty();
+            app.sync_derived_sector();
+        };
+        somebody_writes("First", 60);
+        let mut app = App::new_with_source(empty_sector("s", "First", "s", 8, 8), (&file).into());
+        app.view = View::Edit;
+        let before = app.editor.sector.clone().unwrap();
+        app.history_snapshots.push(("1".into(), before));
+
+        app.editor.confirm = |_| panic!("nobody else has written the file");
+        change(&mut app, "Mine");
+        app.save_sector_to_source();
+        app.editor.auto_save = true;
+        change(&mut app, "Mine too");
+        assert_eq!(&*title(), "Mine too");
+
+        somebody_writes("Other", 30);
+        app.editor.confirm = |_| false;
+        change(&mut app, "Mine again");
+        assert!(app.editor.dirty && app.export_status.starts_with("Not saved"));
+        app.editor.confirm = |_| panic!("AUTO-SAVE asks again and again");
+        change(&mut app, "Still mine");
+        assert_eq!(&*title(), "Other");
+
+        app.editor.confirm = |_| true;
+        app.revert_to_snapshot(0);
+        app.editor.confirm = |_| false;
+        app.save_sector_to_source();
+        assert_eq!(&*title(), "Other");
+        app.editor.confirm = |question| question.contains("was changed by another program or tab");
+        app.save_sector_to_source();
+        assert_eq!(&*title(), "First");
+        assert!(!app.editor.dirty);
     }
 
     // G6: the viewer save path's testable core. Encode refreshes manifest

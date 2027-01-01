@@ -53,9 +53,9 @@ export async function load(name) {
   others.onmessage = ({ data }) => {
     receive(data);
     // The programs look for changed data files, but not for a changed sector.
-    if (!shown || ![...data.keys()].some(path => path.endsWith('.json') && (path === shown || path.startsWith(shown + '/')))) return;
-    const outdated = shown;
-    warned = path => shown !== outdated || path.startsWith(outdated);
+    if (!watched || ![...data.keys()].some(path => path.endsWith('.json') && (path === watched || path.startsWith(watched + '/')))) return;
+    const outdated = watched;
+    warned = path => watched !== outdated || path.startsWith(outdated);
     note('Another tab changed or deleted the sector that is open here. Reload this page to see that, or save to keep the sector that you see.');
   };
   openButton.disabled = false;
@@ -254,15 +254,17 @@ export function work(call, args, hear) {
 const jobs = new Map(); // key to a function that stops the job
 let unsaved = false;
 let leaving = false; // whether the visitor agreed to lose the unsaved changes
-let shown; // the project or sector in the window
+let shown; // the project or sector in the address
+let watched; // the project or sector in the window, which can be one of a segmentum
 
 const page = {
   crashed,
-  after_frame(now, project = '') {
+  after_frame(now, project = '', file = project) {
     unsaved = now;
     // The address follows, so that a reload opens the same project again.
     if (shown !== undefined && shown !== project) history.replaceState(null, '', '#' + (project && new URLSearchParams({ project })));
     shown = project;
+    watched = file;
     queueMicrotask(keep);
   },
   start_job(key, name, input) {

@@ -61,30 +61,33 @@ impl App {
             });
         });
 
+        drop(bundle); // or `update_segmentum_child` copies all children
         if let Some(action) = action {
             self.handle_segmentum_action(action);
         }
     }
 
     pub(super) fn set_active_segmentum_child(&mut self, child_id: &str) -> bool {
-        let Some(bundle) = self.segmentum.clone() else {
-            return false;
-        };
-        let Some(child) = bundle.child(child_id) else {
+        let bundle = self.segmentum.as_ref();
+        let Some(child) = bundle.and_then(|bundle| bundle.child(child_id)) else {
             self.export_status = format!("segmentum child '{}' not found", child_id);
             return false;
         };
-        let path = child.sector_path.as_str();
+        let path = child.sector_path.clone();
+        let is_open = |app: &Self| app.editor.loaded_from.as_deref() == Some(path.as_str());
         // The child that is open keeps its unsaved changes and its snapshots.
-        let open = self.editor.loaded_from.as_deref() == Some(path);
-        if !open && !self.set_loaded_sector(child.sector.clone(), Some(path.into())) {
-            return false;
+        if !is_open(self) {
+            self.open_sector(path.clone());
+            if !is_open(self) {
+                return false;
+            }
+            self.update_segmentum_child();
         }
         self.segmentum_active_child = Some(child_id.into());
         true
     }
 
-    /// Called after a save, so that a child opens again as it was saved.
+    /// Called when a child was read or saved, so that the overview shows it as it is now.
     pub(super) fn update_segmentum_child(&mut self) {
         let Some(bundle) = &mut self.segmentum else {
             return;
@@ -177,6 +180,33 @@ mod tests {
         assert!(app.set_active_segmentum_child("b"));
         assert_eq!(&*app.editor.sector.as_ref().unwrap().title, "b");
         assert!(app.history_snapshots.is_empty());
+    }
+
+    /// The Builder or another tab can change a child while the segmentum is open.
+    #[test]
+    fn a_child_is_read_from_its_file_when_it_opens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        let mut app = app_with_segmentum(dir);
+        let mut sector = empty_sector("b", "From another program", "s", 8, 8);
+        sector.add_system(HexCoord { q: 0, r: 0 }, "New").unwrap();
+        sectorforge::write_sector_json(dir.join("children/b/sector.json"), &sector).unwrap();
+        std::fs::remove_file(dir.join("children/a/sector.json")).unwrap();
+
+        assert!(app.set_active_segmentum_child("b"));
+        let title = |app: &App| app.editor.sector.as_ref().unwrap().title.to_string();
+        assert_eq!(title(&app), "From another program");
+        let shown = app.segmentum.as_ref().unwrap().child_meta("b").unwrap();
+        assert_eq!(shown.system_count, 1);
+        // The address of a web page keeps the segmentum, but its note is about the child.
+        assert_eq!(app.open_file(), None);
+        let watched = app.sector_file().unwrap();
+        assert_eq!(Utf8Path::new(&watched), dir.join("children/b/sector.json"));
+
+        assert!(!app.set_active_segmentum_child("a"));
+        assert!(app.export_status.starts_with("load failed"));
+        assert_eq!(app.segmentum_active_child.as_deref(), Some("b"));
+        assert_eq!(title(&app), "From another program");
     }
 
     #[test]

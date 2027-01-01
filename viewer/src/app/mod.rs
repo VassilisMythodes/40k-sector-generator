@@ -6,8 +6,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sectorforge::fs;
-
 use crate::dashboard::DashboardState;
 use crate::data_editor::DataEditor;
 use crate::editor::state::EditorState;
@@ -300,29 +298,11 @@ impl App {
         }
 
         // Auto-save the source-of-truth if enabled.
-        if self.editor.auto_save && self.editor.dirty {
-            if let Some(path_str) = self.editor.loaded_from.clone() {
-                let path = PathBuf::from(path_str);
-                match self
-                    .editor
-                    .sector
-                    .as_ref()
-                    .map(serde_json::to_string_pretty)
-                {
-                    Some(Ok(text)) => match fs::write(&path, text) {
-                        Ok(()) => {
-                            self.editor.dirty = false;
-                            self.update_segmentum_child();
-                        }
-                        Err(e) => {
-                            self.export_status = format!("auto-save failed: {e}");
-                        }
-                    },
-                    Some(Err(e)) => {
-                        self.export_status = format!("auto-save serialize failed: {e}");
-                    }
-                    None => {}
-                }
+        if self.editor.auto_save && self.editor.dirty && self.editor.loaded_from.is_some() {
+            let status = self.export_status.clone();
+            self.save_sector_to_source();
+            if !self.editor.dirty {
+                self.export_status = status; // "saved" at every letter is no news
             }
         }
     }
@@ -347,7 +327,7 @@ impl App {
         }
         if !matches!(self.view, View::Data) {
             self.save_sector_to_source();
-        } else if let Err(e) = self.data_editor.save() {
+        } else if let Err(e) = self.data_editor.save(self.editor.confirm) {
             self.data_editor.status = format!("save failed: {e}");
         }
     }
@@ -375,7 +355,13 @@ impl App {
     #[must_use]
     pub fn open_file(&self) -> Option<String> {
         let alone = self.segmentum.is_none();
-        self.editor.loaded_from.clone().filter(|_| alone)
+        self.sector_file().filter(|_| alone)
+    }
+
+    /// The file of the sector in the window.
+    #[must_use]
+    pub fn sector_file(&self) -> Option<String> {
+        self.editor.loaded_from.clone()
     }
 
     /// Whether leaving now loses edits.

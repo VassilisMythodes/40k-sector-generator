@@ -15,7 +15,7 @@ extern "C" {
     pub(crate) fn crashed(message: &str);
     /// Stores the files that changed. See [`Status`].
     #[wasm_bindgen(js_namespace = page)]
-    fn after_frame(unsaved: bool, project: Option<String>);
+    fn after_frame(unsaved: bool, project: Option<String>, file: Option<String>);
     #[wasm_bindgen(js_namespace = page)]
     fn start_job(key: u32, name: &str, input: Vec<u8>);
     #[wasm_bindgen(js_namespace = page)]
@@ -41,6 +41,8 @@ pub struct Status {
     pub unsaved: bool,
     /// What a reload should open again, as the value of `--project`.
     pub project: Option<String>,
+    /// The file in the window, if it is not `project`. The page says when another tab changes it.
+    pub file: Option<String>,
 }
 
 struct Page<A> {
@@ -51,8 +53,8 @@ struct Page<A> {
 impl<A: eframe::App> eframe::App for Page<A> {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.app.update(ctx, frame);
-        let Status { unsaved, project } = (self.status)(&self.app);
-        after_frame(unsaved, project);
+        let status = (self.status)(&self.app);
+        after_frame(status.unsaved, status.project, status.file);
     }
 }
 

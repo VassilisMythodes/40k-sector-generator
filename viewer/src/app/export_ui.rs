@@ -262,7 +262,7 @@ impl App {
     }
 
     fn execute_export(&mut self, ctx: &egui::Context, action: PendingExport) {
-        let Some(sector) = self.sector.clone() else {
+        let Some(sector) = &self.editor.sector else {
             self.export_status = "no sector to export".into();
             return;
         };
@@ -302,9 +302,35 @@ impl App {
                 dialogs::export_folder("Export bundle to folder"),
             ),
         };
-        let Some(path) = path else {
+        if let Some(path) = path {
+            self.start_export(ctx, id, description, action, path);
+        }
+    }
+
+    /// Exports the sector of the editor: `self.sector` is old while EDIT-MAP is in view. Asks
+    /// before it writes into a folder that was there already.
+    fn start_export(
+        &mut self,
+        ctx: &egui::Context,
+        id: &str,
+        description: &str,
+        action: PendingExport,
+        path: Utf8PathBuf,
+    ) {
+        let Some(sector) = self.editor.sector.clone().map(Arc::new) else {
             return;
         };
+        // For a single file the dialog has asked.
+        let folder = match &action {
+            PendingExport::AllSystemPngs => Some(path.join("systems")),
+            PendingExport::Bundle { .. } => Some(path.join(export::sanitize_dir_name(&sector.id))),
+            _ => None,
+        };
+        if let Some(folder) = folder.filter(|folder| fs::exists(folder)) {
+            if !(self.editor.confirm)(&format!("{folder} already exists. Overwrite it?")) {
+                return;
+            }
+        }
         self.export_job_revision = self.export_job_revision.wrapping_add(1);
         self.export_status = format!("{description} queued");
         let job = ExportJob {
@@ -404,6 +430,35 @@ mod tests {
             };
             assert_eq!(data_dir.is_some(), packed);
         }
+    }
+
+    #[test]
+    fn an_export_holds_the_last_change_and_asks_before_it_fills_a_folder_again() {
+        let mut app = App::new(sectorforge::sector_model::empty_sector(
+            "my s", "", "s", 8, 8,
+        ));
+        app.view = crate::app::View::Edit;
+        app.editor.sector.as_mut().unwrap().title = "Changed".into();
+        app.editor.mark_dirty();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        let bundle = PendingExport::Bundle { data_dir: None };
+        for action in [bundle, PendingExport::AllSystemPngs] {
+            for (answer, starts) in [(None, true), (Some(false), false), (Some(true), true)] {
+                app.editor.confirm = match answer {
+                    None => |_| panic!("the folder is new"),
+                    Some(true) => |_| true,
+                    Some(false) => |_| false,
+                };
+                let ctx = egui::Context::default();
+                app.start_export(&ctx, "", "", action.clone(), dir.into());
+                let job = app.export_job.take();
+                assert_eq!(job.is_some(), starts, "{action:?} {answer:?}");
+                job.map(|job| job.receiver.recv().unwrap());
+            }
+        }
+        let exported = sectorforge::load_sector_json(dir.join("my_s/out/sector.json"));
+        assert_eq!(&*exported.unwrap().title, "Changed");
     }
 
     /// A sector of someone else can have any id.

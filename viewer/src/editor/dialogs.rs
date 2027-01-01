@@ -225,6 +225,7 @@ pub(crate) fn draw_dialog(
                         Ok(None) => state.dialog = Dialog::SaveAs { name, error: None },
                         Ok(Some(path)) => {
                             state.sector = Some(renamed);
+                            state.file_time = super::file_ops::file_time(&path);
                             state.loaded_from = Some(path);
                             state.mark_dirty(); // so that the other views show the new name
                             state.dirty = false;

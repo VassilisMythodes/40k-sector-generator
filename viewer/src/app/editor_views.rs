@@ -138,10 +138,12 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let can_reload = self.project_dir.is_some();
+                    let question = "Read worlds.toml again? Your unsaved changes will be lost.";
                     if ui
                         .add_enabled(can_reload, egui::Button::new(RichText::new("RELOAD")))
                         .on_hover_text("re-read worlds.toml from disk (discards unsaved edits)")
                         .clicked()
+                        && (!self.data_editor.dirty || (self.editor.confirm)(question))
                     {
                         if let Some(dir) = self.project_dir.clone() {
                             if let Err(e) = self.data_editor.load_from_project(&dir) {
@@ -154,7 +156,7 @@ impl App {
                         .add_enabled(can_save, egui::Button::new(RichText::new("SAVE")))
                         .clicked()
                     {
-                        if let Err(e) = self.data_editor.save() {
+                        if let Err(e) = self.data_editor.save(self.editor.confirm) {
                             self.data_editor.status = format!("save failed: {e}");
                         }
                     }
@@ -194,7 +196,7 @@ mod tests {
     use super::*;
     use crate::editor::state::{Selection, Tab};
     use crate::editor::ui_helpers::{feed, key};
-    use crate::editor::{draw, find};
+    use crate::editor::{draw, find, press};
     use crate::system_view::SystemSelection;
     use egui::Key;
     use sectorforge::sector_model::{empty_faction, empty_route, empty_sector, HexCoord};
@@ -299,6 +301,24 @@ mod tests {
         };
         assert_eq!(open(&[key(Key::Tab), key(Key::A)]), [true; 3]);
         assert_eq!(open(&[key(Key::Tab), key(Key::Escape)]), [false; 3]);
+    }
+
+    #[test]
+    fn reload_asks_before_changes_of_data_raw_are_lost() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "[inputs]\nworld_data_dir = \".\"\n";
+        std::fs::write(tmp.path().join("sectorforge.toml"), config).unwrap();
+        std::fs::write(tmp.path().join("worlds.toml"), "").unwrap();
+        let sector = empty_sector("t", "T", "s", 8, 8);
+        let mut app = App::new_with_source(sector, tmp.path().join("out/sector.json"));
+        app.data_editor.dirty = true;
+        for answer in [false, true] {
+            app.editor.confirm = if answer { |_| true } else { |_| false };
+            press(1, |ctx| app.draw_data_layout(ctx));
+            assert_eq!(app.data_editor.dirty, !answer);
+        }
+        app.editor.confirm = |_| panic!("nothing is unsaved");
+        press(1, |ctx| app.draw_data_layout(ctx));
     }
 
     /// On the map they would cover the first hexes, and scroll out of view with it.

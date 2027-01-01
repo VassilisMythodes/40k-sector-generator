@@ -1,7 +1,8 @@
 //! Disk operations for the editor: list projects under `examples/`, load and
 //! save sector JSON.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use sectorforge::fs;
 use thiserror::Error;
@@ -42,11 +43,40 @@ pub(crate) fn list_projects() -> Vec<String> {
     out
 }
 
+/// A web page has no current folder but the root.
+fn current_folder() -> PathBuf {
+    std::env::current_dir().unwrap_or("/".into())
+}
+
+/// A full path, because a web page compares it with those of the files that other tabs change.
 pub(crate) fn project_sector_path(name: &str) -> PathBuf {
-    PathBuf::from(EXAMPLES_DIR)
+    current_folder()
+        .join(EXAMPLES_DIR)
         .join(name)
         .join("out")
         .join("sector.json")
+}
+
+/// When the file at `path` was written, or `None` if there is none.
+pub(crate) fn file_time(path: impl AsRef<Path>) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|file| file.modified()).ok()
+}
+
+/// Whether a save may write to the file at `path`, whose time was `known` when it was read or
+/// written here. Asks when it has another time now.
+pub(crate) fn may_replace(
+    path: impl AsRef<Path>,
+    known: Option<SystemTime>,
+    confirm: fn(&str) -> bool,
+) -> bool {
+    let path = path.as_ref();
+    let now = file_time(path);
+    let question = format!(
+        "{} was changed by another program or tab since you opened it. \
+         Replace it with your version?",
+        path.display()
+    );
+    now.is_none() || now == known || confirm(&question)
 }
 
 pub(crate) fn load_project_sector(
@@ -75,11 +105,15 @@ pub(crate) fn save_project_sector(
         ));
     }
     let path = project_sector_path(name);
-    // The open file can have a full path. A web page has no current folder but the root.
-    let folder = std::env::current_dir().unwrap_or("/".into());
-    let open = state.loaded_from.as_ref().map(|open| folder.join(open));
-    let question = format!("{} already exists. Overwrite it?", path.display());
-    if fs::exists(&path) && open != Some(folder.join(&path)) && !(state.confirm)(&question) {
+    // The open file can have a short path, if the program was started with one.
+    let open = state.loaded_from.as_ref();
+    let replace = if open.is_some_and(|open| current_folder().join(open) == path) {
+        may_replace(&path, state.file_time, state.confirm)
+    } else {
+        let question = format!("{} already exists. Overwrite it?", path.display());
+        !fs::exists(&path) || (state.confirm)(&question)
+    };
+    if !replace {
         return Ok(None);
     }
     if let Some(parent) = path.parent() {
@@ -181,8 +215,10 @@ mod tests {
         // --- load an existing project ---
         let (sector, path) = load_project_sector("alpha").unwrap();
         assert_eq!(&*sector.id, "alpha");
+        let full = Path::new(&path);
+        assert!(full.is_absolute(), "path was {path}");
         assert!(
-            Path::new(&path).ends_with("examples/alpha/out/sector.json"),
+            full.ends_with("examples/alpha/out/sector.json"),
             "path was {path}"
         );
 
@@ -201,12 +237,15 @@ mod tests {
         let title = || load_project_sector("delta").unwrap().0.title;
         assert_eq!(save("E", &state), None);
         assert_eq!(&*title(), "D");
-        let full = std::env::current_dir().unwrap().join(&saved);
-        for open in [saved.clone(), full.to_string_lossy().to_string()] {
-            state.loaded_from = Some(open);
+        for open in [&saved, "examples/delta/out/sector.json"] {
+            state.loaded_from = Some(open.into());
+            state.file_time = file_time(&saved);
             assert!(save("E", &state).is_some());
+            // --- and nobody else has written it since ---
+            state.file_time = Some(SystemTime::UNIX_EPOCH);
+            assert_eq!(save("F", &state), None);
+            assert_eq!(&*title(), "E");
         }
-        assert_eq!(&*title(), "E");
         state.loaded_from = None;
         state.confirm = |question| question.contains("delta");
         assert!(save("F", &state).is_some());
@@ -226,6 +265,8 @@ mod tests {
         }
         assert_eq!(&*state.sector.as_ref().unwrap().id, "epsilon");
         assert!(state.revision > revision && !state.dirty);
+        assert!(state.file_time.is_some());
+        assert_eq!(state.file_time, state.loaded_from.and_then(file_time));
         let text = fs::read_to_string(&saved).unwrap();
         assert!(serde_json::from_str::<GeneratedSector>(&text).is_ok());
 
