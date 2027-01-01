@@ -127,7 +127,9 @@ fn render_markdown_includes_stable_anchors() {
 fn render_markdown_disabled_message_when_no_derivation() {
     let sector = fixture_sector();
     let md = economy::render_markdown(&sector.id, &EconomyReport::default());
-    assert!(md.contains("Economy derivation disabled"));
+    for way in ["Re-derive economy", "enabled = true"] {
+        assert!(md.contains(way), "{md}");
+    }
 }
 
 #[test]

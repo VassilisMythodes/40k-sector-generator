@@ -20,12 +20,12 @@ A . . G # # # . . .
 # # # . G M F . . . 
  # A . . . . . . . . 
 G . . . . . K . . . 
- . . A + + + . G . . 
-. . . . + + + ^ M ^ 
- . K . F A + ^ ^ ^ ^ 
+ . . A % % % . G . . 
+. . . . % % % ^ M ^ 
+ . K . F A % ^ ^ ^ ^ 
 ```
 
-_Region glyphs:_ `~` warp storm · `^` turbulence · `=` calm corridor · `#` blackout · `*` anomaly
+_Region glyphs:_ `~` warp storm · `^` turbulence · `=` calm corridor · `#` blackout · `*` anomaly · `%` necropolis drift · `+` beacon chain · `?` empyric bleed
 
 
 ## Sector History
@@ -1047,7 +1047,7 @@ Chronicle events: **428**
 
 **Local history:**
 
-- **M36.013** · _Age of Foundation_ (foundation): Subsector Radamanth Gate was elevated around Radamanth Gate; sys-0005-w02 became the recorded capital world.
+- **M36.013** · _Age of Foundation_ (foundation): Subsector Radamanth Gate was elevated around Radamanth Gate; Harrowmere became the recorded capital world.
 - **M36.019** · _Age of Foundation_ (foundation): Records place the founding of Harrowmere in this era; the world was settled as an ImperialWorld and registered a Megacorporations.
 - **M36.038** · _Age of Foundation_ (foundation): Records place the founding of Decimara Pyre in this era; the world was settled as a PlanetaryMonument and registered a None.
 - **M36.073** · _Age of Foundation_ (discovery): Navigators marked the lane between Radamanth Gate and Sorrow Pilgrim as ChartedPassage; later charts record it as Hazardous.
@@ -1080,7 +1080,7 @@ Chronicle events: **428**
 
 **Local history:**
 
-- **M36.013** · _Age of Foundation_ (foundation): Subsector Radamanth Gate was elevated around Radamanth Gate; sys-0005-w02 became the recorded capital world.
+- **M36.013** · _Age of Foundation_ (foundation): Subsector Radamanth Gate was elevated around Radamanth Gate; Harrowmere became the recorded capital world.
 - **M36.019** · _Age of Foundation_ (foundation): Records place the founding of Harrowmere in this era; the world was settled as an ImperialWorld and registered a Megacorporations.
 - **M37.159** · _Echoes of the Great Crusade_ (imperial_mandate_granted): The Adeptus Terra entered Harrowmere into the Imperial registry; Imperium took custody under Imperial Mandate.
 - **M37.165** · _Echoes of the Great Crusade_ (dynastic_claim): Necrons pressed an ancestral dynastic right over Harrowmere.
@@ -3228,7 +3228,7 @@ Chronicle events: **428**
 
 - **M36.007** · _Age of Foundation_ (foundation): Records place the founding of Holy Lictora in this era; the world was settled as an ImperialWorld and registered a Megacorporations.
 - **M36.007** · _Age of Foundation_ (foundation): Records place the founding of Choir Requiem in this era; the world was settled as an ImperialWorld and registered an EcclesiarchicalAppointee.
-- **M36.027** · _Age of Foundation_ (foundation): Subsector Penitent Fires was elevated around Penitent Fires; sys-0014-w01 became the recorded capital world.
+- **M36.027** · _Age of Foundation_ (foundation): Subsector Penitent Fires was elevated around Penitent Fires; Holy Lictora became the recorded capital world.
 - **M36.027** · _Age of Foundation_ (foundation): Records place the founding of Praetoria Crypt in this era; the world was settled as an Orbital and registered a Megacorporations.
 - **M36.036** · _Age of Foundation_ (foundation): Records place the founding of Reliquary Sollemnis March in this era; the world was settled as a DeathWorld and registered a None.
 - **M36.073** · _Age of Foundation_ (discovery): Navigators marked the lane between Radamanth Gate and Penitent Fires as StableWarpLane; later charts record it as Unstable.
@@ -3247,7 +3247,7 @@ Chronicle events: **428**
 **Local history:**
 
 - **M36.007** · _Age of Foundation_ (foundation): Records place the founding of Holy Lictora in this era; the world was settled as an ImperialWorld and registered a Megacorporations.
-- **M36.027** · _Age of Foundation_ (foundation): Subsector Penitent Fires was elevated around Penitent Fires; sys-0014-w01 became the recorded capital world.
+- **M36.027** · _Age of Foundation_ (foundation): Subsector Penitent Fires was elevated around Penitent Fires; Holy Lictora became the recorded capital world.
 - **M37.159** · _Echoes of the Great Crusade_ (imperial_mandate_granted): The Adeptus Terra entered Holy Lictora into the Imperial registry; Imperium took custody under Imperial Mandate.
 
 | Faction | Subfaction | Force | Influence | Dominance | Control | Admin | Mil | Orb | Econ | Ind | Ideo | Covert | Visib |
@@ -5583,7 +5583,7 @@ Chronicle events: **428**
 
 ### Route control
 
-Per-faction projection along each route (§3). Patrol / Toll / Interdiction / Piracy / Secrecy / Confidence, all 0..=100.
+Per-faction projection along each route. Patrol / Toll / Interdiction / Piracy / Secrecy / Confidence, all 0..=100.
 
 | Route | Faction | Patrol | Toll | Interdict | Piracy | Secrecy | Conf |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -6042,7 +6042,7 @@ Per-faction projection along each route (§3). Patrol / Toll / Interdiction / Pi
 
 ## Faction display buckets
 
-Ranked by [`display_importance`](src/importance.rs) (total projected power × √presence breadth). Low-importance factions are rolled up by kind group.
+Ranked by total projected power × √presence breadth. Low-importance factions are rolled up by kind group.
 
 | Rank | Bucket | Kind / Group | Systems | Worlds | Importance | Members |
 |---:|---|---|---:|---:|---:|---|

@@ -1036,7 +1036,7 @@ pub fn render_markdown(d: &SectorDiff, cfg: &DiffConfig) -> String {
     }
 
     if !d.stance_changes.is_empty() {
-        wln!(s, "\n## Diplomacy changes (§4)");
+        wln!(s, "\n## Diplomacy changes");
         wln!(s, "\n| A | B | Before | After |\n|---|---|---|---|");
         for c in &d.stance_changes {
             wln!(
@@ -1051,7 +1051,7 @@ pub fn render_markdown(d: &SectorDiff, cfg: &DiffConfig) -> String {
     }
     if !(d.regions_added.is_empty() && d.regions_removed.is_empty() && d.regions_changed.is_empty())
     {
-        wln!(s, "\n## Warp regions (§5)");
+        wln!(s, "\n## Warp regions");
         for r in &d.regions_added {
             wln!(s, "- ADDED `{}` {:?} ({} hexes)", r.id, r.kind, r.hex_count);
         }
@@ -1080,7 +1080,7 @@ pub fn render_markdown(d: &SectorDiff, cfg: &DiffConfig) -> String {
         && d.stranded_added.is_empty()
         && d.stranded_removed.is_empty())
     {
-        wln!(s, "\n## Economy (§12)");
+        wln!(s, "\n## Economy");
         if !d.economy_balance_changes.is_empty() {
             wln!(
                 s,
