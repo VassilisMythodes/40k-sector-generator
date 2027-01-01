@@ -16,7 +16,7 @@ use egui::{RichText, Ui};
 
 use sectorforge::sector_model::HexCoord;
 use sectorforge_gui_core::{
-    dialogs, palette,
+    dialogs, modal, palette,
     ui_kit::{self, labeled},
     widgets,
 };
@@ -613,13 +613,12 @@ pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace
     else {
         return;
     };
+    let keys = modal::Keys::new(ui);
     labeled(
         ui,
         "Preset",
         "Which starting preset to scaffold from (schema: preset id).",
-        |ui| {
-            ui.text_edit_singleline(preset_id);
-        },
+        |ui| keys.first_field(&ui.text_edit_singleline(preset_id)),
     );
     labeled(
         ui,
@@ -643,13 +642,11 @@ pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace
     ui.add_space(4.0);
     let create = ui
         .button("🚀  Create and open")
-        .on_hover_text("Scaffold the project on disk and open it in a new tab")
-        .clicked();
+        .on_hover_text("Scaffold the project on disk and open it in a new tab");
     let cancel = ui
         .button("Cancel")
-        .on_hover_text("Close the launcher without creating anything")
-        .clicked();
-    if create {
+        .on_hover_text("Close the launcher without creating anything");
+    if keys.ok(&create) {
         let dest = if cfg!(target_arch = "wasm32") {
             dialogs::in_projects(dest.as_str(), None) // all else is gone with the page
         } else {
@@ -677,7 +674,7 @@ pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace
                 state.feedback.modal = Some(ModalKind::Message(message));
             }
         }
-    } else if cancel {
+    } else if keys.cancel(&cancel) {
         state.feedback.modal = None;
     }
 }

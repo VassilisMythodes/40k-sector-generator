@@ -82,7 +82,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Interestingness");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Pick a target feel, score your sector against it, and tune the bands each metric should fall in.",
     );
     ui.separator();
@@ -146,7 +146,7 @@ fn show_profile_row(ui: &mut Ui, state: &mut BuilderState) {
         },
     );
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         profile_blurb(state.interestingness_panel.profile),
     );
 }
@@ -300,7 +300,7 @@ fn lerp_x(rect: Rect, t: f32) -> f32 {
 fn show_custom_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Tune metric targets").strong());
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Nudge the ideal band for any metric. Each target profile keeps its own tweaks when you switch away and back.",
     );
 

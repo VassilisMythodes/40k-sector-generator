@@ -16,6 +16,12 @@ use egui::{
 
 use crate::{design, palette};
 
+/// The two inks of the labels on a painted face.
+const INKS: [Color32; 2] = [
+    Color32::from_rgb(24, 18, 10),
+    Color32::from_rgb(244, 240, 236),
+];
+
 /// A bespoke, hand-painted **primary action** button — a lit brass plate with a
 /// two-tone sheen, soft accent glow on hover, a press depress, and a hairline
 /// accent border, every state eased off `animate_bool_with_time`. Reserve it for
@@ -50,7 +56,7 @@ fn button_frame(ui: &mut Ui, label: &str, pad: Vec2, min: Vec2) -> (FontId, Rect
         ui.allocate_exact_size((galley.size() + pad * 2.0).max(min), Sense::click());
     let t_hover = design::ease_out_cubic(ui.ctx().animate_bool_with_time(
         response.id,
-        response.hovered(),
+        response.hovered() || response.has_focus(),
         design::MOTION_BASE,
     ));
     (font, rect, response, t_hover)
@@ -125,13 +131,8 @@ fn paint_primary(ui: &Ui, rect: Rect, font: &FontId, label: &str, t_hover: f32, 
     );
 
     // 5) Label — dark ink on a light (amber) brass, light ink on a dark (crimson)
-    //    accent, so it stays legible across presets. Perceptual luma on `accent`.
-    let luma = 0.299 * accent.r() as f32 + 0.587 * accent.g() as f32 + 0.114 * accent.b() as f32;
-    let ink = if luma > 140.0 {
-        Color32::from_rgb(24, 18, 10)
-    } else {
-        Color32::from_rgb(244, 240, 236)
-    };
+    //    accent, so it stays legible across presets, on both halves of the face.
+    let ink = palette::ink_on(&[base, sheen], INKS);
     painter.text(
         face.center(),
         Align2::CENTER_CENTER,
@@ -189,7 +190,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
 
 /// A **destructive-action** button (§SPRUCE D3 / §5.2): the danger color as a
 /// label + hairline border over a transparent rest fill, filling with danger on
-/// hover (the ink flips to a light ash), every state eased. Reads clearly as
+/// hover (the ink flips to a light or dark ash), every state eased. Reads clearly as
 /// dangerous without shouting at rest the way [`primary_button`] does — reserve
 /// it for delete / remove confirms. Theme-aware via [`palette::danger`].
 pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
@@ -203,7 +204,7 @@ pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
     let fill = palette::with_alpha(danger, (200.0 * t_hover) as u8);
     painter.rect_filled(rect, r, fill);
     painter.rect_stroke(rect, r, Stroke::new(1.0, danger));
-    let ink = design::lerp_color(danger, Color32::from_rgb(244, 240, 236), t_hover);
+    let ink = design::lerp_color(danger, palette::ink_on(&[danger], INKS), t_hover);
     painter.text(rect.center(), Align2::CENTER_CENTER, label, font, ink);
     response
 }

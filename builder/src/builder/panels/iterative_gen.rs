@@ -72,6 +72,7 @@ use sectorforge::factions::{display_name_from_id, FactionDef, FactionsFile};
 use sectorforge::ids::FactionId;
 use sectorforge::regions::{ConditionEntry, RegionConditionKind};
 use sectorforge_gui_core::dialogs;
+use sectorforge_gui_core::modal;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::sector_view::{SectorGeom, SectorView};
 use sectorforge_gui_core::ui_kit::{self, labeled};
@@ -1480,13 +1481,14 @@ pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
         state.feedback.modal = None;
         return;
     };
+    let keys = modal::Keys::new(ui);
     if !session.committing {
         ui.label("The new sector will take the place of the open project.");
         if let Some(work) = state.unsaved_work() {
             ui.colored_label(palette::warning(), format!("Your {work} will be lost."));
         }
         ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
+            if keys.cancel(&ui.button("Cancel")) {
                 state.feedback.modal = None;
             } else if widgets::danger_button(ui, "Replace my sector").clicked() {
                 commit(state, ui);
@@ -1496,7 +1498,7 @@ pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
     }
     ui.label("Generating the whole sector and saving it as a new project…");
     ui.add(egui::ProgressBar::new(session.fraction()).show_percentage());
-    if ui.button("Cancel").clicked() {
+    if keys.cancel(&ui.button("Cancel")) {
         // This commit has written nothing, so the next one looks for a free folder again.
         session.dest = None;
         state.cancel_prefix();

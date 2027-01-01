@@ -1,7 +1,7 @@
 //! SYSTEM tab — §CTX0 in-system map (Phase 0 of docs/CONTEXT_MENU.txt) and the
 //! §T5 per-system bitmap preview.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::system_map::{render_system, SystemRenderOptions};
 use sectorforge_gui_core::system_view::{SystemClick, SystemLayout, SystemSelection, SystemView};
@@ -212,7 +212,7 @@ pub(super) fn show_bitmap_preview_section(ui: &mut Ui, state: &mut BuilderState,
                         if faction_fill { "on" } else { "off" }
                     ))
                     .small()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
                 );
             }
         },

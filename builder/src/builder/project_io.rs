@@ -18,28 +18,31 @@
 //! is never observed mid-write. This matches the `tempfile` strategy named
 //! by §P3 without taking on the dependency that R9 forbids.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use sectorforge::config::{AppConfig, GenerationConfig};
+use sectorforge::config::{AppConfig, GenerationConfig, InputConfig};
+use sectorforge::economy::EconomyFile;
 use sectorforge::factions::{FactionDef, FactionsFile};
 use sectorforge::fs;
 use sectorforge::history::HistoryFile;
 use sectorforge::ids::FactionId;
 use sectorforge::input::{load_project, ProjectInput};
+use sectorforge::names::NameTables;
 use sectorforge::regions::RegionsFile;
 use sectorforge::relations::RelationsFile;
 use sectorforge::routes::RouteRulesFile;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::validation::MAX_SECTOR_DIM;
+use sectorforge::worlds_toml::WorldsConfig;
 
 use super::data_catalogs::DataCatalogs;
 use super::derivation_cache::{DepClass, DerivationKind};
 use super::errors::BuilderError;
 use super::index::BuilderIndex;
-use super::state::{BuilderState, ModalKind};
+use super::state::{BuilderState, ModalKind, OpenTomlBuffer};
 
 /// What is wrong with the size in the settings, when no sector can have it.
 pub fn size_fault(settings: &GenerationConfig) -> Option<String> {
@@ -147,26 +150,8 @@ fn scaffold_blank(opts: &NewProjectOptions) -> Result<(), BuilderError> {
     })?;
     atomic_write(&dest.join("sectorforge.toml"), toml_text.as_bytes())?;
 
-    // Seed worlds.toml from the `_base` preset workbook. Prefer the on-disk
-    // copy under `./presets` or next to the executable so users can edit it,
-    // but fall back to the workbook embedded at compile time so the wizard
-    // always produces a non-empty world pool regardless of CWD or install
-    // layout. A blank `WorldsConfig::default()` would round-trip to empty
-    // `[[generation]]`/`[features]` sections — valid for the loader, but the
-    // world-pool builder then yields zero candidates, so every "Regenerate
-    // this system" call fails with `NoWorldCandidates`.
-    const EMBEDDED_BASE_WORLDS: &str =
-        include_str!("../../../presets/_base/data/worlds/worlds.toml");
     let worlds_dir = dest.join("data/worlds");
-    fs::create_dir_all(Path::new(worlds_dir.as_str()))?;
-    let presets_dir = sectorforge::presets::default_presets_dir();
-    let base_workbook = presets_dir.join("_base/data/worlds/worlds.toml");
-    let worlds_text = if fs::is_file(&base_workbook) {
-        fs::read_to_string(base_workbook.as_path())?
-    } else {
-        EMBEDDED_BASE_WORLDS.to_string()
-    };
-    atomic_write(&worlds_dir.join("worlds.toml"), worlds_text.as_bytes())?;
+    atomic_write(&worlds_dir.join("worlds.toml"), base_worlds()?.as_bytes())?;
 
     // factions.toml + relations.toml share data/factions/.
     let factions_dir = dest.join("data/factions");
@@ -205,7 +190,7 @@ fn scaffold_blank(opts: &NewProjectOptions) -> Result<(), BuilderError> {
     atomic_write(&regions_dir.join("regions.toml"), text.as_bytes())?;
 
     // economy.toml shares data/worlds/.
-    let economy_file = sectorforge::economy::EconomyFile {
+    let economy_file = EconomyFile {
         economy: Default::default(),
         resources: sectorforge::economy::ResourceModelConfig::default(),
     };
@@ -230,6 +215,24 @@ fn scaffold_blank(opts: &NewProjectOptions) -> Result<(), BuilderError> {
     atomic_write(&out_dir.join("sector.json"), sector_text.as_bytes())?;
 
     Ok(())
+}
+
+/// worlds.toml from the `_base` preset workbook. Prefer the on-disk
+/// copy under `./presets` or next to the executable so users can edit it,
+/// but fall back to the workbook embedded at compile time so the wizard
+/// always produces a non-empty world pool regardless of CWD or install
+/// layout. A blank `WorldsConfig::default()` would round-trip to empty
+/// `[[generation]]`/`[features]` sections — valid for the loader, but the
+/// world-pool builder then yields zero candidates, so every "Regenerate
+/// this system" call fails with `NoWorldCandidates`.
+fn base_worlds() -> std::io::Result<String> {
+    let presets_dir = sectorforge::presets::default_presets_dir();
+    let base_workbook = presets_dir.join("_base/data/worlds/worlds.toml");
+    if fs::is_file(&base_workbook) {
+        fs::read_to_string(base_workbook.as_path())
+    } else {
+        Ok(include_str!("../../../presets/_base/data/worlds/worlds.toml").to_string())
+    }
 }
 
 /// Small Imperium/Chaos/xenos/cult/trader roster the §P1 wizard drops into a
@@ -448,20 +451,12 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
         }
     }
 
-    // sectorforge.toml — always rewritten from the live config.
-    let cfg_text =
-        toml::to_string_pretty(&state.config).map_err(|e| BuilderError::ParseFailed {
-            file: "sectorforge.toml".to_string(),
-            message: e.to_string(),
-        })?;
-    write_and_digest(
-        root,
-        Utf8Path::new("sectorforge.toml"),
-        cfg_text.as_bytes(),
-        &mut digests,
-    )?;
+    let read = |old: &str| read_config(old).ok();
+    save_as_read(root, "sectorforge.toml", &state.config, read, &mut digests)?;
 
     // Worlds catalog (mandatory).
+    let rel_dir = state.config.inputs.world_data_dir.trim_end_matches('/');
+    let rel = format!("{rel_dir}/worlds.toml");
     if let Some(worlds) = &state.data_catalogs.worlds {
         let text = worlds
             .to_toml_string()
@@ -469,27 +464,31 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
                 file: "worlds.toml".to_string(),
                 message: e.to_string(),
             })?;
-        let rel_dir = state.config.inputs.world_data_dir.trim_end_matches('/');
-        let rel = format!("{rel_dir}/worlds.toml");
+        let again = |old: &str| WorldsConfig::from_str(old).ok()?.to_toml_string().ok();
+        write_unless_same(root, &rel, text, again, &mut digests)?;
+    } else {
+        // A sector that began on the empty map has none, and without it nobody could open the
+        // project again.
+        let file = root.join(&rel);
+        let text = if fs::exists(&file) {
+            fs::read_to_string(&file)?
+        } else {
+            base_worlds()?
+        };
         write_and_digest(root, Utf8Path::new(&rel), text.as_bytes(), &mut digests)?;
     }
 
     // Optional referenced catalogs — only written when `[inputs]` actually
     // points at them. This matches the load path in `input::load_project`.
-    if let (Some(rel), Some(tbl)) = (
-        state.config.inputs.system_names.as_deref(),
-        state.data_catalogs.names.as_ref(),
-    ) {
-        save_toml(root, rel, tbl, &mut digests)?;
-    }
-    if let (Some(rel), Some(tbl)) = (
-        state.config.inputs.world_names.as_deref(),
-        state.data_catalogs.names.as_ref(),
-    ) {
-        // Skip if it points at the same file as `system_names`; the merged
-        // table was already written above.
-        if Some(rel) != state.config.inputs.system_names.as_deref() {
-            save_toml(root, rel, tbl, &mut digests)?;
+    if let Some(names) = &state.data_catalogs.names {
+        let inputs = &state.config.inputs;
+        let files: BTreeSet<_> = [&inputs.system_names, &inputs.world_names]
+            .into_iter()
+            .flatten()
+            .collect();
+        for rel in files {
+            let own = take_names(inputs, rel, NameTables::default(), names.clone());
+            save_toml(root, rel, &own, &mut digests)?;
         }
     }
     if let (Some(rel), Some(file)) = (
@@ -530,11 +529,15 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
         state.data_catalogs.economy.as_ref(),
     ) {
         // Round-trip via `EconomyFile` to mirror the load path.
-        let wrapper = sectorforge::economy::EconomyFile {
-            economy: cfg.clone(),
+        let wrapper = |economy| EconomyFile {
+            economy,
             resources: sectorforge::economy::ResourceModelConfig::default(),
         };
-        save_toml(root, rel, &wrapper, &mut digests)?;
+        let read = |old: &str| {
+            let old: EconomyFile = toml::from_str(old).ok()?;
+            Some(wrapper(old.into_config()))
+        };
+        save_as_read(root, rel, &wrapper(cfg.clone()), read, &mut digests)?;
     }
     if let (Some(rel), Some(cfg)) = (
         state.config.inputs.history.as_deref(),
@@ -604,6 +607,14 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     state.project_path = Some(root.to_path_buf());
     state.dirty = false;
     state.dirty_files.clear();
+    // The files that are open as text: one with changes of its own is not saved by this.
+    for (rel, open) in &mut state.toml_editor.open {
+        if open.is_dirty() {
+            state.dirty_files.insert(rel.clone());
+        } else if let Ok(text) = fs::read_to_string(root.join(rel)) {
+            *open = OpenTomlBuffer::new(text);
+        }
+    }
 
     // Refresh the mtime snapshot + restart the watcher so its baseline does
     // not immediately fire on our own writes.
@@ -637,8 +648,6 @@ pub fn refresh_watcher_baseline(state: &mut BuilderState) {
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 fn catalogs_from_input(input: &ProjectInput) -> DataCatalogs {
-    use sectorforge::worlds_toml::WorldsConfig;
-
     // Re-read the worlds.toml directly so the catalog mirrors the on-disk
     // file (the loader otherwise normalises into rows + a resolved feature pool).
     let worlds_path = input
@@ -753,13 +762,40 @@ fn toml_err(rel: &str) -> impl Fn(toml::ser::Error) -> BuilderError + '_ {
 
 /// Audit finding #17: shared body of the ~13 near-identical "serialize to
 /// TOML, then write + digest" blocks in [`save_project_as`].
-fn save_toml<T: serde::Serialize>(
+fn save_toml<T: serde::Serialize + serde::de::DeserializeOwned>(
     root: &Utf8Path,
     rel: &str,
     value: &T,
     digests: &mut BTreeMap<String, String>,
 ) -> Result<(), BuilderError> {
+    save_as_read(root, rel, value, |old| toml::from_str(old).ok(), digests)
+}
+
+/// [`save_toml`] for a file of which the loader changes something: `read` does the same.
+fn save_as_read<T: serde::Serialize>(
+    root: &Utf8Path,
+    rel: &str,
+    value: &T,
+    read: impl Fn(&str) -> Option<T>,
+    digests: &mut BTreeMap<String, String>,
+) -> Result<(), BuilderError> {
     let text = toml::to_string_pretty(value).map_err(toml_err(rel))?;
+    let again = |old: &str| toml::to_string_pretty(&read(old)?).ok();
+    write_unless_same(root, rel, text, again, digests)
+}
+
+/// Leaves a file as it is when it already says the same as `text`: it may have
+/// comments. `again` reads a file and writes it in the form of `text`.
+fn write_unless_same(
+    root: &Utf8Path,
+    rel: &str,
+    text: String,
+    again: impl Fn(&str) -> Option<String>,
+    digests: &mut BTreeMap<String, String>,
+) -> Result<(), BuilderError> {
+    let old = fs::read_to_string(root.join(rel)).ok();
+    let same = old.filter(|old| again(old).as_ref() == Some(&text));
+    let text = same.unwrap_or(text);
     write_and_digest(root, Utf8Path::new(rel), text.as_bytes(), digests)
 }
 
@@ -853,7 +889,7 @@ pub fn drain_watcher_events(state: &mut BuilderState) {
         let root = state.project_path.as_ref();
         let text = root.and_then(|root| fs::read_to_string(root.join(&ev.rel_path)).ok());
         if let Some(text) = &text {
-            if reload_changes_nothing(state, &ev.rel_path, text) {
+            if reload_changes(state, &ev.rel_path, text) == Some(false) {
                 continue;
             }
         }
@@ -878,12 +914,15 @@ pub fn drain_watcher_events(state: &mut BuilderState) {
     }
 }
 
-fn reload_changes_nothing(state: &BuilderState, rel: &str, text: &str) -> bool {
+/// Whether this text of a file says something else than the panels do. `None` if it
+/// cannot be read.
+pub(crate) fn reload_changes(state: &BuilderState, rel: &str, text: &str) -> Option<bool> {
     let mut after = BuilderState::new_blank("", "", "", 1, 1);
     after.config = state.config.clone();
     after.data_catalogs = state.data_catalogs.clone();
     let json = |s: &BuilderState| serde_json::to_vec(&(&s.config, &s.data_catalogs)).ok();
-    reload_catalog(&mut after, rel, text).is_ok() && json(&after) == json(state)
+    reload_catalog(&mut after, rel, text).ok()?;
+    Some(json(&after) != json(state))
 }
 
 /// Error returned by [`reload_catalog`] when an on-disk catalog edit
@@ -925,8 +964,7 @@ pub fn reload_catalog(
     // Or the next undo would take the reload back too.
     let _ = state.flush_catalog_session();
     if rel == "sectorforge.toml" {
-        state.config =
-            toml::from_str::<AppConfig>(text).map_err(|e| reload_err("AppConfig", rel, e))?;
+        state.config = read_config(text).map_err(|e| reload_err("AppConfig", rel, e))?;
         // Audit finding #21: a config reload can change any generation knob the
         // derivation fingerprints fold in (e.g. relations `min_world_presence`),
         // so stale every already-derived overlay so it re-derives against the
@@ -981,8 +1019,8 @@ pub fn reload_catalog(
         return Ok(());
     }
     if state.config.inputs.economy.as_deref() == Some(rel) {
-        let file = toml::from_str::<sectorforge::economy::EconomyFile>(text)
-            .map_err(|e| reload_err("EconomyFile", rel, e))?;
+        let file =
+            toml::from_str::<EconomyFile>(text).map_err(|e| reload_err("EconomyFile", rel, e))?;
         state.data_catalogs.economy = Some(file.into_config());
         // Audit finding #21: mirror an `EconomyCfg`-class catalog edit.
         state.invalidate_derivations(&[DepClass::EconomyCfg]);
@@ -1039,14 +1077,38 @@ pub fn reload_catalog(
     if state.config.inputs.system_names.as_deref() == Some(rel)
         || state.config.inputs.world_names.as_deref() == Some(rel)
     {
-        let file = toml::from_str::<sectorforge::names::NameTables>(text)
-            .map_err(|e| reload_err("NameTables", rel, e))?;
-        state.data_catalogs.names = Some(file);
+        let file =
+            toml::from_str::<NameTables>(text).map_err(|e| reload_err("NameTables", rel, e))?;
+        let all = state.data_catalogs.names.take().unwrap_or_default();
+        state.data_catalogs.names = Some(take_names(&state.config.inputs, rel, all, file));
         // Audit finding #21: name tables feed generation broadly with no single
         // DepClass/kind — stale every already-derived overlay conservatively.
         state.invalidate_all_derivations();
     }
     Ok(())
+}
+
+/// Reads `sectorforge.toml` as the loader does, which adds `[map_theme]` to the theme of the map.
+fn read_config(text: &str) -> Result<AppConfig, toml::de::Error> {
+    let mut config: AppConfig = toml::from_str(text)?;
+    if let Some(theme) = config.map_theme.take() {
+        config.outputs.bitmap.theme = config.outputs.bitmap.theme.overlay(theme);
+    }
+    Ok(config)
+}
+
+/// `to` with the lists of names that belong into the file `rel`, taken from `from`. Systems and
+/// worlds have a file each, or there is one file for both.
+fn take_names(inputs: &InputConfig, rel: &str, mut to: NameTables, from: NameTables) -> NameTables {
+    let holds = |file: &Option<String>| file.as_deref().is_none_or(|file| file == rel);
+    if holds(&inputs.system_names) {
+        to.system_names = from.system_names;
+    }
+    if holds(&inputs.world_names) {
+        to.location_names = from.location_names;
+        to.world_names = from.world_names;
+    }
+    to
 }
 
 #[cfg(test)]
@@ -1312,6 +1374,76 @@ mod tests {
         state.undo().unwrap();
         save_project_as(&mut state, &root).unwrap();
         open_project(&root).unwrap();
+    }
+
+    #[test]
+    fn a_save_keeps_the_comments_of_a_file_that_says_the_same() {
+        let dir = td();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.config.inputs.relations = Some("relations.toml".into());
+        state.data_catalogs.relations = Some(Default::default());
+        save_project_as(&mut state, &root).unwrap();
+        let mut state = open_project(&root).unwrap();
+        let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
+        let files = [
+            "sectorforge.toml",
+            "data/worlds/worlds.toml",
+            "relations.toml",
+        ];
+        for file in files {
+            fs::write(root.join(file), format!("# by hand\n{}", read(file))).unwrap();
+        }
+
+        save_project(&mut state).unwrap();
+        for file in files {
+            assert!(read(file).starts_with("# by hand"), "{file}");
+        }
+
+        // What was changed in a panel is written.
+        let relations = state.data_catalogs.relations.as_mut().unwrap();
+        relations.feed_conflict = !relations.feed_conflict;
+        let wanted = format!("feed_conflict = {}", relations.feed_conflict);
+        save_project(&mut state).unwrap();
+        assert!(read("relations.toml").contains(&wanted));
+    }
+
+    #[test]
+    fn each_file_of_names_keeps_its_own_lists() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.config.inputs.system_names = Some("systems.toml".into());
+        state.config.inputs.world_names = Some("worlds.toml".into());
+        let files = [
+            (
+                "systems.toml",
+                "# mine\n[system_names]\nprefixes = [\"Acheron\"]\n",
+            ),
+            (
+                "worlds.toml",
+                "# mine\n[world_names]\nroots = [\"Saint\"]\n",
+            ),
+        ];
+        for (rel, text) in files {
+            fs::write(root.join(rel), text).unwrap();
+            reload_catalog(&mut state, rel, text).unwrap();
+        }
+        save_project_as(&mut state, root).unwrap();
+        for (rel, text) in files {
+            assert_eq!(fs::read_to_string(root.join(rel)).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn a_sector_that_began_on_the_empty_map_opens_again() {
+        let dir = td();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        let hex = sectorforge::sector_model::HexCoord { q: 0, r: 0 };
+        state.sector.add_system(hex, "Alpha").unwrap();
+        save_project_as(&mut state, &root).unwrap();
+        assert_eq!(open_project(&root).unwrap().sector.systems.len(), 1);
     }
 
     #[test]

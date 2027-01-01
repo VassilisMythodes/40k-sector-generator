@@ -29,7 +29,7 @@
 //! mutations land in [`BuilderState::data_catalogs::hooks`] and the
 //! recompute pass rewrites the published overlay.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge_gui_core::card;
 use sectorforge_gui_core::palette;
@@ -69,7 +69,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Hooks");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Story seeds for your sector — ranked by drama, with your own hooks mixed in. Click a hook to read it or jump to where it happens on the map.",
     );
     ui.separator();
@@ -116,10 +116,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     ],
                     |ui, path| match path {
                         Some(path) => {
-                            ui.colored_label(Color32::DARK_GRAY, format!("file: {path}"));
+                            ui.colored_label(palette::chrome_text_dim(), format!("file: {path}"));
                         }
                         None => {
-                            ui.colored_label(Color32::DARK_GRAY, "not saved yet")
+                            ui.colored_label(palette::chrome_text_dim(), "not saved yet")
                                 .on_hover_text(format!("Will be written to {DEFAULT_HOOKS_PATH}."));
                         }
                     },
@@ -379,7 +379,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
         "Factions tied to this hook (schema: factions).",
         |ui| {
             if hook.factions.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
                 ui.label(
                     hook.factions
@@ -397,7 +397,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
         "Twists that can be dropped in (schema: complications).",
         |ui| {
             if hook.complications.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
                 ui.label(hook.complications.join("\n"));
             }
@@ -436,7 +436,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             changed = true;
         }
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Your hooks are kept when you regenerate.",
         );
     });
@@ -782,7 +782,11 @@ fn id_or_custom_combo(
             }
         }
         ui.separator();
-        ui.label(RichText::new("custom…").small().color(Color32::DARK_GRAY));
+        ui.label(
+            RichText::new("custom…")
+                .small()
+                .color(palette::chrome_text_dim()),
+        );
         ui.add(
             egui::TextEdit::singleline(value)
                 .hint_text("type an id")

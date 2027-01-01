@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::{self, FactionId, RouteId, SystemId};
 use sectorforge::routes::{RouteCondition, RouteModifier, RouteRules};
@@ -33,7 +33,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Routes");
     ui.label(
         RichText::new("Travel lanes between systems — their danger, who patrols them, and how the network stays connected.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
     // §COLUMNS — the summary line (route / component / hop counts) stays
@@ -81,14 +81,15 @@ fn show_summary(ui: &mut Ui, state: &BuilderState) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{} route(s)", state.sector.routes.len())).strong());
         ui.label(
-            RichText::new(format!("· {components} connected group(s)")).color(Color32::DARK_GRAY),
+            RichText::new(format!("· {components} connected group(s)"))
+                .color(palette::chrome_text_dim()),
         )
         .on_hover_text(
             "How many separate clusters the systems form (schema: routes graph components). \
                  1 means every system can be reached from every other.",
         );
         if state.config.generation.routes.ensure_connected_graph {
-            ui.label(RichText::new("· auto-connect on").color(Color32::DARK_GRAY))
+            ui.label(RichText::new("· auto-connect on").color(palette::chrome_text_dim()))
                 .on_hover_text(
                     "New edits automatically add bridge routes so the network stays in one piece \
                      (schema: ensure_connected_graph). Toggle under \"Keep everything reachable\".",
@@ -98,7 +99,7 @@ fn show_summary(ui: &mut Ui, state: &BuilderState) {
     ui.label(
         RichText::new("Tip: draw new routes on the Map tab — click one system then another, or drag between them.")
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
 }
 
@@ -189,7 +190,7 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
     ui.group(|ui| {
         ui.horizontal_wrapped(|ui| {
             ui.heading(draft.id.to_string());
-            ui.label(RichText::new("Jump to endpoint:").color(Color32::DARK_GRAY));
+            ui.label(RichText::new("Jump to endpoint:").color(palette::chrome_text_dim()));
             if sectorforge_gui_core::entity_link(ui, "from", false)
                 .on_hover_text("Open the system this route starts at")
                 .clicked()
@@ -277,7 +278,7 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                         draft.distance = distance.clamp(0, 999) as u32;
                     }
                     if let Some(auto) = auto {
-                        ui.label(RichText::new(format!("straight-line: {auto}")).color(Color32::DARK_GRAY));
+                        ui.label(RichText::new(format!("straight-line: {auto}")).color(palette::chrome_text_dim()));
                         if ui
                             .button("Use straight-line")
                             .on_hover_text("Set length to the hex distance between the two systems")
@@ -321,7 +322,7 @@ fn show_tags_editor(ui: &mut Ui, route: &mut GeneratedRoute) {
     ui.label(
         RichText::new("Free-form labels used by bulk operations and filters (schema: tags).")
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     if route.tags.is_empty() {
         ui_kit::placeholder(ui, "No tags yet — add one to group or filter this route.");
@@ -360,7 +361,7 @@ fn show_controls_editor(ui: &mut Ui, state: &BuilderState, route: &mut Generated
             "Each row is one faction's grip on this lane, as a 0–100% rating (schema: controls).",
         )
         .small()
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.horizontal(|ui| {
         if ui
@@ -372,7 +373,7 @@ fn show_controls_editor(ui: &mut Ui, state: &BuilderState, route: &mut Generated
         }
         ui.label(
             RichText::new(format!("{} faction row(s)", route.controls.len()))
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
     });
     if route.controls.is_empty() {
@@ -592,7 +593,7 @@ fn show_bulk_ops(ui: &mut Ui, state: &mut BuilderState) {
             ui.label(
                 RichText::new("1. Pick which routes to match")
                     .strong()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             labeled(
                 ui,
@@ -661,7 +662,7 @@ fn show_bulk_ops(ui: &mut Ui, state: &mut BuilderState) {
             ui.label(
                 RichText::new("2. Apply a change to the matches")
                     .strong()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             ui.horizontal_wrapped(|ui| {
                 ui.label("Set lane type to");
@@ -826,7 +827,7 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
         ui.label(
             RichText::new("Tuning the generator uses when it draws routes for you.")
                 .small()
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
 
         let mut changed = false;
@@ -909,7 +910,7 @@ fn show_route_modifiers(ui: &mut Ui, rules: &mut RouteRules) -> bool {
              Leave a column at \"(any)\" to ignore it.",
         )
         .small()
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     if rules.modifiers.is_empty() {
         ui_kit::placeholder(
@@ -1049,13 +1050,13 @@ fn mark_route_rules_changed(ui: &Ui, state: &mut BuilderState) {
 
 fn show_preview_status(ui: &mut Ui, state: &BuilderState) {
     if state.generation.preview.timer.is_some() {
-        ui.label(RichText::new("Preview update queued…").color(Color32::DARK_GRAY));
+        ui.label(RichText::new("Preview update queued…").color(palette::chrome_text_dim()));
     } else if state.generation.preview.job.is_some() {
-        ui.label(RichText::new("Updating preview…").color(Color32::DARK_GRAY));
+        ui.label(RichText::new("Updating preview…").color(palette::chrome_text_dim()));
     } else if let Some(sector) = &state.generation.preview.sector {
         ui.label(
             RichText::new(format!("Preview ready: {} route(s).", sector.routes.len()))
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
     } else if let Some(err) = &state.generation.preview.error {
         ui.colored_label(palette::danger(), err);
@@ -1074,7 +1075,7 @@ fn show_hidden_routes_panel(ui: &mut Ui, state: &mut BuilderState) {
             ui.label(
             RichText::new("Generate covert links between chosen systems — they bypass the normal route network.")
                 .small()
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
             labeled(
                 ui,
@@ -1100,7 +1101,7 @@ fn show_hidden_routes_panel(ui: &mut Ui, state: &mut BuilderState) {
             ui.label(
                 RichText::new("Endpoints to link:")
                     .small()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -1127,7 +1128,7 @@ fn show_hidden_routes_panel(ui: &mut Ui, state: &mut BuilderState) {
                 }
                 ui.label(
                     RichText::new(format!("{} selected", state.hidden_routes.endpoints.len()))
-                        .color(Color32::DARK_GRAY),
+                        .color(palette::chrome_text_dim()),
                 );
             });
 
@@ -1229,7 +1230,7 @@ fn show_ensure_connected(ui: &mut Ui, state: &mut BuilderState) {
                     "Bridge routes link otherwise-isolated clusters so no system is stranded.",
                 )
                 .small()
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
             );
             let mut enabled = state.config.generation.routes.ensure_connected_graph;
             if ui
@@ -1255,7 +1256,7 @@ fn show_ensure_connected(ui: &mut Ui, state: &mut BuilderState) {
             if components <= 1 {
                 ui.label(
                     RichText::new("Everything is reachable — one connected network.")
-                        .color(Color32::DARK_GRAY),
+                        .color(palette::chrome_text_dim()),
                 );
             } else {
                 ui.label(

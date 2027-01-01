@@ -29,7 +29,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::analytics::{AnalyzeConfig, FlagSeverity, SectorAnalysis};
 use sectorforge_gui_core::dialogs;
@@ -49,7 +49,7 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Analytics");
     ui.label(
         RichText::new("Score the live sector: faction balance, connectivity, distributions, and health flags.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
     ui.separator();
@@ -208,7 +208,7 @@ fn show_actions(ui: &mut Ui, state: &mut BuilderState) {
         .as_ref()
         .map(camino::Utf8PathBuf::to_string)
         .unwrap_or_else(|| "No export folder chosen yet.".to_string());
-    ui.colored_label(Color32::DARK_GRAY, dir_label);
+    ui.colored_label(palette::chrome_text_dim(), dir_label);
 
     if let Some(err) = state.analytics.error.as_ref() {
         ui.colored_label(palette::danger(), err);
@@ -293,7 +293,8 @@ fn show_dashboard(ui: &mut Ui, state: &mut BuilderState) {
     // §COLUMNS — flow the metric cards across a responsive 3-column board so a
     // wide window reads as a dashboard instead of a 6-row vertical stack; the
     // closure handles `cols.len() == 1` (narrow window) via the `% n` round-robin.
-    ui_kit::columns_responsive(ui, 3, 280.0, |cols| {
+    // 540 is what the faction table needs.
+    ui_kit::columns_responsive(ui, 3, 540.0, |cols| {
         let n = cols.len();
         let mut next = 0usize;
         macro_rules! col {
@@ -328,6 +329,9 @@ fn show_faction_balance(ui: &mut Ui, a: &SectorAnalysis) {
                 .num_columns(6)
                 .striped(true)
                 .spacing([12.0, 2.0])
+                // Four columns of numbers and the gaps need 270, the names get the rest: longer
+                // ones go on in the next line, so that the table never covers the next card.
+                .max_col_width((ui.available_width() - 270.0) / 2.0)
                 .show(ui, |ui| {
                     for h in [
                         "Faction",
@@ -341,7 +345,8 @@ fn show_faction_balance(ui: &mut Ui, a: &SectorAnalysis) {
                     }
                     ui.end_row();
                     for f in a.faction_balance.top_factions.iter().take(20) {
-                        ui.label(format!("{} ({})", f.name, f.faction_id));
+                        ui.label(f.name.as_ref())
+                            .on_hover_text(f.faction_id.as_str());
                         ui.label(f.kind.as_ref());
                         ui.label(format!("{:.1}%", f.share * 100.0));
                         ui.label(format!("{:.1}", f.total_projection));
@@ -352,7 +357,7 @@ fn show_faction_balance(ui: &mut Ui, a: &SectorAnalysis) {
                 });
             if a.faction_balance.top_factions.len() > 20 {
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     format!(
                         "({} more — full list in analysis.json)",
                         a.faction_balance.top_factions.len() - 20

@@ -354,11 +354,10 @@ pub fn show(ctx: &egui::Context, state: &mut BuilderState) {
         });
 
     if let Some(action) = chosen {
+        // First, because the action may open a window that says what went wrong.
+        state.feedback.modal = None;
         invoke(state, action);
-        close = true;
-    }
-
-    if close {
+    } else if close {
         state.feedback.modal = None;
     } else {
         // Persist the live query + highlight back onto the modal.
@@ -377,35 +376,22 @@ pub fn invoke(state: &mut BuilderState, action: PaletteAction) {
         PaletteAction::RunCommand(cmd) => {
             if let Err(e) = state.run(cmd.build()) {
                 state.feedback.modal = Some(ModalKind::Message(format!("command failed: {e}")));
-                return;
             }
         }
         PaletteAction::AppAction(app) => match app {
             AppAction::Undo => {
                 if let Err(e) = state.undo() {
                     state.feedback.modal = Some(ModalKind::Message(format!("undo failed: {e}")));
-                    return;
                 }
             }
             AppAction::Redo => {
                 if let Err(e) = state.redo() {
                     state.feedback.modal = Some(ModalKind::Message(format!("redo failed: {e}")));
-                    return;
                 }
             }
-            AppAction::Save => {
-                if let Err(e) = crate::builder::project_io::save_project(state) {
-                    state.feedback.modal = Some(ModalKind::Message(format!("save failed: {e}")));
-                    return;
-                }
-            }
+            AppAction::Save => super::save_project::save_everything(state),
             AppAction::TakeSnapshot => state.snapshot("palette: snapshot"),
         },
-    }
-    // Defensive: clear any open palette modal once the action ran cleanly (the
-    // `show` caller also clears it, but `invoke` is `pub` for tests).
-    if matches!(state.feedback.modal, Some(ModalKind::CommandPalette { .. })) {
-        state.feedback.modal = None;
     }
 }
 

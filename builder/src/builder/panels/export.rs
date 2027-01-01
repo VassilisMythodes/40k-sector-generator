@@ -276,15 +276,12 @@ fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
         labeled(
             ui,
             "System map zoom",
-            "Whole-number zoom for the per-system maps, 1 to 8 (schema: system_scale).",
+            "Whole-number zoom for the per-system maps, 1 to 5 (schema: system_scale). A larger number in the file is drawn as 5.",
             |ui| {
-                changed |= ui
-                    .add(
-                        egui::DragValue::new(&mut bm.system_scale)
-                            .range(1..=8)
-                            .clamp_existing_to_range(false),
-                    )
-                    .changed();
+                let zoom = egui::DragValue::new(&mut bm.system_scale)
+                    .range(1..=sectorforge::system_map::MAX_SCALE)
+                    .clamp_existing_to_range(false);
+                changed |= ui.add(zoom).changed();
             },
         );
         labeled(

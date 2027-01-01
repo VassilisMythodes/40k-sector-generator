@@ -21,7 +21,7 @@
 use egui::RichText;
 use sectorforge::random_sector::{self, SectorSize, MAX_CUSTOM_DIM};
 use sectorforge_gui_core::ui_kit::{self, labeled};
-use sectorforge_gui_core::{dialogs, palette};
+use sectorforge_gui_core::{dialogs, modal, palette};
 
 use crate::builder::project_io::{free_folder, open_project};
 use crate::builder::random_run::RandomJobResult;
@@ -116,6 +116,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut seed = seed;
     let mut baseline = baseline;
     let mut close = false;
+    let keys = modal::Keys::new(ui);
 
     ui.heading("Random sector");
     ui.add_space(2.0);
@@ -200,7 +201,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         "Seed",
         "Word or number that makes the result repeatable — the same seed always rolls the same sector. Leave blank to mint a fresh one.",
         |ui| {
-            ui.add(egui::TextEdit::singleline(&mut seed).hint_text("blank = random"));
+            let field = egui::TextEdit::singleline(&mut seed).hint_text("blank = random");
+            keys.first_field(&ui.add(field));
         },
     );
     ui.small("Leave the seed blank to mint a fresh random one (echoed in the project title).");
@@ -214,11 +216,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {
-        if ui
+        let create = ui
             .button(dialogs::CREATE_LABEL)
-            .on_hover_text("Roll the sector, save it in a new folder and open it")
-            .clicked()
-        {
+            .on_hover_text("Roll the sector, save it in a new folder and open it");
+        if keys.ok(&create) {
             if let Some(parent) = dialogs::new_project_parent("Random sector parent folder") {
                 let seed_val = if seed.trim().is_empty() {
                     random_sector::mint_seed()
@@ -235,11 +236,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
                     .spawn(ui.ctx(), sector_size, baseline.clone(), seed_val, dest);
             }
         }
-        if ui
+        let cancel = ui
             .button("Cancel")
-            .on_hover_text("Close without creating a sector")
-            .clicked()
-        {
+            .on_hover_text("Close without creating a sector");
+        if keys.cancel(&cancel) {
             close = true;
         }
     });
@@ -285,6 +285,7 @@ fn apply_result(state: &mut BuilderState, result: RandomJobResult) -> bool {
 /// (dismiss the modal) only when the user cancels — completion is handled by the
 /// host pump in `app.rs`.
 fn show_progress(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
+    let keys = modal::Keys::new(ui);
     ui.heading("Generating random sector");
     ui.add_space(4.0);
     ui.label(
@@ -305,11 +306,10 @@ fn show_progress(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     ui.add_space(8.0);
 
     let mut dismiss = false;
-    if ui
+    let cancel = ui
         .button("Cancel")
-        .on_hover_text("Stop generating and close — anything created so far is discarded")
-        .clicked()
-    {
+        .on_hover_text("Stop generating and close — anything created so far is discarded");
+    if keys.cancel(&cancel) {
         // Detach the worker (it finishes in the background; its result is
         // dropped on the next pump because the revision no longer matches) and
         // close the wizard — `show_modal` only dismisses via `state.feedback.modal`.

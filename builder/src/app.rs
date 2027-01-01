@@ -5,6 +5,7 @@ use crate::builder::panels::{
 use crate::builder::state::ConfirmAction;
 use crate::builder::{project_io, BuilderState, BuilderWorkspace, ModalKind};
 
+use sectorforge_gui_core::modal::Keys;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::theme::{self, Theme};
 use sectorforge_gui_core::widgets;
@@ -13,6 +14,10 @@ pub struct BuilderApp {
     pub workspace: BuilderWorkspace,
     theme: Theme,
     applied_theme: Option<Theme>,
+    /// What a key asked for, such as a save, and was not done yet.
+    later: Option<shortcuts::Later>,
+    /// Input for the next picture.
+    waiting: Vec<egui::Event>,
 }
 
 impl BuilderApp {
@@ -33,6 +38,8 @@ impl BuilderApp {
             workspace: BuilderWorkspace::new(state),
             theme: Theme::default(),
             applied_theme: None,
+            later: None,
+            waiting: Vec::new(),
         }
     }
 
@@ -52,11 +59,57 @@ impl Default for BuilderApp {
 
 impl eframe::App for BuilderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.draw(ctx);
+    }
+
+    /// A tap on a touchpad can press and release in one picture. A field stores its text
+    /// after the press, and the release may lead to another tab, so it waits for the next one.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.waiting.append(&mut input.events);
+        let mut down = false;
+        let release = self.waiting.iter().position(|event| {
+            let egui::Event::PointerButton { pressed, .. } = event else {
+                return false;
+            };
+            down |= pressed;
+            down && !pressed
+        });
+        let rest = release.map(|at| self.waiting.split_off(at));
+        input.events = std::mem::replace(&mut self.waiting, rest.unwrap_or_default());
+    }
+
+    /// Audit finding #30: guaranteed close-flush. eframe calls `on_exit` once
+    /// when the window is closing; flush every open session's pending auto-save
+    /// synchronously so the trailing edit of a debounced burst is never lost on
+    /// shutdown. Unconditional (ignores the debounce interval) and a no-op for
+    /// sessions with no `auto_save_path` or nothing pending.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        for state in self.workspace.iter_mut() {
+            state.flush_auto_save();
+        }
+    }
+}
+
+impl BuilderApp {
+    fn draw(&mut self, ctx: &egui::Context) {
         if self.applied_theme != Some(self.theme) {
             self.theme.apply(ctx);
             self.applied_theme = Some(self.theme);
         }
         self.pump_active_state(ctx);
+
+        // A field stores its text when it loses the cursor: that comes before a save or another
+        // tab, and before a window takes the keyboard. Text that came together with Ctrl+S goes
+        // into its field first, so the save waits for a picture without keys.
+        let ready = !ctx.input(|i| i.events.iter().any(is_typing));
+        let now = self.later.filter(|_| ready);
+        let window = self.workspace.active().feedback.modal.is_some();
+        let field = ctx
+            .memory(egui::Memory::focused)
+            .filter(|&id| now.is_some() || (window && is_behind_windows(ctx, id)));
+        if let Some(field) = field {
+            ctx.memory_mut(|m| m.surrender_focus(field));
+        }
 
         // §UO6 P2: tier-1 app chrome. The tab strip and status bar sit on the
         // themed panel fill with explicit padding; the central workspace gets
@@ -117,25 +170,23 @@ impl eframe::App for BuilderApp {
                 nav::show_active_panel(ui, self.workspace.active_mut());
             });
 
+        if let Some(now) = now {
+            self.later = None;
+            now(self.workspace.active_mut());
+            if let Some(field) = field {
+                ctx.memory_mut(|m| m.request_focus(field));
+            }
+        }
+        if self.later.is_some() || !self.waiting.is_empty() {
+            ctx.request_repaint();
+        }
+
         self.show_modal(ctx);
     }
 
-    /// Audit finding #30: guaranteed close-flush. eframe calls `on_exit` once
-    /// when the window is closing; flush every open session's pending auto-save
-    /// synchronously so the trailing edit of a debounced burst is never lost on
-    /// shutdown. Unconditional (ignores the debounce interval) and a no-op for
-    /// sessions with no `auto_save_path` or nothing pending.
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        for state in self.workspace.iter_mut() {
-            state.flush_auto_save();
-        }
-    }
-}
-
-impl BuilderApp {
     fn pump_active_state(&mut self, ctx: &egui::Context) {
         let state = self.workspace.active_mut();
-        shortcuts::handle(ctx, state);
+        self.later = shortcuts::handle(ctx, state).or(self.later);
         project_io::drain_watcher_events(state);
         // Audit finding #8: if the user has left every catalog-edit tab while a
         // coalescing session is still open, settle it now so the burst lands as
@@ -175,10 +226,11 @@ impl BuilderApp {
                 } else {
                     state.sector.title.as_ref()
                 };
-                let dirty = if state.dirty { "*" } else { "" };
-                let label = format!("{dirty}{title}");
+                let dirty = if state.has_unsaved_changes() { "*" } else { "" };
+                let label = format!("{dirty}{}", short_title(title));
                 if ui
                     .selectable_label(idx == self.workspace.active_index(), label)
+                    .on_hover_text(title)
                     .clicked()
                 {
                     switch_to = Some(idx);
@@ -294,12 +346,15 @@ impl BuilderApp {
                     iterative_gen::show_committing(ui, self.workspace.active_mut());
                 }
                 ModalKind::Message(message) => {
+                    let keys = Keys::new(ui);
                     ui.label(message);
-                    if ui.button("OK").clicked() {
+                    let ok = ui.button("OK");
+                    if keys.ok(&ok) || keys.cancel(&ok) {
                         self.workspace.active_mut().feedback.modal = None;
                     }
                 }
                 ModalKind::ConfirmDeleteFaction { id, name } => {
+                    let keys = Keys::new(ui);
                     ui.label(format!("Delete “{name}”  ({id}) ?"));
                     // §SPRUCE D3/D7: the irreversibility warning + the Delete button
                     // read in the theme-aware danger colour; Cancel recedes as a ghost.
@@ -309,7 +364,7 @@ impl BuilderApp {
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if widgets::ghost_button(ui, "Cancel").clicked() {
+                        if keys.cancel(&widgets::ghost_button(ui, "Cancel")) {
                             self.workspace.active_mut().feedback.modal = None;
                         }
                         if widgets::danger_button(ui, "🗑  Delete").clicked() {
@@ -324,6 +379,7 @@ impl BuilderApp {
                 // *opens* this modal; the mutation runs once, on Yes,
                 // via `apply_confirm_action`.
                 ModalKind::ConfirmDestructive { body, action, .. } => {
+                    let keys = Keys::new(ui);
                     ui.label(body);
                     if action.is_undoable() {
                         ui.label("You can undo this (Ctrl+Z).");
@@ -336,7 +392,7 @@ impl BuilderApp {
                     // shared confirm window never mislabels a rollback.
                     let confirm_label = action.confirm_label();
                     ui.horizontal(|ui| {
-                        if widgets::ghost_button(ui, "Cancel").clicked() {
+                        if keys.cancel(&widgets::ghost_button(ui, "Cancel")) {
                             self.workspace.active_mut().feedback.modal = None;
                         }
                         if widgets::danger_button(ui, confirm_label).clicked() {
@@ -348,6 +404,30 @@ impl BuilderApp {
                 _ => {}
             });
     }
+}
+
+fn is_typing(event: &egui::Event) -> bool {
+    use egui::Event as E;
+    matches!(
+        event,
+        E::Key { .. } | E::Text(_) | E::Paste(_) | E::Cut | E::Ime(_)
+    )
+}
+
+/// Whether this widget belongs to the page and not to a window over it.
+fn is_behind_windows(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.read_response(id)
+        .is_some_and(|widget| widget.layer_id.order == egui::Order::Background)
+}
+
+/// A title for a tab: the other projects and the `+` have to stay in reach.
+fn short_title(title: &str) -> String {
+    const MAX: usize = 32;
+    if title.chars().count() <= MAX {
+        return title.into();
+    }
+    let start: String = title.chars().take(MAX - 1).collect();
+    format!("{}…", start.trim_end())
 }
 
 /// Dispatch a confirmed [`ModalKind::ConfirmDestructive`] (§FRIENDLY_PANEL_PASS
@@ -382,6 +462,455 @@ fn apply_confirm_action(workspace: &mut BuilderWorkspace, action: ConfirmAction)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builder::state::{BuilderTab, EntityRef, PendingPlace, PendingRename};
+    use camino::{Utf8Path, Utf8PathBuf};
+    use eframe::App as _;
+    use egui::{pos2, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
+    use sectorforge::analytics::FactionShare;
+    use sectorforge::sector_model::HexCoord;
+    use sectorforge::validation::{Severity, ValidationIssue};
+    use sectorforge_gui_core::ui_kit;
+
+    /// The whole program on a screen that nobody sees.
+    struct Screen {
+        ctx: egui::Context,
+        app: BuilderApp,
+        size: Vec2,
+        texts: Vec<Text>,
+    }
+
+    /// A text in the last picture. Only what is inside `clip` can be seen.
+    #[derive(Debug)]
+    struct Text {
+        text: String,
+        rect: Rect,
+        clip: Rect,
+    }
+
+    impl Text {
+        fn visible(&self) -> Rect {
+            self.rect.intersect(self.clip)
+        }
+    }
+
+    impl Screen {
+        fn new(state: BuilderState, tab: BuilderTab, size: [f32; 2]) -> Self {
+            let ctx = egui::Context::default();
+            sectorforge_gui_core::fonts::install(&ctx);
+            let mut screen = Self {
+                ctx,
+                app: BuilderApp::with_initial_state(state),
+                size: size.into(),
+                texts: Vec::new(),
+            };
+            screen.state().set_active_tab(tab);
+            screen.settle();
+            screen
+        }
+
+        fn state(&mut self) -> &mut BuilderState {
+            self.app.workspace.active_mut()
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                events,
+                ..Default::default()
+            };
+            self.app.raw_input_hook(&self.ctx, &mut input);
+            let picture = self.ctx.clone().run(input, |ctx| self.app.draw(ctx));
+            self.texts.clear();
+            let drawn = picture.shapes.into_iter();
+            let mut shapes: Vec<_> = drawn.map(|s| (s.clip_rect, s.shape)).collect();
+            while let Some((clip, shape)) = shapes.pop() {
+                match shape {
+                    egui::Shape::Vec(more) => shapes.extend(more.into_iter().map(|s| (clip, s))),
+                    egui::Shape::Text(t) => self.texts.push(Text {
+                        text: t.galley.text().into(),
+                        rect: t.visual_bounding_rect(),
+                        clip,
+                    }),
+                    _ => {}
+                }
+            }
+            self.texts.reverse();
+        }
+
+        /// Windows, tables and side panels need some pictures to find their size.
+        fn settle(&mut self) {
+            for _ in 0..20 {
+                self.frame(Vec::new());
+            }
+        }
+
+        fn press(&mut self, modifiers: Modifiers, key: Key) {
+            self.frame(vec![key_event(modifiers, key)]);
+            self.settle();
+        }
+
+        fn write(&mut self, text: &str) {
+            self.frame(vec![Event::Text(text.into())]);
+        }
+
+        fn click(&mut self, pos: Pos2) {
+            for event in tap(pos) {
+                self.frame(vec![event]);
+            }
+            self.settle();
+        }
+
+        /// The place of a text that starts like this.
+        fn find(&self, start: &str) -> Rect {
+            let found = self.texts.iter().find(|t| t.text.starts_with(start));
+            let Some(found) = found else {
+                let all: Vec<_> = self.texts.iter().map(|t| &t.text).collect();
+                panic!("no {start:?} in {all:#?}");
+            };
+            found.visible()
+        }
+
+        fn says(&self, part: &str) -> bool {
+            self.texts
+                .iter()
+                .any(|t| t.text.contains(part) && t.visible().is_positive())
+        }
+
+        /// Two texts of which one covers the other.
+        fn overlap(&self) -> Option<(&Text, &Text)> {
+            let seen: Vec<&Text> = (self.texts.iter())
+                .filter(|t| !t.text.trim().is_empty() && t.visible().is_positive())
+                .collect();
+            seen.iter().enumerate().find_map(|(i, a)| {
+                let b = seen[i + 1..]
+                    .iter()
+                    .find(|b| a.visible().shrink(1.0).intersects(b.visible().shrink(1.0)))?;
+                Some((*a, *b))
+            })
+        }
+    }
+
+    fn tap(pos: Pos2) -> Vec<Event> {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(pos), button(true), button(false)]
+    }
+
+    fn key_event(modifiers: Modifiers, key: Key) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    const LAPTOP: [f32; 2] = [1366.0, 650.0];
+
+    /// A project in the folder `root` with the system "Alpha", which is open in SYSTEM.
+    fn saved_project(root: &Utf8Path) -> Screen {
+        let mut state = BuilderState::new_blank("s", "S", "seed", 8, 8);
+        let id = (state.sector)
+            .add_system(HexCoord { q: 0, r: 0 }, "Alpha")
+            .unwrap();
+        project_io::save_project_as(&mut state, root).unwrap();
+        state.focus_entity(EntityRef::System(id));
+        Screen::new(state, BuilderTab::System, [1366.0, 2000.0])
+    }
+
+    fn name_in(state: &BuilderState) -> &str {
+        &state.sector.systems[0].name
+    }
+
+    /// Puts the cursor behind the name of the system.
+    fn click_into_the_name(screen: &mut Screen) {
+        let label = screen.find("Name");
+        let field = (screen.texts.iter())
+            .filter(|t| t.text == "Alpha" && (t.rect.center().y - label.center().y).abs() < 8.0)
+            .map(|t| t.rect)
+            .find(|r| r.left() > label.right())
+            .expect("no field");
+        screen.click(pos2(field.right() + 20.0, field.center().y));
+        assert!(screen.ctx.memory(|m| m.focused().is_some()));
+    }
+
+    #[test]
+    fn ctrl_s_saves_also_the_text_that_is_just_being_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut screen = saved_project(&root);
+        let on_disk = |name: &str| {
+            let sector = sectorforge::fs::read_to_string(root.join("out/sector.json")).unwrap();
+            sector.contains(&format!("\"{name}\""))
+        };
+
+        click_into_the_name(&mut screen);
+        // A fast hand: the last letter and the key come in one picture.
+        screen.frame(vec![
+            Event::Text(" Prime".into()),
+            key_event(Modifiers::COMMAND, Key::S),
+        ]);
+        screen.settle();
+        assert!(on_disk("Alpha Prime"));
+        assert!(!screen.state().has_unsaved_changes());
+
+        // The cursor is still there, to go on.
+        screen.write("!");
+        assert_eq!(name_in(screen.state()), "Alpha Prime");
+        screen.press(Modifiers::COMMAND, Key::S);
+        assert!(on_disk("Alpha Prime!"));
+
+        // A window that asks something has the keyboard.
+        screen.write("?");
+        screen.state().feedback.modal = Some(ModalKind::Message("Sure?".into()));
+        screen.settle();
+        screen.press(Modifiers::COMMAND, Key::S);
+        assert_eq!(name_in(screen.state()), "Alpha Prime!?");
+        assert!(on_disk("Alpha Prime!"));
+    }
+
+    #[test]
+    fn leaving_a_tab_stores_the_text_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        for by_key in [true, false] {
+            let mut screen = saved_project(root);
+            click_into_the_name(&mut screen);
+            screen.write(" Prime");
+            let leave = if by_key {
+                vec![key_event(Modifiers::ALT, Key::ArrowLeft)]
+            } else {
+                tap(screen.find("MAP").center())
+            };
+            screen.frame(leave);
+            screen.settle();
+            assert_ne!(screen.state().active_tab, BuilderTab::System);
+            assert_eq!(name_in(screen.state()), "Alpha Prime");
+        }
+    }
+
+    #[test]
+    fn a_window_takes_the_keyboard_from_the_field_behind_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut screen = saved_project(&root);
+        click_into_the_name(&mut screen);
+        screen.write("bet");
+        screen.state().feedback.modal = Some(ModalKind::Message("Look".into()));
+        screen.settle();
+        screen.write("x");
+        screen.press(Modifiers::NONE, Key::Enter);
+        assert!(screen.state().feedback.modal.is_none());
+        assert_eq!(name_in(screen.state()), "Alphabet");
+    }
+
+    #[test]
+    fn a_message_closes_with_both_keys_and_a_delete_waits_for_its_button() {
+        let blank = || BuilderState::new_blank("s", "S", "seed", 8, 8);
+        let mut screen = Screen::new(blank(), BuilderTab::Project, LAPTOP);
+        for key in [Key::Enter, Key::Escape] {
+            screen.state().feedback.modal = Some(ModalKind::Message("Done".into()));
+            screen.settle();
+            screen.press(Modifiers::NONE, key);
+            assert!(screen.state().feedback.modal.is_none(), "{key:?}");
+        }
+
+        screen.app.workspace.push(blank());
+        let asked = [
+            ModalKind::ConfirmDestructive {
+                title: "Close?".into(),
+                body: "Not saved.".into(),
+                action: ConfirmAction::CloseWorkspace,
+            },
+            ModalKind::ConfirmDeleteFaction {
+                id: "f".into(),
+                name: "F".into(),
+            },
+        ];
+        for question in asked {
+            screen.state().feedback.modal = Some(question);
+            screen.settle();
+            screen.press(Modifiers::NONE, Key::Enter);
+            assert!(screen.state().feedback.modal.is_some());
+            screen.press(Modifiers::NONE, Key::Escape);
+            assert!(screen.state().feedback.modal.is_none());
+            assert_eq!(screen.app.workspace.len(), 2);
+        }
+    }
+
+    #[test]
+    fn place_and_rename_take_the_name_and_enter() {
+        let state = BuilderState::new_blank("s", "S", "seed", 8, 8);
+        let mut screen = Screen::new(state, BuilderTab::Map, LAPTOP);
+        screen.state().drag.pending_place = Some(PendingPlace {
+            coord: HexCoord { q: 1, r: 1 },
+            name: "New".into(),
+        });
+        screen.settle();
+        screen.write(" Hope");
+        screen.press(Modifiers::NONE, Key::Enter);
+        assert_eq!(name_in(screen.state()), "New Hope");
+
+        let id = screen.state().sector.systems[0].id.clone();
+        for (key, name) in [(Key::Escape, "New Hope"), (Key::Enter, "New Hopes")] {
+            screen.state().drag.pending_rename = Some(PendingRename {
+                id: id.clone(),
+                text: "New Hope".into(),
+            });
+            screen.settle();
+            screen.write("s");
+            screen.press(Modifiers::NONE, key);
+            assert!(screen.state().drag.pending_rename.is_none());
+            assert_eq!(name_in(screen.state()), name);
+        }
+    }
+
+    #[test]
+    fn the_command_palette_shows_why_an_action_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        sectorforge::fs::write(root.join("file"), "").unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 8, 8);
+        state.project_path = Some(root.join("file/project"));
+        let mut screen = Screen::new(state, BuilderTab::Project, LAPTOP);
+
+        screen.press(Modifiers::COMMAND, Key::K);
+        screen.write("save project");
+        screen.press(Modifiers::NONE, Key::Enter);
+        assert!(screen.says("Save failed"), "{:?}", screen.texts);
+    }
+
+    #[test]
+    fn long_texts_of_a_project_stay_in_their_place() {
+        let mut state = BuilderState::new_blank("s", "S", "seed", 8, 8);
+        let long = "The Most Holy and Undivided Sector of Saint Aurelia ".repeat(4);
+        state.sector.title = long.as_str().into();
+        state.config.project.title = long.clone();
+        state.config.project.description = Some(long);
+        let mut screen = Screen::new(state, BuilderTab::Project, LAPTOP);
+        for width in [1366.0, 1920.0] {
+            screen.size.x = width;
+            screen.settle();
+            // In the first row, beside the tab.
+            let more = screen.find("+");
+            assert!(more.right() < 600.0 && more.bottom() < 50.0, "{more:?}");
+            let next_column = screen.find("Project tree").left();
+            let details: Vec<_> = (screen.texts.iter())
+                .filter(|t| t.text.starts_with("The Most") && t.rect.top() > 50.0)
+                .collect();
+            assert_eq!(details.len(), 2);
+            assert!(
+                details.iter().all(|t| t.rect.right() < next_column),
+                "{details:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_faction_table_keeps_its_place_at_every_width() {
+        let mut state = BuilderState::new_blank("s", "S", "seed", 8, 8);
+        let mut report = sectorforge::analyze_sector_with(&state.sector, &state.analytics.config);
+        report.faction_balance.top_factions = ["Adeptus Administratum", "Cult of the Rotten Saint"]
+            .map(|name| FactionShare {
+                faction_id: "a_faction_with_a_long_identifier".into(),
+                name: name.into(),
+                kind: "imperial administration".into(),
+                total_projection: 12345.6,
+                share: 0.5,
+                world_presence_count: 123,
+                system_presence_count: 123,
+            })
+            .into();
+        state.analytics.report = Some(report);
+        let mut screen = Screen::new(state, BuilderTab::Analytics, [1100.0, 2000.0]);
+        for width in (1100..=1920).step_by(20) {
+            screen.size.x = width as f32;
+            screen.settle();
+            assert!(screen.says("Cult of the"), "{width}");
+            assert!(
+                screen.overlap().is_none(),
+                "{width}: {:?}",
+                screen.overlap()
+            );
+        }
+    }
+
+    #[test]
+    fn validation_runs_shows_the_whole_message_and_opens_the_file() {
+        let dir = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/m42_project");
+        let state = project_io::open_project(&dir).unwrap();
+        let mut screen = Screen::new(state, BuilderTab::Validation, LAPTOP);
+        screen.click(screen.find("🔄  Re-validate").center());
+        let report = screen.state().validation_report.as_mut().expect("no check");
+
+        report.errors = vec![ValidationIssue {
+            code: "LONG".into(),
+            message: "unknown faction ".repeat(20),
+            path: Some("relations.pair_overrides[0]".into()),
+            severity: Severity::Error,
+        }];
+        screen.settle();
+        screen.click(screen.find("relations (1)").center());
+        let message = (screen.texts.iter())
+            .find(|t| t.text.starts_with("unknown faction"))
+            .unwrap();
+        assert_eq!(message.visible().width(), message.rect.width());
+        screen.click(message.visible().center());
+        let open = screen.find("▸  Open data/factions/relations.toml");
+        assert!(open.right() < LAPTOP[0]);
+        screen.click(open.center());
+        assert!(
+            screen.says("[[relations.pair_overrides]]"),
+            "{:?}",
+            screen.texts
+        );
+    }
+
+    #[test]
+    fn a_changed_text_closes_only_after_a_save_or_a_revert() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut screen = saved_project(Utf8Path::from_path(dir.path()).unwrap());
+        let file = "sectorforge.toml";
+        screen.state().selected_file = Some(file.into());
+        screen.state().set_active_tab(BuilderTab::Project);
+        ui_kit::open_section(&screen.ctx, &["proj_files"]);
+        screen.settle();
+        let open = screen.state().toml_editor.open.get_mut(file).unwrap();
+        open.buffer.push_str("# mine");
+        screen.state().config.project.title = "Another title".into();
+        project_io::save_project(screen.state()).unwrap();
+        screen.settle();
+
+        screen.click(screen.find("×").center());
+        assert!(screen.state().toml_editor.open.contains_key(file));
+        screen.click(screen.find("↩  Revert").center());
+        let text = &screen.state().toml_editor.open[file].buffer;
+        assert!(text.contains("Another title"), "{text}");
+        screen.click(screen.find("×").center());
+        assert!(screen.state().toml_editor.open.is_empty());
+    }
+
+    #[test]
+    fn an_empty_map_leads_to_the_next_step() {
+        let blank = BuilderState::new_blank("s", "S", "seed", 8, 8);
+        let dir = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/m42_project");
+        let mut with_data = project_io::open_project(&dir).unwrap();
+        with_data.sector_mut().systems.clear(); // generated on some computers
+        for (state, next) in [
+            (blank, "➕  New project…"),
+            (with_data, "🔄  Regenerate preview"),
+        ] {
+            let mut screen = Screen::new(state, BuilderTab::Map, LAPTOP);
+            screen.click(screen.find("Go to PROJECT").center());
+            screen.settle();
+            assert!(screen.says(next), "{:?}", screen.texts);
+        }
+    }
 
     #[test]
     fn a_changed_workspace_closes_only_after_a_question() {

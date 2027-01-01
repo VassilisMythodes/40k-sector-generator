@@ -27,7 +27,7 @@
 //!        sticks on `BuilderState::briefing_panel.export_dir` so a follow-up
 //!        export to the same target needs no second pick.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::briefing::{self, AudiencePreset, BriefingProfile};
 use sectorforge::ids::FactionId;
@@ -61,7 +61,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Briefing");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Build a sector briefing for a given audience: pick who is reading, who is watching, how much they can know, then preview and export the redacted pack.",
     );
     ui.separator();
@@ -124,7 +124,9 @@ fn show_preset_row(ui: &mut Ui, state: &mut BuilderState) {
             }
         },
     );
-    ui.label(RichText::new(preset_blurb(state.briefing_panel.preset)).color(Color32::DARK_GRAY));
+    ui.label(
+        RichText::new(preset_blurb(state.briefing_panel.preset)).color(palette::chrome_text_dim()),
+    );
 }
 
 // ── §BR2 observer-faction picker ──────────────────────────────────────────
@@ -155,7 +157,7 @@ fn show_observer_row(ui: &mut Ui, state: &mut BuilderState) {
     );
     ui.label(
         RichText::new("With no watcher, intel that belongs to another faction is left out.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
 }
 
@@ -236,7 +238,7 @@ fn show_generate_row(ui: &mut Ui, state: &mut BuilderState) {
             regenerate_preview(state);
         }
         if state.briefing_panel.preview_md.is_some() {
-            ui.colored_label(Color32::DARK_GRAY, "preview ready");
+            ui.colored_label(palette::chrome_text_dim(), "preview ready");
         }
     });
     if state.briefing_panel.preview_md.is_none() {
@@ -295,7 +297,7 @@ fn show_export_row(ui: &mut Ui, state: &mut BuilderState) {
             .as_ref()
             .map(|p| p.to_string())
             .unwrap_or_else(|| "(no folder picked)".to_string());
-        ui.colored_label(Color32::DARK_GRAY, dir_label);
+        ui.colored_label(palette::chrome_text_dim(), dir_label);
     });
     if state.briefing_panel.preview_pack.is_none() {
         ui_kit::placeholder(

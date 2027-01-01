@@ -17,7 +17,7 @@
 //! [`BuilderState`] side-tables and `BuilderState::recompute_economy` rewrites
 //! the live report.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::economy::{
     EconomyConfig, ResourceVector, StrategicOutput, StrategicPriority, SupplyRisk, TitheStatus,
@@ -113,7 +113,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Economy");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Tune what each world and system produces, find stranded worlds, and preview supply lines on the map.",
     );
     ui.separator();
@@ -222,7 +222,7 @@ fn resource_badge(key: &str, value: f32) -> RichText {
     } else if value <= -20.0 {
         palette::danger()
     } else {
-        Color32::GRAY
+        palette::chrome_text_dim()
     };
     RichText::new(label).color(colour).monospace()
 }
@@ -234,9 +234,9 @@ fn strategic_badge(key: &str, value: f32) -> RichText {
     } else if value >= 35.0 {
         palette::warning()
     } else if value > 0.0 {
-        Color32::GRAY
+        palette::chrome_text()
     } else {
-        Color32::DARK_GRAY
+        palette::chrome_text_dim()
     };
     RichText::new(label).color(colour).monospace()
 }
@@ -349,7 +349,7 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
             let badge = if pinned {
                 RichText::new("● Your values").color(palette::success())
             } else {
-                RichText::new("● Auto-derived").color(Color32::GRAY)
+                RichText::new("● Auto-derived").color(palette::chrome_text_dim())
             };
             ui.label(badge).on_hover_text(
                 "“Your values” means this world is pinned to the figures you set; otherwise they follow the economy settings.",
@@ -413,7 +413,7 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
             let badge = if pinned {
                 RichText::new("● Your values").color(palette::success())
             } else {
-                RichText::new("● Auto-derived").color(Color32::GRAY)
+                RichText::new("● Auto-derived").color(palette::chrome_text_dim())
             };
             ui.label(badge).on_hover_text(
                 "“Your values” means this world is pinned to the figures you set; otherwise they follow the economy settings.",
@@ -611,10 +611,10 @@ fn show_stranded_list(ui: &mut Ui, state: &mut BuilderState) {
     ui_kit::section(ui, &title, |ui| {
         ui.label(
             RichText::new("Worlds that can't meet their own needs. The map marks each one's system with a red ring.")
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
         if stranded.is_empty() {
-            ui.colored_label(Color32::DARK_GREEN, "None — every world is supplied.");
+            ui.colored_label(palette::success(), "None — every world is supplied.");
             return;
         }
         for w in &stranded {
@@ -747,7 +747,7 @@ fn show_heatmap_picker(ui: &mut Ui, state: &mut BuilderState) {
                 state.focus_entity(EntityRef::Tab(BuilderTab::Map));
             }
             ui.colored_label(
-                Color32::DARK_GRAY,
+                palette::chrome_text_dim(),
                 "A control overlay on the map takes precedence over this.",
             );
         });
@@ -879,7 +879,7 @@ fn show_world_type_rows(ui: &mut Ui, cfg: &mut EconomyConfig, changed: &mut bool
         |ui| {
             ui.label(
                 RichText::new("Per world type, how much it adds to or removes from each raw resource (schema: by_world_type).")
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             let mut remove: Option<String> = None;
             for (key, vec) in cfg.by_world_type.iter_mut() {
@@ -954,7 +954,7 @@ fn show_multiplier_rows(
     ))
     .id_salt(header_noun)
     .show(ui, |ui| {
-        ui.label(RichText::new(description).color(Color32::DARK_GRAY));
+        ui.label(RichText::new(description).color(palette::chrome_text_dim()));
         let mut remove: Option<String> = None;
         for (key, v) in map.iter_mut() {
             ui.horizontal(|ui| {

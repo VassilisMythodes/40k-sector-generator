@@ -718,9 +718,9 @@ pub(super) fn show_world_rename_dialog(ctx: &egui::Context, state: &mut BuilderS
         .map(|w| w.name.to_string())
         .unwrap_or_default();
     let mut text = pending.text.clone();
-    let (commit, close) = super::map::prompt_window(ctx, "Rename world", "Rename", |ui| {
+    let (commit, close) = super::map::prompt_window(ctx, "Rename world", "Rename", |ui, keys| {
         ui.label(format!("world: {} — current: {}", pending.world, before));
-        ui.text_edit_singleline(&mut text);
+        keys.first_field(&ui.text_edit_singleline(&mut text));
         !text.trim().is_empty() && text != before
     });
     if commit {

@@ -8,7 +8,7 @@
 //! warnings (§W6) are inline non-blocking heuristics. Claims chip-row (§W7)
 //! shows every entry in `world.claims` with quick deep-links to the faction.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::sector_model::WorldDto;
 use sectorforge_gui_core::card;
@@ -172,10 +172,10 @@ fn show_header(ui: &mut Ui, state: &mut BuilderState, sys_idx: usize, w_idx: usi
         ui.heading(name);
         ui.label(
             RichText::new(wid.to_string())
-                .color(Color32::GRAY)
+                .color(palette::chrome_text_dim())
                 .monospace(),
         );
-        ui.colored_label(Color32::DARK_GRAY, format!("in {sys_name}"));
+        ui.colored_label(palette::chrome_text_dim(), format!("in {sys_name}"));
         if sectorforge_gui_core::entity_link(ui, "open system", true).clicked() {
             state.focus_entity(EntityRef::System(sys_id));
         }

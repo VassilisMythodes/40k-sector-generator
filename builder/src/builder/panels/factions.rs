@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::faction_style::{
     faction_style_rgb, faction_style_rgb_with_overrides, parse_hex_rgb, rgb_to_hex, FactionBorder,
@@ -89,7 +89,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Factions");
     ui.label(
         RichText::new("Who lives in your sector — their look, behaviour, and where they appear.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
 
@@ -166,7 +166,7 @@ fn show_summary(ui: &mut Ui, state: &mut BuilderState) {
                 "· {} group(s) · {} sub-group(s)",
                 groups.top, groups.sub
             ))
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
         );
         if path_dirty {
             ui.colored_label(palette::warning(), "●  unsaved changes");
@@ -175,7 +175,7 @@ fn show_summary(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(
         RichText::new(format!("file: {path}"))
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
 
     ui.horizontal_wrapped(|ui| {
@@ -427,7 +427,9 @@ fn show_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
             // diffed once after the columns so the commit block is unchanged.
             ui.horizontal_wrapped(|ui| {
                 ui.heading(draft.name.clone());
-                ui.label(RichText::new(format!("id: {}", draft.id)).color(Color32::DARK_GRAY));
+                ui.label(
+                    RichText::new(format!("id: {}", draft.id)).color(palette::chrome_text_dim()),
+                );
             });
             show_style_preview(ui, &draft);
             ui.add_space(4.0);
@@ -627,7 +629,7 @@ fn hierarchy_grid(ui: &mut Ui, draft: &mut FactionDef, top_ids: &[String], sub_i
             draft.subfaction_name(),
             draft.name
         ))
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
 }
 
@@ -679,7 +681,11 @@ fn editable_combo(ui: &mut Ui, salt: &str, value: &mut String, presets: &[&str])
             }
         }
         ui.separator();
-        ui.label(RichText::new("custom…").small().color(Color32::DARK_GRAY));
+        ui.label(
+            RichText::new("custom…")
+                .small()
+                .color(palette::chrome_text_dim()),
+        );
         ui.add(
             egui::TextEdit::singleline(value)
                 .hint_text("non-preset value")
@@ -770,7 +776,7 @@ fn show_style_preview(ui: &mut Ui, draft: &FactionDef) {
                 rgb_to_hex(style.accent),
                 style.border
             ))
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
         );
     });
 }
@@ -825,7 +831,7 @@ fn style_overrides(ui: &mut Ui, draft: &mut FactionDef) {
         ui.label(
             RichText::new(format!("Type: {}", draft.kind))
                 .small()
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
     });
 }
@@ -1010,7 +1016,11 @@ fn id_combo(ui: &mut Ui, salt: &str, slot: &mut Option<FactionId>, options: &[St
                 }
             }
             ui.separator();
-            ui.label(RichText::new("custom…").small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new("custom…")
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
             let mut buf = current.clone().unwrap_or_default();
             let field = ui.add(
                 egui::TextEdit::singleline(&mut buf)

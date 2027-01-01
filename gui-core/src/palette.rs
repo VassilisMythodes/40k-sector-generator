@@ -104,8 +104,10 @@ pub fn chrome_text_dim() -> Color32 {
 // `LIGHT` — keyed on the preset's `dark` flag rather than per-preset: these
 // encode *meaning*, not brand, so a red error reads red under every dark preset,
 // and keeping them theme-independent guarantees the warning hue never coincides
-// with a preset's own accent (the D7 failure). `neutral` is deliberately absent —
-// the muted/"clean" state is [`chrome_text_dim`], already theme-aware.
+// with a preset's own accent (the D7 failure). A preset only makes them as much
+// lighter or darker as its panels need ([`readable_on`]). `neutral` is
+// deliberately absent — the muted/"clean" state is [`chrome_text_dim`], already
+// theme-aware.
 #[derive(Clone, Copy, Debug)]
 pub struct StatusColors {
     /// Clean / ok / pass — a measured green.
@@ -137,6 +139,48 @@ impl StatusColors {
 }
 
 static STATUS: std::sync::RwLock<StatusColors> = std::sync::RwLock::new(StatusColors::DARK);
+
+/// How well one colour can be read on the other, from 1 to 21 (WCAG). Text needs
+/// [`READABLE`].
+#[must_use]
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let light = |c: Color32| {
+        let c = egui::Rgba::from(c);
+        0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
+    };
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
+}
+
+/// The [`contrast`] below which text is hard to read.
+pub const READABLE: f32 = 4.5;
+
+/// `color`, moved towards white on dark `backgrounds` and towards black on light
+/// ones, as far as it takes to read it on all of them.
+#[must_use]
+pub fn readable_on(color: Color32, backgrounds: &[Color32]) -> Color32 {
+    let ink = ink_on(backgrounds, [Color32::WHITE, Color32::BLACK]);
+    (0..=20)
+        .map(|i| color.lerp_to_gamma(ink, i as f32 / 20.0))
+        .find(|&c| backgrounds.iter().all(|&b| contrast(c, b) >= READABLE))
+        .unwrap_or(ink)
+}
+
+/// The one of two `inks` that is easier to read where `backgrounds` make it hardest.
+#[must_use]
+pub fn ink_on(backgrounds: &[Color32], inks: [Color32; 2]) -> Color32 {
+    let worst = |ink| {
+        backgrounds
+            .iter()
+            .map(|&b| contrast(ink, b))
+            .fold(f32::MAX, f32::min)
+    };
+    if worst(inks[0]) >= worst(inks[1]) {
+        inks[0]
+    } else {
+        inks[1]
+    }
+}
 
 /// Install the active status-color set (called by [`crate::theme::Theme::apply`]).
 pub fn set_status(colors: StatusColors) {

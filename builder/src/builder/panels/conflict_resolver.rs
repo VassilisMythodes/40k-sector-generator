@@ -9,11 +9,13 @@
 //! The modal lives in [`crate::builder::ModalKind::ConflictResolver`].
 
 use crate::builder::{BuilderState, ModalKind};
+use sectorforge_gui_core::modal;
 
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let Some(ModalKind::ConflictResolver { rel_path }) = state.feedback.modal.clone() else {
         return false;
     };
+    let keys = modal::Keys::new(ui);
     ui.heading("External change detected");
     ui.label(format!(
         "The file `{rel_path}` changed on disk while you had unsaved edits."
@@ -35,7 +37,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
             }
             close = true;
         }
-        if ui.button("Keep in-memory edits").clicked() {
+        if keys.cancel(&ui.button("Keep in-memory edits")) {
             close = true;
         }
     });

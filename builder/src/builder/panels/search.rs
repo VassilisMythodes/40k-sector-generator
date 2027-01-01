@@ -17,6 +17,7 @@ use egui::{Color32, RichText};
 use sectorforge::search::{Constraint, SearchProgress, WishesFile};
 use sectorforge::worlds::WorldType;
 use sectorforge_gui_core::card;
+use sectorforge_gui_core::modal;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
@@ -480,6 +481,7 @@ fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
 
 /// The popup [`ModalKind::ApplySeed`](crate::builder::ModalKind::ApplySeed).
 pub fn show_applying(ui: &mut egui::Ui, state: &mut BuilderState, seed: &str, commit: bool) {
+    let keys = modal::Keys::new(ui);
     let ask = state.has_unsaved_changes() && !state.search.may_replace;
     if ask {
         ui.label(format!("The sector of seed “{seed}” will replace yours."));
@@ -490,7 +492,7 @@ pub fn show_applying(ui: &mut egui::Ui, state: &mut BuilderState, seed: &str, co
         ui.add(egui::ProgressBar::new(progress).show_percentage());
     }
     ui.horizontal(|ui| {
-        if ui.button("Cancel").clicked() {
+        if keys.cancel(&ui.button("Cancel")) {
             if let Some(job) = state.search.applying.take() {
                 job.cancel();
             }

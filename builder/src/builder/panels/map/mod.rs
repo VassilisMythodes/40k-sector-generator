@@ -7,7 +7,7 @@
 //! top of the shared widget rather than reimplemented here.
 //!
 //! Submodules:
-//! - [`cache`] — subsector + map-view cache rebuild on sector slice changes.
+//! - [`cache`] — subsector + map-view cache, rebuilt after the sector changed.
 //! - [`interactions`] — hex render dispatcher + tool routing (click/drag).
 //! - [`context_menu`] — §CTX1 right-click menu schemas + apply path.
 //! - [`dialogs`] — modal Place / Rename / Bulk-Rename / Region-Rename /
@@ -19,7 +19,7 @@ mod dialogs;
 mod interactions;
 mod theme;
 
-use crate::builder::state::{EntityRef, MapTool};
+use crate::builder::state::{BuilderTab, EntityRef, MapTool};
 use crate::builder::BuilderState;
 
 use sectorforge_gui_core::{
@@ -27,8 +27,9 @@ use sectorforge_gui_core::{
     ui_kit::{self, labeled},
 };
 
+pub(super) use cache::refresh_map_cache;
 pub(super) use context_menu::menu_anchor_pivot;
-pub(super) use dialogs::prompt_window;
+pub(super) use dialogs::{prompt_is_open, prompt_window};
 
 pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Map");
@@ -59,6 +60,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         .show_inside(ui, |ui| show_map_inspector(ui, state));
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
+        if state.sector.systems.is_empty() {
+            show_empty_hint(ui, state);
+        }
         egui::ScrollArea::both().show(ui, |ui| {
             interactions::show_hex_map(ui, state);
         });
@@ -75,6 +79,23 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     dialogs::show_bulk_rename_dialog(ui.ctx(), state);
     dialogs::show_region_rename_dialog(ui.ctx(), state);
     dialogs::show_collision_dialog(ui.ctx(), state);
+}
+
+/// Says what to do next on a map without systems. Only world data can be turned
+/// into systems; without it the way is a new or another project.
+fn show_empty_hint(ui: &mut egui::Ui, state: &mut BuilderState) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            "There are no systems on this map yet. Generate them in the tab PROJECT, \
+             or place one with ADD SYSTEM.",
+        );
+        if ui.button("Go to PROJECT").clicked() {
+            if state.data_catalogs.worlds.is_some() {
+                ui_kit::open_section(ui.ctx(), &["proj_generation", "gen_live_preview"]);
+            }
+            state.focus_entity(EntityRef::Tab(BuilderTab::Project));
+        }
+    });
 }
 
 /// §COLUMNS — left rail holding every MAP editor control. Scrolls vertically so
@@ -106,7 +127,7 @@ fn show_tool_rail(ui: &mut egui::Ui, state: &mut BuilderState) {
             // tell why their next click on the map will be consumed.
             if let Some(anchor) = state.map_view.partial_regen_anchor {
                 ui.colored_label(
-                    egui::Color32::from_rgb(120, 200, 240),
+                    palette::info(),
                     format!(
                         "Regenerate region: pick the opposite corner (from {}, {}).",
                         anchor.q, anchor.r
@@ -190,6 +211,8 @@ fn show_map_inspector(ui: &mut egui::Ui, state: &mut BuilderState) {
     egui::ScrollArea::vertical()
         .auto_shrink([false; 2])
         .show(ui, |ui| {
+            // Otherwise a long value makes the rail wider, at the cost of the map.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             let multi = state.selection.systems.len();
             let Some(sys_id) = state.selection.system_id.clone() else {
                 ui_kit::placeholder(ui, "Click a system on the map to inspect it here.");
@@ -384,7 +407,6 @@ fn show_map_inspector(ui: &mut egui::Ui, state: &mut BuilderState) {
 
 #[cfg(test)]
 mod tests {
-    use super::cache::refresh_map_cache;
     use super::context_menu::{
         apply_sector_menu_action, menu_anchor_pivot, resolve_sector_context,
         sector_menu_action_label, sector_menu_target_is_stale, OpenInTarget, SectorMenuAction,
@@ -392,6 +414,7 @@ mod tests {
     use super::interactions::{
         apply_partial_regen_anchor_click, apply_rect_select, handle_click, handle_drag_drop,
     };
+    use super::refresh_map_cache;
     use crate::builder::command::BuilderCommand;
     use crate::builder::state::{
         BuilderTab, MapTool, PendingCollision, SectorContextMenu, SectorMenuTarget,
@@ -1343,26 +1366,66 @@ mod tests {
         assert_eq!(pending.text, "Region reg-x");
     }
 
+    /// What the cache holds for the system and the region hex of the test below.
+    fn cached(state: &mut BuilderState, id: &SystemId) -> (String, RegionConditionKind) {
+        refresh_map_cache(state);
+        let lookup = &state.map_view.cache.as_ref().unwrap().lookup;
+        let label = lookup.system_label(id).unwrap().to_string();
+        (label, lookup.hex_region[&(3, 4)].1)
+    }
+
     #[test]
-    fn map_cache_stable_across_idempotent_calls() {
+    fn map_cache_follows_every_edit_undo_and_redo() {
+        let mut state = blank(8, 8);
+        let id = state
+            .sector
+            .add_system(HexCoord { q: 1, r: 1 }, "Old")
+            .unwrap();
+        add_region(&mut state, "reg", HexCoord { q: 3, r: 4 });
+        let before = cached(&mut state, &id);
+
+        state
+            .run(BuilderCommand::RenameSystem {
+                id: id.clone(),
+                from: "Old".into(),
+                to: "New".into(),
+            })
+            .unwrap();
+        state
+            .update_region("reg", |r| r.kind = RegionConditionKind::Blackout)
+            .unwrap();
+        let after = cached(&mut state, &id);
+        assert_eq!(after, ("NEW".into(), RegionConditionKind::Blackout));
+
+        state.undo().unwrap();
+        state.undo().unwrap();
+        assert_eq!(cached(&mut state, &id), before);
+        state.redo().unwrap();
+        state.redo().unwrap();
+        assert_eq!(cached(&mut state, &id), after);
+    }
+
+    /// Nothing on these tabs may touch the sector in every picture, as the
+    /// clustering would then run for every picture as well.
+    #[test]
+    fn map_and_subsectors_keep_their_cache_between_edits() {
         let mut state = blank(8, 8);
         state
             .sector
             .add_system(HexCoord { q: 1, r: 1 }, "A")
             .unwrap();
-        refresh_map_cache(&mut state);
-        let digest = state
-            .map_view
-            .cache
-            .as_ref()
-            .map(|c| c.digest.clone())
-            .unwrap();
-        refresh_map_cache(&mut state);
-        assert_eq!(
-            digest,
-            state.map_view.cache.as_ref().unwrap().digest,
-            "digest unchanged when sector slice unchanged"
-        );
+        let ctx = egui::Context::default();
+        let mut made = Vec::new();
+        for tab in [BuilderTab::Subsectors, BuilderTab::Map, BuilderTab::Map] {
+            state.active_tab = tab;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    crate::builder::panels::nav::show_active_panel(ui, &mut state);
+                });
+            });
+            made.push(state.map_view.cache.as_ref().unwrap().subsectors.as_ptr());
+        }
+        assert!(made.iter().all(|first| *first == made[0]));
     }
 
     // ── §CTX1 Phase 7 polish tests ────────────────────────────────────────

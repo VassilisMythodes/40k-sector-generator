@@ -7,6 +7,7 @@ use egui::{Event, Pos2, Rect};
 use sectorforge::config::OutputFormat;
 use sectorforge::random_sector::{build_random_config, SectorSize};
 use sectorforge::search::{CandidateReport, SearchOutcome, WishesFile};
+use sectorforge::sector_model::GeneratedSector;
 use sectorforge_gui_core::{fonts, theme::Theme};
 
 use super::nav::show_active_panel;
@@ -110,6 +111,8 @@ fn seen(texts: &[(String, Rect)], start: &str) -> bool {
 fn example(tab: BuilderTab) -> BuilderState {
     let dir = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/m42_project");
     let mut state = crate::builder::open_project(&dir).unwrap();
+    // The folder holds a sector only where somebody has generated it.
+    state.sector = GeneratedSector::empty("example", "Example", "seed", 24, 24).into();
     state.active_tab = tab;
     state
 }

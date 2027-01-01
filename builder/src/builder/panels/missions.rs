@@ -29,7 +29,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::missions::{
@@ -77,7 +77,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Missions");
     ui.label(
         RichText::new("Jobs the players can take on — auto-suggested from the sector, plus any you write by hand.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.separator();
 
@@ -124,7 +124,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     ],
                     |ui, path| {
                         if path.is_none() {
-                            ui.colored_label(Color32::DARK_GRAY, "not saved yet")
+                            ui.colored_label(palette::chrome_text_dim(), "not saved yet")
                                 .on_hover_text(format!(
                                     "Will be written to {DEFAULT_MISSIONS_PATH}."
                                 ));
@@ -377,7 +377,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                     state.focus_entity(EntityRef::Faction(f.clone()));
                 }
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             }
         },
     );
@@ -391,7 +391,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                     state.focus_entity(EntityRef::Faction(f.clone()));
                 }
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             }
         },
     );
@@ -420,7 +420,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                     focus_primary_location(state, &sec_clone, &route_ids);
                 }
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             }
         },
     );
@@ -430,7 +430,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
         "Travel routes this mission touches (schema: route_ids). Click one to jump to it.",
         |ui| {
             if mission.route_ids.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
                 ui.horizontal_wrapped(|ui| {
                     for rid in &mission.route_ids {
@@ -459,7 +459,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                 if let Some(c) = &mission.hidden_complication {
                     ui.label(RichText::new(c.clone()).color(palette::warning()));
                 } else {
-                    ui.colored_label(Color32::DARK_GRAY, "—");
+                    ui.colored_label(palette::chrome_text_dim(), "—");
                 }
             },
         );
@@ -543,7 +543,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             changed = true;
         }
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Hand-written missions are added on top of the suggestions and are never overwritten.",
         );
     });

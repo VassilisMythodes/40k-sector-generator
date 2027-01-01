@@ -16,16 +16,21 @@
 //!
 //! Errors land in [`crate::builder::ModalKind::Message`] alongside the rest of
 //! the builder's transient diagnostics.
+//!
+//! [`save_everything`] is what `Ctrl-S` and the command palette do.
 
 use sectorforge_gui_core::dialogs;
 
 use crate::builder::project_io::{save_project, save_project_as};
 use crate::builder::{BuilderState, ModalKind};
 
+use super::files;
+
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     let save_enabled = state.project_path.is_some();
     if ui
         .add_enabled(save_enabled, egui::Button::new("Save"))
+        .on_hover_text("Save the project in its folder (Ctrl+S)")
         .clicked()
     {
         if let Err(e) = save_project(state) {
@@ -33,11 +38,27 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         }
     }
     if ui.button("Save as…").clicked() {
-        let name = state.config.project.id.clone();
-        if let Some(path) = dialogs::save_folder("Save project to folder", &name) {
-            if let Err(e) = save_project_as(state, &path) {
-                state.feedback.modal = Some(ModalKind::Message(format!("Save-as failed: {e}")));
-            }
+        save_as(state);
+    }
+}
+
+fn save_as(state: &mut BuilderState) {
+    let name = state.config.project.id.clone();
+    if let Some(path) = dialogs::save_folder("Save project to folder", &name) {
+        if let Err(e) = save_project_as(state, &path) {
+            state.feedback.modal = Some(ModalKind::Message(format!("Save-as failed: {e}")));
         }
+    }
+}
+
+/// Saves the project and the files that are open as text. A project that has no
+/// folder yet is asked for one.
+pub fn save_everything(state: &mut BuilderState) {
+    // The last edit of a table may still wait for the next one.
+    let settled = state.flush_catalog_session().map_err(|e| e.to_string());
+    if state.project_path.is_none() {
+        save_as(state);
+    } else if let Err(e) = settled.and_then(|()| files::save_all(state)) {
+        state.feedback.modal = Some(ModalKind::Message(format!("Save failed: {e}")));
     }
 }

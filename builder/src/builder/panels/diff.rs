@@ -8,7 +8,7 @@
 //! `min_faction_delta` filters. §DF5 writes `diff.md` + `diff.json`.
 
 use camino::Utf8PathBuf;
-use egui::{Color32, RichText};
+use egui::RichText;
 
 use sectorforge::diff::SectorDiff;
 use sectorforge::sector_model::GeneratedSector;
@@ -24,7 +24,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Diff");
     ui.label(
         RichText::new("Compare two sectors, or simulate conflict and see what changed.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.separator();
 
@@ -122,7 +122,7 @@ fn slot_picker(
 
         match *kind {
             SlotKind::Current => {
-                ui.colored_label(Color32::DARK_GRAY, "the sector you're editing now");
+                ui.colored_label(palette::chrome_text_dim(), "the sector you're editing now");
             }
             SlotKind::Snapshot => {
                 if snap_names.is_empty() {
@@ -166,7 +166,7 @@ fn slot_picker(
                 match file.as_ref() {
                     Some(f) => {
                         ui.colored_label(
-                            Color32::DARK_GRAY,
+                            palette::chrome_text_dim(),
                             format!("{} (seed {})", f.path, f.sector.seed),
                         );
                     }
@@ -204,12 +204,12 @@ fn show_tick_inputs(ui: &mut egui::Ui, state: &mut BuilderState) {
         |ui| {
             ui.add(egui::DragValue::new(&mut state.diff.ticks).range(1..=1000));
             ui.label(
-                RichText::new("turns to advance, then compare").color(Color32::DARK_GRAY),
+                RichText::new("turns to advance, then compare").color(palette::chrome_text_dim()),
             );
         },
     );
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Runs the same conflict simulation as the rest of the app — nothing is changed permanently.",
     );
 }
@@ -299,7 +299,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
     });
     match state.diff.export_dir.as_ref() {
         Some(p) => {
-            ui.colored_label(Color32::DARK_GRAY, format!("Saves to: {p}"));
+            ui.colored_label(palette::chrome_text_dim(), format!("Saves to: {p}"));
         }
         None => ui_kit::placeholder(ui, "no export folder chosen yet"),
     }

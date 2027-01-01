@@ -20,7 +20,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Color32, RichText};
+use egui::RichText;
 
 use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::invariants::{InvariantReport, InvariantViolation};
@@ -61,7 +61,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Invariants");
     ui.label(
         RichText::new("Automatic structural checks on the generated sector — anything broken shows up here, with a one-click jump to the culprit.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.separator();
 

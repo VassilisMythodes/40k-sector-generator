@@ -118,8 +118,8 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             {
                 state.feedback.modal = Some(ModalKind::GenerateRandom {
                     size: "medium".to_string(),
-                    custom_w: 10,
-                    custom_h: 12,
+                    custom_w: 16,
+                    custom_h: 16,
                     seed: String::new(),
                     baseline: "_full".to_string(),
                 });
@@ -205,6 +205,8 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
 /// writes happen here (editing stays in the wizard + Generation section).
 fn show_metadata(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui_kit::section(ui, "Details", |ui| {
+        // A long title or description goes on in the next line, not over the right column.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         let proj = &state.config.project;
         labeled(
             ui,
@@ -334,7 +336,7 @@ fn show_snapshots(ui: &mut egui::Ui, state: &mut BuilderState) {
     let mut revert_to: Option<String> = None;
     let mut delete: Option<String> = None;
     for n in &names {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(format!("• {n}"));
             if ui
                 .small_button("↩ revert")

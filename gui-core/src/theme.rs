@@ -34,7 +34,7 @@ pub enum Theme {
     Slate,
     /// Muted arctic blue-greys with a frost-cyan accent (the Nord palette).
     Nord,
-    /// Schoonover's low-contrast teal base with a blue accent (Solarized Dark).
+    /// Schoonover's teal base with a blue accent (Solarized Dark).
     Solarized,
     /// Near-monochrome grey chrome with a lone teal accent.
     Graphite,
@@ -85,10 +85,17 @@ impl Theme {
         // §SPRUCE D7: push the semantic status colors (success/warning/danger/info)
         // the panels read for validation, health, "unsaved", and badge chrome.
         // Keyed on dark vs light only — they encode meaning, not preset brand.
-        palette::set_status(if p.dark {
+        let status = if p.dark {
             palette::StatusColors::DARK
         } else {
             palette::StatusColors::LIGHT
+        };
+        let readable = |c| palette::readable_on(c, &[p.window, p.panel, p.faint]);
+        palette::set_status(palette::StatusColors {
+            success: readable(status.success),
+            warning: readable(status.warning),
+            danger: readable(status.danger),
+            info: readable(status.info),
         });
         let mut style = Style {
             visuals: build_visuals(&p),
@@ -128,7 +135,7 @@ impl Theme {
                 hover: rgb(45, 45, 60),
                 active: rgb(60, 60, 80),
                 accent: rgb(86, 150, 214),
-                sel: rgb(60, 120, 180),
+                sel: rgb(44, 92, 142),
                 text: rgb(228, 230, 238),
                 text_weak: rgb(146, 150, 165),
                 border: rgb(52, 54, 66),
@@ -162,7 +169,7 @@ impl Theme {
                 accent: rgb(90, 156, 255),
                 sel: rgb(46, 80, 130),
                 text: rgb(216, 220, 227),
-                text_weak: rgb(140, 148, 160),
+                text_weak: rgb(150, 158, 170),
                 border: rgb(58, 64, 75),
             },
             // Nord: Polar Night greys (nord0..nord3) under Snow Storm text
@@ -179,11 +186,12 @@ impl Theme {
                 accent: rgb(136, 192, 208),
                 sel: rgb(67, 97, 133),
                 text: rgb(236, 239, 244),
-                text_weak: rgb(146, 158, 178),
+                text_weak: rgb(184, 193, 208),
                 border: rgb(76, 86, 106),
             },
-            // Solarized Dark: base03 backdrop, base02 panels, base1 text — the
-            // canonical low-contrast teal with a measured blue accent.
+            // Solarized Dark: base03 backdrop, base02 panels and the canonical
+            // teal, with text and accent lighter than in the original, whose
+            // greys are too close to the panels to read.
             Theme::Solarized => Pal {
                 dark: true,
                 window: rgb(0, 43, 54),
@@ -191,12 +199,12 @@ impl Theme {
                 faint: rgb(13, 62, 74),
                 extreme: rgb(0, 33, 42),
                 weak: rgb(20, 68, 80),
-                hover: rgb(33, 86, 98),
-                active: rgb(48, 104, 116),
-                accent: rgb(38, 139, 210),
+                hover: rgb(27, 78, 90),
+                active: rgb(33, 86, 98),
+                accent: rgb(84, 164, 222),
                 sel: rgb(18, 74, 108),
-                text: rgb(147, 161, 161),
-                text_weak: rgb(88, 110, 117),
+                text: rgb(190, 201, 199),
+                text_weak: rgb(151, 165, 165),
                 border: rgb(20, 68, 80),
             },
             // Graphite: near-colorless grey chrome so the map is the only color
@@ -213,7 +221,7 @@ impl Theme {
                 accent: rgb(77, 182, 172),
                 sel: rgb(45, 72, 69),
                 text: rgb(224, 224, 224),
-                text_weak: rgb(140, 140, 140),
+                text_weak: rgb(148, 148, 148),
                 border: rgb(58, 58, 58),
             },
             // Parchment app backdrop, near-white cards, crimson ink accent.
@@ -416,26 +424,41 @@ mod tests {
                 theme.label()
             );
 
-            // §SPRUCE D7: the semantic status set flips with dark/light, and the
-            // warning hue never matches the preset's accent.
-            let want = if theme == Theme::Light {
-                palette::StatusColors::LIGHT
-            } else {
-                palette::StatusColors::DARK
-            };
-            assert_eq!(
-                palette::warning(),
-                want.warning,
-                "{}: warning",
-                theme.label()
-            );
-            assert_eq!(palette::danger(), want.danger, "{}: danger", theme.label());
+            // §SPRUCE D7: the warning hue never matches the preset's accent.
             assert_ne!(
                 palette::warning(),
                 p.accent,
                 "{}: warning must differ from accent (D7)",
                 theme.label()
             );
+        }
+    }
+
+    #[test]
+    fn every_text_can_be_read_in_every_theme() {
+        let _guard = CHROME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = egui::Context::default();
+        for theme in Theme::ALL {
+            theme.apply(&ctx);
+            let p = theme.palette();
+            let page = [p.window, p.panel, p.faint];
+            let buttons = [p.extreme, p.weak, p.hover, p.active, p.sel];
+            let status = palette::status();
+            for (what, color, backgrounds) in [
+                ("text", p.text, &page[..]),
+                ("text on a button", p.text, &buttons[..]),
+                ("grey text", p.text_weak, &page[..]),
+                ("accent", p.accent, &page[..2]),
+                ("success", status.success, &page[..]),
+                ("warning", status.warning, &page[..]),
+                ("danger", status.danger, &page[..]),
+                ("info", status.info, &page[..]),
+            ] {
+                for &b in backgrounds {
+                    let c = palette::contrast(color, b);
+                    assert!(c >= palette::READABLE, "{theme:?}: {what} on {b:?}: {c:.1}");
+                }
+            }
         }
     }
 

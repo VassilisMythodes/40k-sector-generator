@@ -1,9 +1,7 @@
 //! Validation panel (§V1). Renders the pre-generation
 //! [`sectorforge::validation::ValidationReport`] as a file-anchored tree:
 //! errors first, warnings under their own collapsing header, and a footer
-//! workbook-stats line. Each leaf is a button that updates
-//! [`crate::builder::BuilderState::selected_file`] so the §P4 project tree
-//! and (Phase E) TOML editor can route the user to the offending row.
+//! workbook-stats line.
 //!
 //! Each row leads with the human-readable `message`; the diagnostic rule code
 //! (e.g. `GEN_SECTOR_NOT_SQUARE`) is the real identifier, so it rides along as a
@@ -12,27 +10,28 @@
 //!
 //! §COLUMNS — master-detail: the file-grouped error/rule list lives in a
 //! persistent left rail (`SidePanel::left("validation_list")`); the selected
-//! issue's detail, the focus deep-link, "Re-validate now", and the Strict
-//! toggle live in the filling right `CentralPanel`. The header summary stays
+//! issue's detail and the button that opens its file live in the filling right
+//! `CentralPanel`. "Re-validate", the Strict toggle and the summary stay
 //! full-width on top. Which issue is "selected" is pure view state — keyed in
 //! `ui.data_mut` temp (no model state, no command bus); the right pane re-finds
 //! the matching issue from the report each frame.
 //!
 //! The panel does not mutate the sector — it only reads
 //! [`crate::builder::BuilderState::validation_report`] and writes the file
-//! selection. A "Re-validate now" button forces an immediate
-//! [`crate::builder::BuilderState::revalidate_now`] flush for users who would
-//! rather not wait out the debounce.
+//! selection. The "Re-validate" button forces an immediate
+//! [`crate::builder::BuilderState::revalidate_now`] flush for the first check, and
+//! for users who would rather not wait out the debounce.
 
 use std::collections::BTreeMap;
 
 use camino::Utf8PathBuf;
-use egui::{Color32, RichText};
+use egui::RichText;
 use sectorforge::validation::{Severity, ValidationIssue, ValidationReport};
 use sectorforge_gui_core::card;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit;
 
+use crate::builder::state::{BuilderTab, EntityRef};
 use crate::builder::BuilderState;
 
 /// §COLUMNS — view-state key identifying the focused issue. Stored in
@@ -46,15 +45,19 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         RichText::new(
             "Problems found in your config before generating — fix these for a clean run.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.separator();
+    show_controls(ui, state);
 
     let Some(report) = state.validation_report.clone() else {
-        ui_kit::placeholder(
-            ui,
-            "No checks run yet. Hit Re-validate, or edit any input to kick one off.",
-        );
+        let why = if state.feedback.last_validation_skip_reason.is_some() {
+            "The checks need the world data of a project. Open a project first, or make one, \
+             in the tab PROJECT."
+        } else {
+            "No checks run yet. Press Re-validate. After a change they run by themselves."
+        };
+        ui_kit::placeholder(ui, why);
         return;
     };
 
@@ -62,13 +65,12 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     render_summary(ui, &report, state.validation_strict);
     ui.separator();
 
-    // §COLUMNS — master-detail. Two separate statements so the first &mut state
-    // borrow (the list) ends before the second (the detail).
+    // §COLUMNS — master-detail.
     egui::SidePanel::left("validation_list")
         .resizable(true)
         .default_width(320.0)
         .width_range(220.0..=520.0)
-        .show_inside(ui, |ui| show_issue_list(ui, state, &report));
+        .show_inside(ui, |ui| show_issue_list(ui, &report));
 
     egui::CentralPanel::default().show_inside(ui, |ui| show_issue_detail(ui, state, &report));
 }
@@ -95,7 +97,26 @@ fn set_selected_key(ui: &egui::Ui, key: String) {
     ui.data_mut(|d| d.insert_temp(egui::Id::new(SELECTED_KEY_ID), key));
 }
 
-// ── header summary (full width) ─────────────────────────────────────────────
+// ── header: controls and summary (full width) ───────────────────────────────
+
+fn show_controls(ui: &mut egui::Ui, state: &mut BuilderState) {
+    ui.horizontal(|ui| {
+        if ui
+            .button("🔄  Re-validate")
+            .on_hover_text("Re-run the checks now instead of waiting for the auto-refresh")
+            .clicked()
+        {
+            state.revalidate_now();
+        }
+        // §V4 — strict toggle: promote warnings to errors for the health pip
+        // and the §V6 pre-export gate (parity with `generate --strict`).
+        ui.checkbox(&mut state.validation_strict, "Strict")
+            .on_hover_text(
+                "Treat warnings as errors for the health pip and the pre-export gate \
+                 (schema: strict). Mirrors `sectorforge generate --strict`.",
+            );
+    });
+}
 
 fn render_summary(ui: &mut egui::Ui, report: &ValidationReport, strict: bool) {
     // §V4: under strict mode, warnings fail the report just like errors.
@@ -117,7 +138,7 @@ fn render_summary(ui: &mut egui::Ui, report: &ValidationReport, strict: bool) {
                 report.errors.len(),
                 report.warnings.len()
             ))
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
         );
         if strict {
             ui.colored_label(palette::warning(), "· strict: warnings count as errors");
@@ -127,7 +148,7 @@ fn render_summary(ui: &mut egui::Ui, report: &ValidationReport, strict: bool) {
 
 // ── issue list (left rail) ──────────────────────────────────────────────────
 
-fn show_issue_list(ui: &mut egui::Ui, state: &mut BuilderState, report: &ValidationReport) {
+fn show_issue_list(ui: &mut egui::Ui, report: &ValidationReport) {
     egui::ScrollArea::vertical()
         .auto_shrink([false; 2])
         .show(ui, |ui| {
@@ -136,7 +157,6 @@ fn show_issue_list(ui: &mut egui::Ui, state: &mut BuilderState, report: &Validat
             } else {
                 render_group(
                     ui,
-                    state,
                     "Errors",
                     &report.errors,
                     Severity::Error,
@@ -144,7 +164,6 @@ fn show_issue_list(ui: &mut egui::Ui, state: &mut BuilderState, report: &Validat
                 );
                 render_group(
                     ui,
-                    state,
                     "Warnings",
                     &report.warnings,
                     Severity::Warning,
@@ -156,7 +175,6 @@ fn show_issue_list(ui: &mut egui::Ui, state: &mut BuilderState, report: &Validat
 
 fn render_group(
     ui: &mut egui::Ui,
-    state: &mut BuilderState,
     title: &str,
     issues: &[ValidationIssue],
     severity: Severity,
@@ -180,7 +198,7 @@ fn render_group(
                     false,
                     |ui| {
                         for issue in &group {
-                            issue_row(ui, state, issue, colour);
+                            issue_row(ui, issue, colour);
                         }
                     },
                 );
@@ -189,65 +207,39 @@ fn render_group(
     );
 }
 
-fn issue_row(
-    ui: &mut egui::Ui,
-    state: &mut BuilderState,
-    issue: &ValidationIssue,
-    colour: egui::Color32,
-) {
+fn issue_row(ui: &mut egui::Ui, issue: &ValidationIssue, colour: egui::Color32) {
     let key = issue_key(issue);
     let is_selected = selected_key(ui).as_deref() == Some(key.as_str());
     // §BEAUTY: animated selectable plate. The severity dot keeps its
     // meaning-carrying colour; the headline is the human message with the
-    // file anchor prefixed when present; the diagnostic rule code rides
-    // along after as a dim secondary token (real identifier, but not the thing
-    // a reader scans for).
+    // file anchor behind it when present; the diagnostic rule code stands below
+    // as a dim secondary token (real identifier, but not the thing a reader
+    // scans for).
     let label = match &issue.path {
         Some(p) => format!("{} ({p})", issue.message),
         None => issue.message.clone(),
     };
     let (resp, _) = card::selectable_plate(ui, ("vrow", &key), is_selected, |ui| {
         ui.label(RichText::new("●").color(colour));
-        ui.label(RichText::new(label));
-        ui.label(
-            RichText::new(&issue.code)
-                .small()
-                .color(palette::chrome_text_dim()),
-        );
+        // Below each other, because only there a long message goes on in the next line.
+        ui.vertical(|ui| {
+            ui.label(label);
+            ui.label(
+                RichText::new(&issue.code)
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
+        });
     });
-    // Selecting a row pins the issue into the right detail pane and also routes
-    // the §P4 project tree to the offending .toml (existing jump).
-    if resp
-        .on_hover_text(format!("Rule {} — click to inspect and jump", issue.code))
-        .clicked()
-    {
-        set_selected_key(ui, key.clone());
-        jump_to(state, issue);
+    // Selecting a row pins the issue into the right detail pane.
+    if resp.on_hover_text("Click for the details").clicked() {
+        set_selected_key(ui, key);
     }
 }
 
 // ── issue detail (right pane) ───────────────────────────────────────────────
 
 fn show_issue_detail(ui: &mut egui::Ui, state: &mut BuilderState, report: &ValidationReport) {
-    // Right-pane controls: re-validate + strict toggle live here now.
-    ui.horizontal(|ui| {
-        if ui
-            .button("🔄  Re-validate")
-            .on_hover_text("Re-run the checks now instead of waiting for the auto-refresh")
-            .clicked()
-        {
-            state.revalidate_now();
-        }
-        // §V4 — strict toggle: promote warnings to errors for the health pip
-        // and the §V6 pre-export gate (parity with `generate --strict`).
-        ui.checkbox(&mut state.validation_strict, "Strict")
-            .on_hover_text(
-                "Treat warnings as errors for the health pip and the pre-export gate \
-                 (schema: strict). Mirrors `sectorforge generate --strict`.",
-            );
-    });
-    ui.separator();
-
     let selected = selected_key(ui);
     let issue = selected.as_deref().and_then(|key| {
         report
@@ -277,7 +269,7 @@ fn render_detail_card(ui: &mut egui::Ui, state: &mut BuilderState, issue: &Valid
     let (colour, sev_label) = match issue.severity {
         Severity::Error => (palette::danger(), "Error"),
         Severity::Warning => (palette::warning(), "Warning"),
-        _ => (Color32::GRAY, "Info"),
+        _ => (palette::info(), "Info"),
     };
     // The visible section title reads as the severity; the diagnostic code is
     // surfaced as a dim secondary token inside, not used as the headline.
@@ -300,8 +292,7 @@ fn render_detail_card(ui: &mut egui::Ui, state: &mut BuilderState, issue: &Valid
                 ui_kit::kv(ui, "Location", path);
             }
 
-            // Focus deep-link: jump the §P4 project tree / TOML editor to the
-            // offending file.
+            // The offending file, as text in PROJECT.
             if let Some(rel) = issue
                 .path
                 .as_deref()
@@ -310,23 +301,16 @@ fn render_detail_card(ui: &mut egui::Ui, state: &mut BuilderState, issue: &Valid
                 ui.add_space(8.0);
                 if ui
                     .button(format!("▸  Open {rel}"))
-                    .on_hover_text("Jump the project tree / TOML editor to this file")
+                    .on_hover_text("Show this file as text in the tab PROJECT, under Files")
                     .clicked()
                 {
                     state.selected_file = Some(Utf8PathBuf::from(rel));
+                    ui_kit::open_section(ui.ctx(), &["proj_files"]);
+                    state.focus_entity(EntityRef::Tab(BuilderTab::Project));
                 }
             }
         });
     });
-}
-
-fn jump_to(state: &mut BuilderState, issue: &ValidationIssue) {
-    let Some(anchor) = issue.path.as_deref() else {
-        return;
-    };
-    if let Some(rel) = config_file_for(state, anchor) {
-        state.selected_file = Some(Utf8PathBuf::from(rel));
-    }
 }
 
 /// Map a validation issue path like `factions[3].preferred_world_types` to the
@@ -340,7 +324,7 @@ fn config_file_for(state: &BuilderState, anchor: &str) -> Option<String> {
         "routes" => inputs.route_rules.clone(),
         "relations" => inputs.relations.clone(),
         "regions" => inputs.regions.clone(),
-        "economy" => inputs.economy.clone(),
+        "economy" | "resources" => inputs.economy.clone(),
         "history" => inputs.history.clone(),
         "names" | "system_names" | "world_names" => inputs
             .system_names
@@ -383,14 +367,14 @@ fn render_workbook(ui: &mut egui::Ui, report: &ValidationReport) {
         ui_kit::kv(ui, "Excluded rows", &w.excluded_row_count.to_string());
         if !w.exclusion_reasons.is_empty() {
             ui.add_space(4.0);
-            ui.label(RichText::new("Excluded because:").color(Color32::DARK_GRAY));
+            ui.label(RichText::new("Excluded because:").color(palette::chrome_text_dim()));
             for (k, v) in &w.exclusion_reasons {
                 ui.label(format!("  {k}: {v}"));
             }
         }
         if !w.key_table_counts.is_empty() {
             ui.add_space(4.0);
-            ui.label(RichText::new("Lookup tables:").color(Color32::DARK_GRAY));
+            ui.label(RichText::new("Lookup tables:").color(palette::chrome_text_dim()));
             for (k, v) in &w.key_table_counts {
                 ui.label(format!("  {k}: {v}"));
             }

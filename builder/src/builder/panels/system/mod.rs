@@ -9,7 +9,7 @@
 //! assets §31, conflict §28, intel §29, archetype §30) are shown read-only
 //! with deep-link buttons.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::sector_model::{SystemKind, SystemState};
 use sectorforge_gui_core::{
@@ -106,7 +106,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         RichText::new(
             "Inspect and edit one system — its star, worlds, factions, and storyline markers.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
 

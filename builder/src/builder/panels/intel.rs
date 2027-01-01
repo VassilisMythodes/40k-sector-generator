@@ -19,7 +19,7 @@
 //! [`sectorforge::sector_model::GeneratedWorld::intel`] field. Per-observer
 //! views live under `intel.by_observer`, keyed by `FactionId.as_str()`.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::FactionId;
 use sectorforge::intel::{
@@ -198,10 +198,10 @@ fn show_baseline_row(ui: &mut Ui, state: &mut BuilderState) {
                 format!("Viewing as: {obs}"),
             );
         } else {
-            ui.colored_label(Color32::DARK_GRAY, "Viewing as: everyone (omniscient)");
+            ui.colored_label(palette::chrome_text_dim(), "Viewing as: everyone (omniscient)");
         }
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             format!("Hide below confidence: {}", state.history_panel.intel_player_min_confidence),
         );
     });
