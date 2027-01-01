@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 
 use sectorforge::sector_model::{RouteStability, RouteType};
 use sectorforge::segmentum::{
-    FactionMode, Segmentum, SegmentumConfig, SegmentumFile, SegmentumProgress, StitchConfig,
+    FactionMode, InterSectorLink, Segmentum, SegmentumConfig, SegmentumFile, SegmentumProgress,
+    StitchConfig,
 };
 use sectorforge::{ExportProgress, Stage};
 use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
@@ -105,6 +106,8 @@ impl Default for NewLinkDraft {
 pub struct SegmentumState {
     /// §SG1 editable config. `None` until the user creates / loads one.
     pub file: Option<SegmentumFile>,
+    /// `file` as it was created, opened or saved.
+    pub saved_file: Option<SegmentumFile>,
     /// On-disk path of the edited `segmentum.toml`. Used for Save and as the
     /// base dir for resolving relative child project paths. `None` until the
     /// document is first saved to or was loaded from disk.
@@ -118,6 +121,8 @@ pub struct SegmentumState {
     /// §SG3 / §SG5 most recently composed segmentum (super-manifest + links).
     /// `None` until a compose finishes or a `segmentum.json` is loaded.
     pub composed: Option<Segmentum>,
+    /// The links of `composed` as they were composed, opened or exported.
+    pub saved_links: Vec<InterSectorLink>,
     /// The folder with the sectors of `composed`. Its `segmentum.json` belongs there too.
     pub composed_dir: Option<Utf8PathBuf>,
     /// What the last compose / load / save says about itself, good or bad.
@@ -133,6 +138,18 @@ impl SegmentumState {
     #[must_use]
     pub fn is_running(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// Whether links were changed since they were composed, opened or exported.
+    #[must_use]
+    pub fn has_unsaved_links(&self) -> bool {
+        let composed = self.composed.as_ref();
+        composed.is_some_and(|seg| seg.inter_sector_links != self.saved_links)
+    }
+
+    #[must_use]
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.file != self.saved_file || self.has_unsaved_links()
     }
 
     /// §SG1: a blank `segmentum.toml` document — a 2×1 super-grid with no
@@ -239,6 +256,7 @@ impl SegmentumState {
                         seg.children.len(),
                         seg.inter_sector_links.len()
                     )));
+                    self.saved_links = seg.inter_sector_links.clone();
                     self.composed = Some(*seg);
                 }
                 ComposeJobResult::Failed(message) => {

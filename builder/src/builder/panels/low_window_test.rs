@@ -49,6 +49,12 @@ impl Window {
                     Some(ModalKind::ApplySeed { seed, commit }) => {
                         super::search::show_applying(ui, state, &seed, commit);
                     }
+                    Some(ModalKind::CommitIterative) => {
+                        super::iterative_gen::show_committing(ui, state);
+                    }
+                    Some(ModalKind::GenerateRandom { .. }) => {
+                        super::generate_random::show(ui, state);
+                    }
                     _ => show_active_panel(ui, state),
                 });
             });
@@ -155,6 +161,44 @@ fn a_found_seed_replaces_unsaved_work_only_after_a_question() {
 }
 
 #[test]
+fn a_new_sector_replaces_unsaved_work_only_after_a_warning() {
+    let lost = "Your unsaved changes will be lost";
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = Utf8Path::from_path(tmp.path()).unwrap().join("new");
+    let window = Window::new(WIDTHS[1]);
+
+    let mut state = example(BuilderTab::IterativeGen);
+    for unsaved in [false, true] {
+        state.dirty = unsaved;
+        state.feedback.modal = Some(ModalKind::GenerateRandom {
+            size: "small".into(),
+            custom_w: 8,
+            custom_h: 8,
+            seed: "seed".into(),
+            baseline: "_full".into(),
+        });
+        assert_eq!(seen(&window.show(&mut state, vec![]), lost), unsaved);
+    }
+    state.feedback.modal = None;
+
+    let config = state.config.clone();
+    let mut session = IterativeGenSession::new(config, "seed".into(), SectorSize::Small);
+    session.dest = Some(dest.clone());
+    state.iterative_gen = Some(session);
+    let before = state.project_path.clone();
+    assert!(seen(&window.click(&mut state, "✔  Commit…"), lost));
+    window.click(&mut state, "Cancel");
+    assert!(state.feedback.modal.is_none() && state.project_path == before);
+    window.click(&mut state, "✔  Commit…");
+    window.click(&mut state, "Replace my sector");
+    while state.feedback.modal.is_some() {
+        std::thread::sleep(Duration::from_millis(20));
+        window.show(&mut state, vec![]);
+    }
+    assert_eq!(state.project_path, Some(dest));
+}
+
+#[test]
 fn a_search_with_every_kind_of_wish_stays_in_view() {
     let mut state = example(BuilderTab::Search);
     let wishes = NewConstraintKind::ALL.iter().map(|k| k.make("orks"));
@@ -225,6 +269,20 @@ fn every_step_of_the_wizard_shows_its_fields_and_buttons() {
 }
 
 #[test]
+fn a_changed_segmentum_closes_only_after_a_question() {
+    let mut state = example(BuilderTab::Segmentum);
+    let window = Window::new(WIDTHS[1]);
+    window.click(&mut state, "➕  New segmentum…");
+    window.click(&mut state, "➕  New segmentum…");
+    assert!(state.unsaved_work().is_none() && state.feedback.modal.is_none());
+    window.click(&mut state, "➕  Add child");
+    window.click(&mut state, "➕  New segmentum…");
+    assert!(state.feedback.modal.is_some());
+    assert_eq!(state.unsaved_work(), Some("unsaved changes in SEGMENTUM"));
+    assert_eq!(state.segmentum.file.unwrap().children.len(), 1);
+}
+
+#[test]
 fn a_segmentum_is_composed_exported_and_opened_again() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = Utf8Path::from_path(tmp.path()).unwrap();
@@ -253,8 +311,10 @@ fn a_segmentum_is_composed_exported_and_opened_again() {
     }
     let texts = window.show(&mut state, vec![]);
     assert!(seen(&texts, "Composed. Sectors: 2"), "{texts:?}");
+    super::segmentum::delete_link(&mut state, 0);
+    assert!(state.segmentum.has_unsaved_links());
     assert!(seen(&window.click(&mut state, export), "Exported to "));
-    assert!(json.is_file());
+    assert!(json.is_file() && !state.segmentum.has_unsaved_links());
 
     // Without its document.
     let mut state = example(BuilderTab::Segmentum);

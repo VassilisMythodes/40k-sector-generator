@@ -53,7 +53,20 @@ impl BuilderState {
         self.project_path.as_ref().map(ToString::to_string)
     }
 
-    /// Whether leaving now loses edits.
+    /// What is lost when this project closes. "Save" leaves the segmentum alone,
+    /// because it has a file of its own.
+    #[must_use]
+    pub fn unsaved_work(&self) -> Option<&'static str> {
+        if self.has_unsaved_changes() {
+            Some("unsaved changes")
+        } else if self.segmentum.has_unsaved_changes() {
+            Some("unsaved changes in SEGMENTUM")
+        } else {
+            None
+        }
+    }
+
+    /// Whether "Save" has something to save.
     #[must_use]
     pub fn has_unsaved_changes(&self) -> bool {
         self.dirty || !self.dirty_files.is_empty()

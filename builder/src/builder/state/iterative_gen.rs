@@ -699,6 +699,9 @@ impl BuilderState {
             // A newer dispatch / cancel superseded this job; drop the result.
             return false;
         }
+        if committing {
+            self.feedback.modal = None;
+        }
 
         match result {
             IterativeJobResult::Done { sector, .. } if committing => {

@@ -75,10 +75,11 @@ use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::sector_view::{SectorGeom, SectorView};
 use sectorforge_gui_core::ui_kit::{self, labeled};
+use sectorforge_gui_core::widgets;
 
 use crate::builder::project_io::free_folder;
 use crate::builder::state::GenStep;
-use crate::builder::BuilderState;
+use crate::builder::{BuilderState, ModalKind};
 
 /// Phase P entry point. Renders the iterative-generation wizard when a session
 /// is active; otherwise shows a short placeholder explaining how to start one.
@@ -98,8 +99,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Iterative sector");
     ui.label(
         RichText::new(
-            "Build a sector one step at a time and watch it grow. Your open project stays as it \
-             is: “Commit…” saves the result as a new one.",
+            "Build a sector one step at a time and watch it grow. “Commit…” saves it as a new \
+             project and opens that in place of this one.",
         )
         .color(palette::chrome_text_dim()),
     );
@@ -1403,7 +1404,11 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
                 .on_hover_text("Run the full sector and save it as a new project")
                 .clicked()
             {
-                commit(state, ui);
+                if state.unsaved_work().is_some() {
+                    state.feedback.modal = Some(ModalKind::CommitIterative); // asks first
+                } else {
+                    commit(state, ui);
+                }
             }
 
             if ui
@@ -1462,18 +1467,33 @@ fn commit(state: &mut BuilderState, ui: &mut Ui) {
     }
 
     // Full-run → write → reopen: `show_committing` finishes this in a later frame.
+    state.feedback.modal = None;
     state.feedback.last_command_error = state.commit_new_project(ui.ctx()).err();
     ui.ctx().request_repaint();
 }
 
-/// The popup [`ModalKind::CommitIterative`](crate::builder::ModalKind::CommitIterative).
+/// The popup [`ModalKind::CommitIterative`]: asks before a commit drops unsaved changes, then
+/// shows how far it is.
 pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
     ui.ctx().request_repaint();
-    // The panel behind the popup may have collected the result.
-    let Some(session) = state.iterative_gen.as_mut().filter(|s| s.committing) else {
+    let Some(session) = state.iterative_gen.as_mut() else {
         state.feedback.modal = None;
         return;
     };
+    if !session.committing {
+        ui.label("The new sector will take the place of the open project.");
+        if let Some(work) = state.unsaved_work() {
+            ui.colored_label(palette::warning(), format!("Your {work} will be lost."));
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Cancel").clicked() {
+                state.feedback.modal = None;
+            } else if widgets::danger_button(ui, "Replace my sector").clicked() {
+                commit(state, ui);
+            }
+        });
+        return;
+    }
     ui.label("Generating the whole sector and saving it as a new project…");
     ui.add(egui::ProgressBar::new(session.fraction()).show_percentage());
     if ui.button("Cancel").clicked() {
@@ -1481,8 +1501,8 @@ pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
         session.dest = None;
         state.cancel_prefix();
         state.feedback.modal = None;
-    } else if state.pump_prefix() {
-        state.feedback.modal = None;
+    } else {
+        state.pump_prefix();
     }
 }
 

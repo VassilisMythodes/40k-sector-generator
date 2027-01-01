@@ -113,11 +113,13 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) -> bool {
             .button("➕  New segmentum…")
             .on_hover_text("Start a fresh segmentum based on this project's id, title, and seed")
             .clicked()
+            && may_close(state)
         {
             let id = format!("{}-segmentum", state.config.project.id);
             let title = format!("{} Segmentum", state.config.project.title);
             let seed = format!("{}-stitch", state.config.generation.seed);
             state.segmentum.file = Some(SegmentumState::blank_file(&id, &title, &seed));
+            state.segmentum.saved_file = state.segmentum.file.clone();
             state.segmentum.file_path = None;
             state.segmentum.composed = None;
             state.segmentum.written = None;
@@ -127,7 +129,8 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) -> bool {
         let clicked = ui
             .button("📂  Open segmentum.toml…")
             .on_hover_text("Load a saved segmentum layout to edit and compose")
-            .clicked();
+            .clicked()
+            && may_close(state);
         let filter = ("segmentum", "toml");
         if let Some(path) = dialogs::open_file("Open segmentum.toml", filter, None, clicked) {
             load_toml(state, path);
@@ -136,7 +139,8 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) -> bool {
         let clicked = ui
             .button("📂  Open composed segmentum.json…")
             .on_hover_text("Load an already-composed segmentum to view or re-export")
-            .clicked();
+            .clicked()
+            && may_close(state);
         let (title, filter) = ("Open composed segmentum.json", ("segmentum", "json"));
         if let Some(path) = dialogs::open_file(title, filter, None, clicked) {
             load_composed_json(state, &path);
@@ -164,9 +168,24 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) -> bool {
     opened
 }
 
+/// Whether another segmentum may take the place of the open one. Asks when edits would be lost.
+fn may_close(state: &mut BuilderState) -> bool {
+    let unsaved = state.segmentum.has_unsaved_changes();
+    if unsaved {
+        state.feedback.modal = Some(ModalKind::ConfirmDestructive {
+            title: "Close this segmentum?".into(),
+            body: "It has unsaved changes. Save its document and export its links to keep them."
+                .into(),
+            action: ConfirmAction::CloseSegmentum,
+        });
+    }
+    !unsaved
+}
+
 fn load_toml(state: &mut BuilderState, path: Utf8PathBuf) {
     match sectorforge::load_segmentum_file(&path) {
         Ok(file) => {
+            state.segmentum.saved_file = Some(file.clone());
             state.segmentum.file = Some(file);
             state.segmentum.composed = None;
             state.segmentum.written = None;
@@ -180,6 +199,7 @@ fn load_toml(state: &mut BuilderState, path: Utf8PathBuf) {
 pub(super) fn load_composed_json(state: &mut BuilderState, path: &Utf8Path) {
     match sectorforge::load_segmentum_json(path) {
         Ok(seg) => {
+            state.segmentum.saved_links = seg.inter_sector_links.clone();
             state.segmentum.composed = Some(seg);
             state.segmentum.composed_dir = path.parent().map(Into::into);
             state.segmentum.written = None;
@@ -218,6 +238,7 @@ fn save_toml(state: &mut BuilderState) {
             Ok(()) => {
                 state.segmentum.result = Some(Ok(format!("Saved {target}")));
                 state.segmentum.file_path = Some(target);
+                state.segmentum.saved_file = Some(file);
             }
             Err(e) => state.segmentum.result = Some(Err(format!("Saving failed: {e}"))),
         },
@@ -620,6 +641,10 @@ fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
     if let Some(missing) = missing {
         ui.colored_label(palette::warning(), missing);
     }
+    if state.segmentum.has_unsaved_links() {
+        let text = "Composing makes the links new. Export first to keep your changes to them.";
+        ui.colored_label(palette::warning(), text);
+    }
 
     // §SG2: live per-child progress while a worker is in flight.
     if let Some(job) = &state.segmentum.job {
@@ -997,9 +1022,12 @@ fn reexport_controls(ui: &mut Ui, state: &mut BuilderState) {
             .clicked()
         {
             segmentum.result = Some(match sectorforge::write_segmentum(&own_dir, seg) {
-                Ok(()) => Ok(format!(
-                    "Exported to {own_dir}: segmentum.json, segmentum.md, super_manifest.json"
-                )),
+                Ok(()) => {
+                    segmentum.saved_links = seg.inter_sector_links.clone();
+                    Ok(format!(
+                        "Exported to {own_dir}: segmentum.json, segmentum.md, super_manifest.json"
+                    ))
+                }
                 Err(e) => Err(format!("The export failed: {e}")),
             });
         }

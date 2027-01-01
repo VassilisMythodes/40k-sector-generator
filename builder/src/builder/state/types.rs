@@ -127,6 +127,8 @@ pub enum ConfirmAction {
     DeleteSegmentumChild(String),
     /// SEGMENTUM: remove the inter-sector link at this index.
     DeleteSegmentumLink(usize),
+    /// SEGMENTUM: close the open segmentum, which has unsaved changes.
+    CloseSegmentum,
     /// PROJECT → World data: delete the worlds.toml generation row at this index.
     DeleteWorldGenRow(usize),
     /// HOOKS: delete the manual hook at this index.
@@ -154,7 +156,7 @@ impl ConfirmAction {
     pub fn confirm_label(&self) -> &'static str {
         match self {
             Self::RevertToSnapshot(_) => "↩  Revert",
-            Self::CloseWorkspace => "✖  Close",
+            Self::CloseWorkspace | Self::CloseSegmentum => "✖  Close",
             _ => "🗑  Delete",
         }
     }

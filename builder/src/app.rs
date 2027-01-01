@@ -218,10 +218,10 @@ impl BuilderApp {
 
     fn close_active(&mut self) {
         let state = self.workspace.active_mut();
-        if state.has_unsaved_changes() {
+        if let Some(work) = state.unsaved_work() {
             state.feedback.modal = Some(ModalKind::ConfirmDestructive {
                 title: "Close workspace?".into(),
-                body: format!("“{}” has unsaved changes.", state.sector.title),
+                body: format!("“{}” has {work}.", state.sector.title),
                 action: ConfirmAction::CloseWorkspace,
             });
         } else {
@@ -364,6 +364,7 @@ fn apply_confirm_action(workspace: &mut BuilderWorkspace, action: ConfirmAction)
         A::ClearSubsectorOverrides => panels::subsectors::clear_all_overrides(state),
         A::DeleteSegmentumChild(id) => panels::segmentum::delete_child(state, &id),
         A::DeleteSegmentumLink(i) => panels::segmentum::delete_link(state, i),
+        A::CloseSegmentum => state.segmentum = Default::default(),
         A::DeleteWorldGenRow(i) => panels::worlds_editor::delete_gen_row(state, i),
         A::DeleteManualHook(i) => panels::hooks::delete_manual(state, i),
         A::DeleteManualMission(i) => panels::missions::delete_manual(state, i),
