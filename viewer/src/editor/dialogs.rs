@@ -276,9 +276,9 @@ pub(crate) fn draw_dialog(
             if create {
                 let star = if has_star {
                     Some(sectorforge::sector_model::GeneratedStar {
-                        colour_code: "W".into(),
+                        colour_code: "A".into(),
                         colour_name: "white".into(),
-                        spectral_type: Some("W".into()),
+                        spectral_type: Some("A".into()),
                         source_row_index: None,
                     })
                 } else {

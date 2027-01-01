@@ -224,6 +224,8 @@ fn editor_body(ui: &mut egui::Ui, state: &mut BuilderState) {
                 .expect("active tab present");
             ui.add(
                 egui::TextEdit::multiline(&mut b.buffer)
+                    // An error line that comes or goes above would take the cursor away.
+                    .id_salt(active.as_str())
                     .code_editor()
                     .desired_width(f32::INFINITY)
                     .desired_rows(22)

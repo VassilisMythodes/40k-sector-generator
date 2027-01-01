@@ -279,6 +279,26 @@ fn a_click_right_after_a_text_is_its_own_step() {
     assert_eq!(now(&mut screen), (text, factions));
 }
 
+/// An unfinished line is an error, and the line that says so moves the field.
+#[test]
+fn a_file_that_is_open_as_text_keeps_the_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+    let mut state = new_project_in(&root, "p");
+    state.selected_file = Some("sectorforge.toml".into());
+    let mut screen = Screen::new(state, BuilderTab::Project, TALL);
+    ui_kit::open_section(&screen.ctx, &["proj_files"]);
+    screen.settle();
+    let text = screen.texts.iter().find(|t| t.text.contains("[project]"));
+    screen.click(text.unwrap().rect.left_top() + egui::vec2(5.0, 8.0));
+    for letter in ["x", "y", " ", "=", " ", "1"] {
+        screen.write(letter);
+        screen.frame(Vec::new());
+    }
+    let open = &screen.state().toml_editor.open["sectorforge.toml"];
+    assert!(open.buffer.contains("xy = 1"), "{}", open.buffer);
+}
+
 /// Otherwise letting go of the mouse puts back what the key has just taken back.
 #[test]
 fn no_shortcut_works_in_the_middle_of_a_drag() {

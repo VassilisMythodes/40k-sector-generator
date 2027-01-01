@@ -55,9 +55,9 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     if ui.checkbox(&mut has_star, "HAS STAR").changed() {
         if has_star {
             sys.star = Some(sectorforge::sector_model::GeneratedStar {
-                colour_code: "W".into(),
+                colour_code: "A".into(),
                 colour_name: "white".into(),
-                spectral_type: Some("W".into()),
+                spectral_type: Some("A".into()),
                 source_row_index: None,
             });
             sys.kind = sectorforge::sector_model::SystemKind::Star;
