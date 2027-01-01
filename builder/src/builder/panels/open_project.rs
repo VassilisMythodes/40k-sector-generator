@@ -14,7 +14,6 @@ use crate::builder::{BuilderState, ModalKind};
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut close = false;
     let keys = modal::Keys::new(ui);
-    ui.heading("Open project");
     ui.label("Pick a directory containing sectorforge.toml.");
     if let Some(warning) = super::lost_work(state) {
         ui.colored_label(palette::warning(), warning);

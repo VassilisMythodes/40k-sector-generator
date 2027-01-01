@@ -189,7 +189,7 @@ fn show_route_legend(ui: &mut Ui, state: &BuilderState) {
 // ── §T2 custom theme editor ──────────────────────────────────────────────────
 
 fn show_custom_editor(ui: &mut Ui, state: &mut BuilderState) {
-    egui::CollapsingHeader::new(RichText::new("Custom theme editor (§T2)").strong())
+    egui::CollapsingHeader::new(RichText::new("Custom theme editor").strong())
         .id_salt("map_theme_custom")
         .show(ui, |ui| {
             let changed = {

@@ -57,11 +57,11 @@ pub(crate) fn show_map_intel_controls(ui: &mut Ui, state: &mut BuilderState) {
                     }
                 }
             });
-        ui.separator();
+        ui.end_row();
         ui.label("Hide below:")
             .on_hover_text("Confidence cutoff. Presences this faction is less sure of than the cutoff are hidden from the map.");
         ui.add(egui::Slider::new(&mut state.history_panel.intel_player_min_confidence, 0..=100).text("min confidence"));
-        ui.separator();
+        ui.end_row();
         if ui
             .button("↺  Re-derive baseline intel")
             .on_hover_text("Recomputes what every faction would know about each system and world from the current map. Replaces existing intel records.")

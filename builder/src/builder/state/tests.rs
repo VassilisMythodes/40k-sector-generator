@@ -2724,11 +2724,11 @@ mod iterative_gen_session {
     // ── Phase S pre-flight generation guards (size cap + density cost) ────────
     //
     // `precheck_generatable` must reject a session config that is oversized,
-    // structurally invalid, or so dense that a synchronous (uncancellable) commit
-    // would hang / OOM on the routes stage's O(n²) allocation — BEFORE any
-    // generation runs — while never false-rejecting a legitimate config. The
-    // wizard's Size field additionally clamps to `MAX_CUSTOM_DIM` via
-    // `set_grid_dim`. These tests pin both layers and a spread of unusual inputs.
+    // structurally invalid, or so dense that a run would hang / OOM on the routes
+    // stage's O(n²) allocation — BEFORE any generation runs — while never
+    // false-rejecting a legitimate config. The wizard's Size field additionally
+    // clamps to `MAX_CUSTOM_DIM` via `set_grid_dim`. These tests pin both layers
+    // and a spread of unusual inputs.
 
     /// Build a wizard config with explicit size/density knobs for the guard tests
     /// (starts from a valid rolled baseline, then overrides the fields under test).
@@ -2902,8 +2902,7 @@ mod iterative_gen_session {
     fn commit_rejects_runaway_density_without_hanging() {
         // THE reported pathological case: 80×80 at ~1.0 density (every hex a
         // system). The guard rejects it instantly — the test returning at all is
-        // the proof that the O(n²) routes allocation / uncancellable hang was
-        // never reached.
+        // the proof that the O(n²) routes allocation was never reached.
         let dir = tempfile::TempDir::new().unwrap();
         let dest = camino::Utf8PathBuf::from_path_buf(dir.path().join("too-dense")).unwrap();
         let mut state = BuilderState::new_blank("t", "T", "seed", 8, 8);

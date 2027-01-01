@@ -18,12 +18,12 @@
 //! §BR4  "Generate briefing" runs [`sectorforge::apply_briefing`] (the
 //!        public alias for `briefing::apply`) and stores both the
 //!        redacted pack and the rendered Markdown on the builder state.
-//!        The redacted Markdown is shown verbatim in a scrollable side
-//!        panel so the GM can read what the audience will see before
+//!        The redacted Markdown is shown verbatim in a scrollable
+//!        preview so the GM can read what the audience will see before
 //!        committing to an export.
-//! §BR5  "Export to folder…" pops a native folder picker via `rfd` and
-//!        writes `briefing-<profile_id>.md` + `briefing-<profile_id>.json`
-//!        through [`sectorforge::write_briefing`]. The picked folder
+//! §BR5  "Export .md + .json" writes `briefing-<profile_id>.md` +
+//!        `briefing-<profile_id>.json` through
+//!        [`sectorforge::write_briefing`]. The picked folder
 //!        sticks on `BuilderState::briefing_panel.export_dir` so a follow-up
 //!        export to the same target needs no second pick.
 
@@ -71,6 +71,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     // Markdown preview fills the right column, width-capped via
     // `reading_column` so the redacted body keeps a readable line length on a
     // wide window. Collapses to a single stacked column on a narrow window.
+    let room = ui.available_height();
     egui::ScrollArea::vertical()
         .id_salt("br_root_scroll")
         .auto_shrink([false; 2])
@@ -97,7 +98,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     if n == 1 {
                         right.separator();
                     }
-                    show_preview(right, state);
+                    show_preview(right, state, room);
                 }
             });
             ui_kit::follow_focus(ui);
@@ -340,8 +341,8 @@ fn export_pack(state: &mut BuilderState) {
 
 // ── §BR4 preview pane ─────────────────────────────────────────────────────
 
-fn show_preview(ui: &mut Ui, state: &mut BuilderState) {
-    ui.label(RichText::new("Redacted preview").strong());
+fn show_preview(ui: &mut Ui, state: &mut BuilderState, room: f32) {
+    let title = ui.label(RichText::new("Redacted preview").strong());
     let Some(md) = state.briefing_panel.preview_md.as_ref() else {
         ui_kit::placeholder(
             ui,
@@ -351,9 +352,10 @@ fn show_preview(ui: &mut Ui, state: &mut BuilderState) {
     };
     // §COLUMNS — width-cap the rendered Markdown so the monospace body keeps a
     // readable line length on a wide window instead of running edge-to-edge.
+    let room = room - title.rect.height() - ui.spacing().item_spacing.y;
     egui::ScrollArea::both()
         .id_salt("br_preview_scroll")
-        .max_height(360.0)
+        .max_height(room.max(360.0))
         .show(ui, |ui| {
             ui_kit::reading_column(ui, |ui| {
                 ui.add(

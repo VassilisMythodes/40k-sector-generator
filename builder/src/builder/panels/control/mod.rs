@@ -802,7 +802,7 @@ fn show_power_profile_preview(ui: &mut Ui, state: &mut BuilderState) {
     ui_kit::collapsing_section(
         ui,
         "ctrl_power_profile",
-        "Power projection preview (§C6)",
+        "Power projection preview",
         false,
         |ui| {
             let power = aggregate_faction_power(&state.sector.systems);

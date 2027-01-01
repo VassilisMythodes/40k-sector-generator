@@ -42,8 +42,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut create = false;
     let keys = modal::Keys::new(ui);
 
-    ui.heading("New project");
-    ui.add_space(4.0);
     let tutorial_match = name == "tutorial-sector"
         && title == "Tutorial Sector"
         && seed == "walkthrough-1"

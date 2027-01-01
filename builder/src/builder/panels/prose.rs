@@ -2,17 +2,15 @@
 //!
 //! §PR1  Per-system prose editor: rows render the derived paragraphs from the
 //!       cached [`ProseReport`] published by [`BuilderState::recompute_prose`].
-//!       An "Override" toggle flips
+//!       A "Write my own" toggle flips
 //!       [`ProseConfig::overrides::systems`](sectorforge::prose::ProseOverrides)
 //!       for the selected system; while on, the text-edit box edits the
 //!       replacement prose, and the derived paragraphs stay cached on
-//!       [`SystemProse::derived_paragraphs`] so a one-click "Revert" can
-//!       restore them. Overrides survive every "Regenerate prose" pass
-//!       because they live inside `data_catalogs.prose`.
-//! §PR2  Per-sector overview editor: same Override toggle / text-edit pattern
-//!       bound to [`ProseOverrides::overview`]. `overview_is_override` on the
-//!       cached report mirrors the toggle state so the panel can flag the
-//!       "authored" badge.
+//!       [`SystemProse::derived_paragraphs`] so a one-click "Use generated
+//!       text" can restore them. Overrides survive every "Regenerate prose"
+//!       pass because they live inside `data_catalogs.prose`.
+//! §PR2  Per-sector overview editor: same toggle / text-edit pattern
+//!       bound to [`ProseOverrides::overview`].
 //! §PR3  Tone preset selector: a `ComboBox` over
 //!       [`ProseTone::Gazetteer`] / [`ProseTone::Dispatch`] bound to
 //!       [`ProseConfig::tone`]. Changing the tone rewrites the derived
@@ -221,10 +219,8 @@ fn show_tone_section(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Sector overview").strong());
-    let report = state.prose_report.clone();
+    let derived_overview = state.prose_report.as_ref().map(|r| r.overview.clone());
     let cfg = state.data_catalogs.prose.get_or_insert_default();
-
-    let derived_overview = report.as_ref().map(|r| r.overview.clone());
     let mut is_override = cfg.overrides.overview.is_some();
     let mut changed = false;
 
@@ -286,7 +282,7 @@ fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
 /// reading column. Both run sequentially so each takes `state` fresh.
 fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Per-system prose").strong());
-    let Some(report) = state.prose_report.clone() else {
+    let Some(report) = &state.prose_report else {
         ui_kit::placeholder(
             ui,
             "No prose yet — click \"Regenerate prose\" above to create it.",
@@ -358,7 +354,7 @@ fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
 // ── §PR1 per-system editor (right reading column) ─────────────────────────
 
 fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
-    let Some(report) = state.prose_report.clone() else {
+    let Some(report) = &state.prose_report else {
         return;
     };
     if report.system_entries.is_empty() {

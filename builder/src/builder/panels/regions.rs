@@ -449,7 +449,7 @@ fn show_grow_seeded(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
     ui_kit::section(ui, "How regions change routes", |ui| {
-        let regions: Vec<WarpRegion> = state.sector.regions.iter().cloned().collect();
+        let regions = state.sector.regions.clone();
         let systems = &state.sector.systems;
         let coord_by_id: BTreeMap<&str, HexCoord> =
             systems.iter().map(|s| (s.id.as_str(), s.coord)).collect();
@@ -499,12 +499,11 @@ fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
                 // live `state.sector` borrow held across the dispatch), then route
                 // the write through the command bus so the edit is undoable.
                 // `ReplaceRoutes::apply` captures `before`, so we pass an empty Vec.
-                let regions_clone = regions.clone();
                 let systems_clone = state.sector.systems.clone();
                 let max_route_distance = state.config.generation.routes.max_route_distance;
                 let mut after = state.sector.routes.clone();
                 apply_route_effects(
-                    &regions_clone,
+                    &regions,
                     &systems_clone,
                     &mut after,
                     max_route_distance,
