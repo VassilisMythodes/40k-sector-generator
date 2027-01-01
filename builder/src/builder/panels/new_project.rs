@@ -141,6 +141,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     if let Some(error) = &error {
         ui.colored_label(palette::danger(), error);
     }
+    if let Some(warning) = super::lost_work(state) {
+        ui.colored_label(palette::warning(), warning);
+    }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let create_button = ui

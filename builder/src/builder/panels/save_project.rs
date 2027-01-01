@@ -20,6 +20,7 @@
 //! [`save_everything`] is what `Ctrl-S` and the command palette do.
 
 use camino::Utf8Path;
+use sectorforge::fs;
 use sectorforge_gui_core::dialogs;
 
 use crate::builder::project_io::{save_project, save_project_as};
@@ -48,11 +49,9 @@ fn save_as(state: &mut BuilderState) {
     let Some(path) = dialogs::save_folder("Save project to folder", &name) else {
         return;
     };
-    // A web page has asked already.
-    if cfg!(not(target_arch = "wasm32"))
-        && holds_another_project(state, &path)
-        && !dialogs::confirm(&format!("{path} already holds a project. Overwrite it?"))
-    {
+    // A web page has asked already, together with the name.
+    let ask = cfg!(not(target_arch = "wasm32")) && would_replace(state, &path);
+    if ask && !dialogs::confirm(&format!("{path} already holds a project. Overwrite it?")) {
         return;
     }
     if let Err(e) = save_project_as(state, &path) {
@@ -60,9 +59,10 @@ fn save_as(state: &mut BuilderState) {
     }
 }
 
-fn holds_another_project(state: &BuilderState, folder: &Utf8Path) -> bool {
-    state.project_path.as_deref() != Some(folder)
-        && sectorforge::fs::exists(folder.join("sectorforge.toml"))
+/// Whether saving in `folder` destroys another project.
+fn would_replace(state: &BuilderState, folder: &Utf8Path) -> bool {
+    let own = state.project_path.as_deref() == Some(folder);
+    !own && fs::exists(folder.join("sectorforge.toml"))
 }
 
 /// Saves the project and the files that are open as text. A project that has no
@@ -82,14 +82,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_folder_with_another_project_is_noticed() {
+    fn only_another_project_needs_a_question_before_it_is_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let root = Utf8Path::from_path(dir.path()).unwrap();
-        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
-        assert!(!holds_another_project(&state, root), "an empty folder");
-        save_project_as(&mut state, root).unwrap();
-        assert!(!holds_another_project(&state, root), "its own folder");
-        state.project_path = None;
-        assert!(holds_another_project(&state, root));
+        let (own, other) = (root.join("own"), root.join("other"));
+        let mut state = BuilderState::new_blank("t", "T", "seed", 8, 8);
+        save_project_as(&mut state, &other).unwrap();
+        save_project_as(&mut state, &own).unwrap();
+        assert!(would_replace(&state, &other));
+        assert!(!would_replace(&state, &own));
+        assert!(!would_replace(&state, root));
     }
 }

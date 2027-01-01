@@ -23,7 +23,7 @@ use sectorforge_gui_core::{
 
 use crate::builder::project_io::{new_project, size_fault, NewProjectOptions};
 use crate::builder::state::{ConfirmAction, PartialRegenRect};
-use crate::builder::{BuilderError, BuilderState, BuilderWorkspace, ModalKind};
+use crate::builder::{BuilderCommand, BuilderError, BuilderState, BuilderWorkspace, ModalKind};
 
 const DEBOUNCE_SECONDS: f64 = 0.20;
 
@@ -430,14 +430,23 @@ fn show_g3_g4_preview(ui: &mut Ui, state: &mut BuilderState) {
                 )
                 .clicked()
             {
+                let done = &state.command_log[..state.command_cursor];
+                let by_hand = |c: &BuilderCommand| !matches!(c, BuilderCommand::EditCatalog { .. });
+                // Settings and data files stay as they are, but their undo steps go too.
+                let lost = if state.has_unsaved_changes() && done.iter().any(by_hand) {
+                    "unsaved changes"
+                } else {
+                    "undo history"
+                };
                 if state.command_log.is_empty() {
                     apply_preview(state);
                 } else {
                     state.feedback.modal = Some(ModalKind::ConfirmDestructive {
                         title: "Replace your sector?".into(),
-                        body: "The preview will replace your sector, and your undo history will be lost. \
-                               Pinned systems and snapshots are kept."
-                            .into(),
+                        body: format!(
+                            "The preview will replace your sector, and your {lost} will be lost. \
+                             Pinned systems and snapshots are kept."
+                        ),
                         action: ConfirmAction::ApplyPreview,
                     });
                 }
@@ -611,6 +620,7 @@ fn show_g6_new_from_preset(ui: &mut Ui, state: &mut BuilderState) {
                     preset_id: "embattled-frontier".to_string(),
                     dest: folder.into(),
                     seed: state.config.generation.seed.clone(),
+                    error: None,
                 });
             }
         },
@@ -624,6 +634,7 @@ pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace
         preset_id,
         dest,
         seed,
+        error,
     }) = &mut state.feedback.modal
     else {
         return;
@@ -654,6 +665,9 @@ pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace
             ui.text_edit_singleline(seed);
         },
     );
+    if let Some(error) = error {
+        ui.colored_label(palette::danger(), error.as_str());
+    }
     ui.add_space(4.0);
     let create = ui
         .button("🚀  Create and open")
@@ -684,10 +698,7 @@ pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace
                 state.feedback.modal = None;
                 workspace.push(new_state);
             }
-            Err(e) => {
-                let message = format!("Couldn't create the new sector: {e}");
-                state.feedback.modal = Some(ModalKind::Message(message));
-            }
+            Err(e) => *error = Some(format!("Couldn't create the new sector: {e}")),
         }
     } else if keys.cancel(&cancel) {
         state.feedback.modal = None;

@@ -5,6 +5,7 @@ use std::time::Duration;
 use camino::{Utf8Path, Utf8PathBuf};
 use egui::{Event, Pos2, Rect};
 use sectorforge::config::OutputFormat;
+use sectorforge::factions::FactionDef;
 use sectorforge::random_sector::{build_random_config, SectorSize};
 use sectorforge::search::{CandidateReport, SearchOutcome, WishesFile};
 use sectorforge::sector_model::{GeneratedSector, HexCoord};
@@ -217,6 +218,7 @@ fn a_new_sector_replaces_unsaved_work_only_after_a_warning() {
             custom_h: 8,
             seed: "seed".into(),
             baseline: "_full".into(),
+            error: None,
         });
         assert_eq!(seen(&window.show(&mut state, vec![]), lost), unsaved);
     }
@@ -237,6 +239,57 @@ fn a_new_sector_replaces_unsaved_work_only_after_a_warning() {
         window.show(&mut state, vec![]);
     }
     assert_eq!(state.project_path, Some(dest));
+    assert_eq!(state.config.project.title, "Random Sector seed");
+}
+
+#[test]
+fn the_wizard_goes_back_and_forth_and_asks_when_it_has_no_factions() {
+    let mut state = example(BuilderTab::IterativeGen);
+    state.data_catalogs.factions = None;
+    let config = state.config.clone();
+    let mut session = IterativeGenSession::new(config, "seed".into(), SectorSize::Small);
+    session.dest = Some("never written".into());
+    session.current_step = GenStep::Factions;
+    session.accepted_through = Some(GenStep::Systems);
+    state.iterative_gen = Some(session);
+    let window = Window::new(WIDTHS[0]);
+    let step = |s: &BuilderState| s.iterative_gen.as_ref().unwrap().current_step;
+    fn faction(state: &mut BuilderState) -> &mut FactionDef {
+        let session = state.iterative_gen.as_mut().unwrap();
+        let catalogs = session.catalogs_override.as_mut().unwrap();
+        &mut catalogs.factions.as_mut().unwrap().factions[0]
+    }
+    let idle = |s: &mut BuilderState| {
+        while s.iterative_gen.as_ref().unwrap().is_running() {
+            std::thread::sleep(Duration::from_millis(20));
+            window.show(s, vec![]);
+        }
+    };
+
+    window.click(&mut state, "✔  Size & seed");
+    assert_eq!(step(&state), GenStep::Size);
+    idle(&mut state);
+    window.click(&mut state, "○  Factions");
+    assert_eq!(step(&state), GenStep::Factions);
+    idle(&mut state);
+
+    let asked = window.click(&mut state, "✔  Commit…");
+    assert!(seen(&asked, "It has no factions."), "{asked:#?}");
+    assert!(!seen(&asked, "Your unsaved changes"));
+    window.click(&mut state, "Cancel");
+
+    window.click(&mut state, "✏  Custom faction");
+    idle(&mut state);
+    let custom = faction(&mut state);
+    (custom.default_disposition, custom.weight) = ("".into(), 101.0);
+    let whole_list = |style: &mut egui::Style| style.spacing.combo_height = 300.0;
+    window.ctx.style_mut(whole_list);
+    window.click(&mut state, "(unset)");
+    window.click(&mut state, "custom disposition"); // the text field in the list
+    window.show(&mut state, vec![Event::Text("wary".into())]);
+    let custom = faction(&mut state);
+    assert_eq!(&*custom.default_disposition, "wary");
+    assert_eq!(custom.weight, 101.0, "looking is not an edit");
 }
 
 #[test]
@@ -276,6 +329,10 @@ fn every_step_of_the_wizard_shows_its_fields_and_buttons() {
     let size = SectorSize::Custom { dim: 80 };
     state.iterative_gen = Some(IterativeGenSession::new(config, "seed".into(), size));
     state.iterative_gen.as_mut().unwrap().config.generation = toml::from_str(&before).unwrap();
+    // A file can hold more than the fields let you enter.
+    let regions = state.data_catalogs.regions.as_mut().unwrap();
+    (regions.count, regions.mean_size) = (65, 201);
+    regions.conditions[0].weight = 101.0;
     for width in WIDTHS {
         let window = Window::new(width);
         for (step, last_field) in [
@@ -301,12 +358,13 @@ fn every_step_of_the_wizard_shows_its_fields_and_buttons() {
             }
         }
     }
-    let after = &state.iterative_gen.as_ref().unwrap().config.generation;
+    let session = state.iterative_gen.as_ref().unwrap();
     assert_eq!(
-        toml::to_string(after).unwrap(),
+        toml::to_string(&session.config.generation).unwrap(),
         before,
         "looking is not an edit"
     );
+    assert!(session.regions_override.is_none());
 }
 
 #[test]

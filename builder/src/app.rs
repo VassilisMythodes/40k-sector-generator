@@ -5,6 +5,7 @@ use crate::builder::panels::{
 use crate::builder::state::ConfirmAction;
 use crate::builder::{project_io, BuilderState, BuilderWorkspace, ModalKind};
 
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::modal::Keys;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::theme::{self, Theme};
@@ -12,8 +13,12 @@ use sectorforge_gui_core::widgets;
 
 pub struct BuilderApp {
     pub workspace: BuilderWorkspace,
+    /// Asks the user a question. Tests answer it themselves, because a window would wait for ever.
+    pub confirm: fn(&str) -> bool,
     theme: Theme,
     applied_theme: Option<Theme>,
+    /// Whether a field holds typed text that is not in its project yet.
+    typing: bool,
     /// What a key asked for, such as a save, and was not done yet.
     later: Option<shortcuts::Later>,
     /// Input for the next picture.
@@ -36,8 +41,14 @@ impl BuilderApp {
     pub fn with_initial_state(state: BuilderState) -> Self {
         Self {
             workspace: BuilderWorkspace::new(state),
+            confirm: if cfg!(test) {
+                |_| true
+            } else {
+                dialogs::confirm
+            },
             theme: Theme::default(),
             applied_theme: None,
+            typing: false,
             later: None,
             waiting: Vec::new(),
         }
@@ -99,16 +110,19 @@ impl BuilderApp {
         self.pump_active_state(ctx);
 
         // A field stores its text when it loses the cursor: that comes before a save or another
-        // tab, and before a window takes the keyboard. Text that came together with Ctrl+S goes
-        // into its field first, so the save waits for a picture without keys.
+        // tab, before a window takes the keyboard, and before the program closes. Text that came
+        // together with Ctrl+S goes into its field first, so the save waits for a picture without
+        // keys.
         let ready = !ctx.input(|i| i.events.iter().any(is_typing));
         let now = self.later.filter(|_| ready);
         let window = self.workspace.active().feedback.modal.is_some();
+        let closing = ctx.input(|i| i.viewport().close_requested());
         let field = ctx
             .memory(egui::Memory::focused)
-            .filter(|&id| now.is_some() || (window && is_behind_windows(ctx, id)));
+            .filter(|&id| now.is_some() || closing || (window && is_behind_windows(ctx, id)));
         if let Some(field) = field {
             ctx.memory_mut(|m| m.surrender_focus(field));
+            self.typing = false;
         }
 
         // §UO6 P2: tier-1 app chrome. The tab strip and status bar sit on the
@@ -182,6 +196,29 @@ impl BuilderApp {
         }
 
         self.show_modal(ctx);
+        let field = ctx.memory(egui::Memory::focused);
+        let in_text = field.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
+        let typed = ctx.input(|i| i.events.iter().any(changes_text));
+        self.typing = in_text && (self.typing || typed);
+        if closing {
+            self.ask_before_closing(ctx);
+        }
+    }
+
+    /// Whether closing the program now loses something in one of the tabs.
+    #[must_use]
+    pub fn has_unsaved_work(&self) -> bool {
+        let mut states = self.workspace.iter().map(|(_, state)| state);
+        self.typing || states.any(|s| s.unsaved_work().is_some())
+    }
+
+    /// Keeps the window open when the user wants to keep unsaved changes. A web page has no such
+    /// window: there the browser asks.
+    fn ask_before_closing(&self, ctx: &egui::Context) {
+        let question = "Close the Builder? Your unsaved changes will be lost.";
+        if self.has_unsaved_work() && !(self.confirm)(question) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
     }
 
     fn pump_active_state(&mut self, ctx: &egui::Context) {
@@ -414,6 +451,15 @@ fn is_typing(event: &egui::Event) -> bool {
     )
 }
 
+fn changes_text(event: &egui::Event) -> bool {
+    use egui::{Event as E, Key};
+    match event {
+        E::Text(_) | E::Paste(_) | E::Cut | E::Ime(_) => true,
+        E::Key { key, .. } => [Key::Backspace, Key::Delete].contains(key),
+        _ => false,
+    }
+}
+
 /// Whether this widget belongs to the page and not to a window over it.
 fn is_behind_windows(ctx: &egui::Context, id: egui::Id) -> bool {
     ctx.read_response(id)
@@ -457,18 +503,24 @@ fn apply_confirm_action(workspace: &mut BuilderWorkspace, action: ConfirmAction)
         A::CloseWorkspace => {
             let _ = workspace.close_active();
         }
+        A::OpenProject(path) => panels::open_project::open(state, &path),
+        A::DiscardIterative => iterative_gen::cancel(state),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builder::state::{BuilderTab, EntityRef, PendingPlace, PendingRename};
+    use crate::builder::state::{
+        BuilderTab, EntityRef, GenStep, IterativeGenSession, PendingPlace, PendingRename,
+    };
+    use crate::builder::BuilderCommand;
     use camino::{Utf8Path, Utf8PathBuf};
     use eframe::App as _;
     use egui::{pos2, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
     use sectorforge::analytics::FactionShare;
-    use sectorforge::sector_model::HexCoord;
+    use sectorforge::random_sector::SectorSize;
+    use sectorforge::sector_model::{GeneratedSector, HexCoord};
     use sectorforge::validation::{Severity, ValidationIssue};
     use sectorforge_gui_core::ui_kit;
 
@@ -561,7 +613,26 @@ mod tests {
             self.settle();
         }
 
+        #[track_caller]
+        fn click_on(&mut self, start: &str) {
+            self.click(self.find(start).center());
+        }
+
+        /// What a click on the × of the window does: whether the program goes on.
+        fn stays_open(&mut self) -> bool {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                ..Default::default()
+            };
+            let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            window.events.push(egui::ViewportEvent::Close);
+            let picture = self.ctx.clone().run(input, |ctx| self.app.draw(ctx));
+            let commands = &picture.viewport_output[&egui::ViewportId::ROOT].commands;
+            commands.contains(&egui::ViewportCommand::CancelClose)
+        }
+
         /// The place of a text that starts like this.
+        #[track_caller]
         fn find(&self, start: &str) -> Rect {
             let found = self.texts.iter().find(|t| t.text.starts_with(start));
             let Some(found) = found else {
@@ -624,6 +695,20 @@ mod tests {
         Screen::new(state, BuilderTab::System, [1366.0, 2000.0])
     }
 
+    /// A new project in the folder `name` of `root`, with every catalog and no systems.
+    fn new_project_in(root: &Utf8Path, name: &str) -> BuilderState {
+        let options = project_io::NewProjectOptions {
+            dest: root.join(name),
+            id: name.into(),
+            title: name.into(),
+            seed: "seed".into(),
+            width: 8,
+            height: 8,
+            preset: None,
+        };
+        project_io::new_project(options).unwrap()
+    }
+
     fn name_in(state: &BuilderState) -> &str {
         &state.sector.systems[0].name
     }
@@ -658,7 +743,7 @@ mod tests {
         ]);
         screen.settle();
         assert!(on_disk("Alpha Prime"));
-        assert!(!screen.state().has_unsaved_changes());
+        assert!(!screen.app.has_unsaved_work());
 
         // The cursor is still there, to go on.
         screen.write("!");
@@ -929,5 +1014,219 @@ mod tests {
         };
         apply_confirm_action(&mut app.workspace, action);
         assert_eq!(app.workspace.len(), 1);
+    }
+
+    /// Goes through every way in which something else takes the place of the open sector.
+    #[test]
+    fn nothing_replaces_unsaved_work_without_a_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        new_project_in(root, "mine");
+        new_project_in(root, "other");
+        let preview = |s: &mut Screen| {
+            let sector = GeneratedSector::empty("found", "Found", "found", 8, 8);
+            s.state().generation.preview.sector = Some(sector);
+            ui_kit::open_section(&s.ctx, &["proj_generation", "gen_live_preview"]);
+            s.settle();
+            s.click_on("✅  Apply preview");
+        };
+
+        // How it starts, and the button that says yes in a window that only asks.
+        type Way<'a> = (&'a str, &'a dyn Fn(&mut Screen), Option<&'a str>);
+        let ways: [Way; 8] = [
+            ("new", &|s| s.click_on("➕  New project…"), None),
+            ("open", &|s| s.click_on("📂  Open project…"), None),
+            ("random", &|s| s.click_on("🎲  Random sector…"), None),
+            (
+                "recent",
+                &|s| {
+                    let path = root.join("other");
+                    crate::builder::panels::open_project::ask_to_open(s.state(), path);
+                },
+                Some("📂  Open"),
+            ),
+            (
+                "wizard",
+                &|s| {
+                    let config = s.state().config.clone();
+                    let mut session =
+                        IterativeGenSession::new(config, "seed".into(), SectorSize::Small);
+                    session.dest = Some(root.join("wizard"));
+                    s.state().iterative_gen = Some(session);
+                    s.state().set_active_tab(BuilderTab::IterativeGen);
+                    s.settle();
+                    s.click_on("✔  Commit…");
+                },
+                None,
+            ),
+            (
+                "found seed",
+                &|s| {
+                    let ctx = s.ctx.clone();
+                    s.state().start_search_seed(&ctx, "found", true).unwrap();
+                },
+                None,
+            ),
+            ("preview", &preview, Some("Replace my sector")),
+            (
+                "tab",
+                &|s| {
+                    let blank = BuilderState::new_blank("b", "B", "seed", 8, 8);
+                    s.app.workspace.push(blank);
+                    s.app.workspace.switch_to(0);
+                    s.settle();
+                    s.click_on("x");
+                },
+                Some("✖  Close"),
+            ),
+        ];
+        for (name, start, yes) in ways {
+            for unsaved in [false, true] {
+                let mut state = project_io::open_project(&root.join("mine")).unwrap();
+                let add = BuilderCommand::AddSystem {
+                    coord: HexCoord { q: 1, r: 1 },
+                    name: "Alpha".into(),
+                    result_id: None,
+                };
+                state.run(add).unwrap();
+                state.dirty = unsaved;
+                let mut screen = Screen::new(state, BuilderTab::Project, [1366.0, 2000.0]);
+
+                let begin = |screen: &mut Screen| {
+                    start(screen);
+                    screen.settle();
+                    // A saved project can still lose its undo history.
+                    let lost = screen.says("unsaved changes will be lost")
+                        || screen.says("has unsaved changes");
+                    assert_eq!(lost, unsaved, "{name}: {:#?}", screen.texts);
+                };
+                begin(&mut screen);
+                if !unsaved {
+                    continue;
+                }
+                screen.press(Modifiers::NONE, Key::Escape);
+                assert!(screen.state().feedback.modal.is_none(), "{name}");
+                assert_eq!(name_in(screen.state()), "Alpha", "{name}");
+                let Some(yes) = yes else { continue };
+                begin(&mut screen);
+                let button = screen.texts.iter().find(|t| t.text == yes).unwrap();
+                screen.click(button.rect.center());
+                assert!(screen.state().sector.systems.is_empty(), "{name}");
+            }
+        }
+
+        // A preview leaves the settings alone, so changed settings are no reason to ask.
+        let mut state = project_io::open_project(&root.join("mine")).unwrap();
+        state.mark_file_dirty("sectorforge.toml");
+        let mut screen = Screen::new(state, BuilderTab::Project, [1366.0, 2000.0]);
+        preview(&mut screen);
+        assert!(screen.says("The preview is your sector now."));
+    }
+
+    #[test]
+    fn the_window_stays_open_when_the_user_keeps_unsaved_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut screen = saved_project(Utf8Path::from_path(dir.path()).unwrap());
+        screen.app.confirm = |_| panic!("nothing is unsaved");
+        assert!(!screen.stays_open());
+
+        // Also text that has not left its field. A web page has to know it before it is asked.
+        click_into_the_name(&mut screen);
+        assert!(!screen.app.has_unsaved_work());
+        screen.write(" Prime");
+        assert!(screen.app.has_unsaved_work());
+        screen.app.confirm = |_| false;
+        assert!(screen.stays_open());
+        assert_eq!(name_in(screen.state()), "Alpha Prime");
+
+        // Also in a tab that is not in front.
+        let blank = BuilderState::new_blank("b", "B", "seed", 8, 8);
+        screen.app.workspace.push(blank);
+        assert!(screen.stays_open());
+        screen.app.confirm = |_| true;
+        assert!(!screen.stays_open());
+    }
+
+    #[test]
+    fn the_wizard_keeps_its_sector_until_the_user_discards_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut screen = Screen::new(new_project_in(root, "p"), BuilderTab::Project, LAPTOP);
+        let wizard = |s: &mut Screen| {
+            let session = s.state().iterative_gen.as_ref();
+            session.map(|w| (w.root_seed.clone(), w.current_step))
+        };
+        let open_wizard = |s: &mut Screen| {
+            s.click_on("PROJECT");
+            s.click_on("🗺  Iterative sector…");
+        };
+
+        // Nothing is done yet, so there is nothing to ask.
+        open_wizard(&mut screen);
+        assert!(wizard(&mut screen).is_some());
+        screen.click_on("✖  Cancel");
+        assert!(wizard(&mut screen).is_none());
+
+        open_wizard(&mut screen);
+        screen.click_on("▶  Next");
+        let under_way = wizard(&mut screen);
+        assert_eq!(under_way.as_ref().unwrap().1, GenStep::Placement);
+        let work = Some("unsaved changes in ITERATIVE");
+        assert_eq!(screen.state().unsaved_work(), work);
+
+        open_wizard(&mut screen);
+        assert_eq!(screen.state().active_tab, BuilderTab::IterativeGen);
+        assert_eq!(wizard(&mut screen), under_way);
+
+        screen.click_on("✖  Cancel");
+        screen.press(Modifiers::NONE, Key::Escape);
+        assert_eq!(wizard(&mut screen), under_way);
+        screen.click_on("✖  Cancel");
+        screen.click_on("✖  Discard");
+        assert!(wizard(&mut screen).is_none());
+        assert!(screen.state().unsaved_work().is_none());
+    }
+
+    #[test]
+    fn a_failed_try_leaves_the_form_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let blank = BuilderState::new_blank("s", "S", "seed", 8, 8);
+        let mut screen = Screen::new(blank, BuilderTab::Project, LAPTOP);
+
+        for (folder, why) in [("", "already exists"), ("free", "no-such-preset")] {
+            screen.state().feedback.modal = Some(ModalKind::NewFromPreset {
+                preset_id: "no-such-preset".into(),
+                dest: root.join(folder),
+                seed: "my own seed".into(),
+                error: None,
+            });
+            screen.settle();
+            screen.click_on("🚀  Create and open");
+            assert!(screen.says("Couldn't create the new sector"));
+            assert!(screen.says(why), "{:#?}", screen.texts);
+            assert!(screen.says("my own seed"));
+        }
+
+        screen.state().feedback.modal = Some(ModalKind::GenerateRandom {
+            size: "small".into(),
+            custom_w: 8,
+            custom_h: 8,
+            seed: "my own seed".into(),
+            baseline: "_full".into(),
+            error: None,
+        });
+        let (size, dest) = (SectorSize::Small, root.join("random"));
+        let preset = "no-such-preset".to_string();
+        let ctx = screen.ctx.clone();
+        let job = &mut screen.state().random_gen;
+        job.spawn(&ctx, size, preset, "my own seed".into(), dest);
+        while screen.state().random_gen.is_running() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            screen.settle();
+        }
+        screen.settle();
+        assert!(screen.says("no-such-preset"), "{:#?}", screen.texts);
+        assert!(screen.says("my own seed"));
     }
 }

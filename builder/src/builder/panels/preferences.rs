@@ -1,16 +1,14 @@
 //! §P6: Preferences panel — exposes the recent-projects MRU as a click-to-open
 //! list. Reads `~/.config/sectorforge/preferences.toml` each frame (cheap; the
-//! file is tiny). Selecting an entry kicks off
-//! [`crate::builder::project_io::open_project`] and replaces the host state on
-//! success.
+//! file is tiny). Selecting an entry opens it in the place of the open project,
+//! see [`super::open_project::ask_to_open`].
 
 use camino::Utf8PathBuf;
 use egui::RichText;
 use sectorforge_gui_core::palette;
 
 use crate::builder::preferences::Preferences;
-use crate::builder::project_io::open_project;
-use crate::builder::{BuilderState, ModalKind};
+use crate::builder::BuilderState;
 
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Preferences");
@@ -43,11 +41,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         let _ = prefs.save();
     }
     if let Some(path) = open_path {
-        match open_project(&path) {
-            Ok(new_state) => *state = new_state,
-            Err(e) => {
-                state.feedback.modal = Some(ModalKind::Message(format!("Open failed: {e}")));
-            }
-        }
+        super::open_project::ask_to_open(state, path);
     }
 }

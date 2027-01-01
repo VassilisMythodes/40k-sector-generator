@@ -79,7 +79,7 @@ use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
 use crate::builder::project_io::free_folder;
-use crate::builder::state::GenStep;
+use crate::builder::state::{ConfirmAction, GenStep};
 use crate::builder::{BuilderState, ModalKind};
 
 /// Phase P entry point. Renders the iterative-generation wizard when a session
@@ -156,7 +156,7 @@ fn show_no_session(ui: &mut Ui) {
 /// The 7-step rail. The current step is highlighted; steps at or before
 /// `accepted_through` are checked; steps *after* the current one are disabled
 /// until reached (you advance with ▶ Next). Clicking an enabled, already-visited
-/// step jumps back to it (re-running its preview).
+/// step jumps to it (re-running its preview).
 fn show_step_rail(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(
         RichText::new("STEPS")
@@ -222,21 +222,8 @@ fn show_step_rail(ui: &mut Ui, state: &mut BuilderState) {
             .color(palette::chrome_text_dim()),
     );
 
-    // Jump back to an enabled, previously-visited step. We only walk via
-    // `step_back` (one at a time) so `current_step`'s preview is always re-run by
-    // the session op; this keeps the rail honest without a bespoke "set_step".
     if let Some(target) = jump_to {
-        if target < current {
-            // Step backward until we land on the target (each hop re-runs the
-            // prefix through the new current step).
-            while state
-                .iterative_gen
-                .as_ref()
-                .is_some_and(|s| s.current_step > target)
-            {
-                state.step_back(ui.ctx());
-            }
-        }
+        state.go_to_step(ui.ctx(), target);
     }
 }
 
@@ -331,8 +318,7 @@ fn show_size_form(ui: &mut Ui, state: &mut BuilderState) {
     );
     if seed_changed {
         if let Some(session) = state.iterative_gen.as_mut() {
-            session.config.generation.seed = seed.clone();
-            session.root_seed = seed;
+            session.set_seed(seed);
         }
         state.note_config_edit(ui.ctx(), GenStep::Size);
     }
@@ -441,7 +427,11 @@ fn show_regions_form(ui: &mut Ui, state: &mut BuilderState) {
         "Approximate number of regions to grow (schema: regions.count). Clamped to fit the grid.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.count).range(0..=64))
+                .add(
+                    egui::DragValue::new(&mut cfg.count)
+                        .range(0..=64)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -451,7 +441,11 @@ fn show_regions_form(ui: &mut Ui, state: &mut BuilderState) {
         "Mean footprint in hexes per region (schema: regions.mean_size). Clamped to >= 1.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.mean_size).range(1..=200))
+                .add(
+                    egui::DragValue::new(&mut cfg.mean_size)
+                        .range(1..=200)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -498,6 +492,7 @@ fn show_regions_form(ui: &mut Ui, state: &mut BuilderState) {
                 .add(
                     egui::DragValue::new(&mut entry.weight)
                         .range(0.0..=100.0)
+                        .clamp_existing_to_range(false)
                         .speed(0.1),
                 )
                 .changed();
@@ -861,7 +856,7 @@ fn faction_card(ui: &mut Ui, idx: usize, fac: &mut FactionDef) -> bool {
             } else {
                 fac.default_disposition.clone()
             };
-            ui_kit::combo(("iter_disp", idx), label).show_ui(ui, |ui| {
+            let list = ui_kit::combo(("iter_disp", idx), label).show_ui(ui, |ui| {
                 for preset in ITER_DISPOSITIONS {
                     if ui
                         .selectable_label(fac.default_disposition == *preset, *preset)
@@ -874,8 +869,9 @@ fn faction_card(ui: &mut Ui, idx: usize, fac: &mut FactionDef) -> bool {
                 ui.add(
                     egui::TextEdit::singleline(&mut fac.default_disposition)
                         .hint_text("custom disposition"),
-                );
+                )
             });
+            super::keep_list_open(ui, list.inner);
             changed |= fac.default_disposition != before;
         },
     );
@@ -888,7 +884,8 @@ fn faction_card(ui: &mut Ui, idx: usize, fac: &mut FactionDef) -> bool {
                 .add(
                     egui::DragValue::new(&mut fac.weight)
                         .speed(0.1)
-                        .range(0.0..=100.0),
+                        .range(0.0..=100.0)
+                        .clamp_existing_to_range(false),
                 )
                 .changed();
         },
@@ -1405,7 +1402,7 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
                 .on_hover_text("Run the full sector and save it as a new project")
                 .clicked()
             {
-                if state.unsaved_work().is_some() {
+                if state.unsaved_work_and(false).is_some() || has_no_factions(state) {
                     state.feedback.modal = Some(ModalKind::CommitIterative); // asks first
                 } else {
                     commit(state, ui);
@@ -1417,7 +1414,15 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
                 .on_hover_text("Discard the in-progress wizard")
                 .clicked()
             {
-                cancel(state);
+                if state.wizard_under_way() {
+                    state.feedback.modal = Some(ModalKind::ConfirmDestructive {
+                        title: "Discard this sector?".into(),
+                        body: "What you did in ITERATIVE will be lost.".into(),
+                        action: ConfirmAction::DiscardIterative,
+                    });
+                } else {
+                    cancel(state);
+                }
             }
         });
         ui.add_space(4.0);
@@ -1433,7 +1438,7 @@ fn reroll_hint(step: GenStep) -> &'static str {
 
 /// Cancel the wizard: detach any in-flight prefix run and clear the transient
 /// session (no command — it is not document state).
-fn cancel(state: &mut BuilderState) {
+pub(crate) fn cancel(state: &mut BuilderState) {
     state.cancel_prefix();
     state.iterative_gen = None;
     // Clear any lingering preview-error so it does not leak onto the next panel.
@@ -1473,8 +1478,16 @@ fn commit(state: &mut BuilderState, ui: &mut Ui) {
     ui.ctx().request_repaint();
 }
 
-/// The popup [`ModalKind::CommitIterative`]: asks before a commit drops unsaved changes, then
-/// shows how far it is.
+/// Whether a commit now gives a sector without factions: the wizard starts with none.
+fn has_no_factions(state: &BuilderState) -> bool {
+    let session = state.iterative_gen.as_ref();
+    let own = session.and_then(|s| s.catalogs_override.as_ref());
+    let roster = &own.unwrap_or(&state.data_catalogs).factions;
+    roster.as_ref().is_none_or(|f| f.factions.is_empty())
+}
+
+/// The popup [`ModalKind::CommitIterative`]: asks before a commit drops unsaved changes or has no
+/// factions, then shows how far it is.
 pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
     ui.ctx().request_repaint();
     let Some(session) = state.iterative_gen.as_mut() else {
@@ -1484,8 +1497,12 @@ pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
     let keys = modal::Keys::new(ui);
     if !session.committing {
         ui.label("The new sector will take the place of the open project.");
-        if let Some(work) = state.unsaved_work() {
+        if let Some(work) = state.unsaved_work_and(false) {
             ui.colored_label(palette::warning(), format!("Your {work} will be lost."));
+        }
+        if has_no_factions(state) {
+            let text = "It has no factions. To add some, cancel and go to the step “Factions”.";
+            ui.colored_label(palette::warning(), text);
         }
         ui.horizontal(|ui| {
             if keys.cancel(&ui.button("Cancel")) {

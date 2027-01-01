@@ -57,6 +57,15 @@ pub(crate) fn keep_list_open(ui: &egui::Ui, field: Option<egui::Response>) {
     }
 }
 
+/// What another project in the place of the open one would cost, if anything.
+pub(crate) fn lost_work(state: &crate::builder::BuilderState) -> Option<String> {
+    let work = state.unsaved_work()?;
+    Some(format!(
+        "Your {work} will be lost: another project takes the place of the open one. To keep them, \
+         cancel and save first."
+    ))
+}
+
 /// Optional-faction dropdown (`—` = unset) labelled via [`faction_name`], with
 /// an `id: …` hover per row. Shared by the surface-region and orbital-blockade
 /// editors (previously a byte-identical copy in each).

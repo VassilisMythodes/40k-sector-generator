@@ -338,8 +338,8 @@ pub struct IterativeGenSession {
 
 impl IterativeGenSession {
     /// Open a fresh wizard. `baseline` is the project's current [`AppConfig`]
-    /// (so `inputs.*` catalog paths, project id/title, output knobs are
-    /// inherited); the **generation knobs** are then overwritten with the
+    /// (so `inputs.*` catalog paths and output knobs are inherited); the
+    /// project id/title and the **generation knobs** are then overwritten with the
     /// byte-deterministic [`build_random_config`] roll for `(seed, size)` so the
     /// wizard opens on exactly the defaults a one-shot
     /// `generate_random_sector_from` would have produced (ITERATIVE_GENERATION.md
@@ -353,10 +353,11 @@ impl IterativeGenSession {
     pub fn new(baseline: AppConfig, seed: String, size: SectorSize) -> Self {
         let rolled = build_random_config(&seed, size);
         let mut config = baseline;
-        // Inherit catalog paths / project / output knobs from the baseline, but
-        // adopt the rolled generation block (seed, square dims, counts, placement
+        // Inherit catalog paths / output knobs from the baseline, but adopt the
+        // rolled name and generation block (seed, square dims, counts, placement
         // / world-selection / routes / relations) so the wizard's starting point
         // is byte-identical to the one-shot roller.
+        config.project = rolled.project;
         config.generation = rolled.generation;
         config.generation.seed = seed.clone();
         Self {
@@ -374,6 +375,13 @@ impl IterativeGenSession {
             committing: false,
             revision: 0,
         }
+    }
+
+    /// Use a seed that the user typed. It names the project too; the settings stay.
+    pub fn set_seed(&mut self, seed: String) {
+        self.config.project = build_random_config(&seed, SectorSize::Small).project;
+        self.config.generation.seed = seed.clone();
+        self.root_seed = seed;
     }
 
     /// True while a prefix worker is in flight.
@@ -791,9 +799,10 @@ impl BuilderState {
     fn finish_commit(&mut self, sector: GeneratedSector) -> Result<(), String> {
         let session = self
             .iterative_gen
-            .as_ref()
+            .as_mut()
             .ok_or("No iterative session is open.")?;
-        let dest = session.dest.clone().ok_or("No destination folder.")?;
+        // Taken out: if nothing can be written there, the next commit asks for another folder.
+        let dest = session.dest.take().ok_or("No destination folder.")?;
         let session_config = session.config.clone();
         let regions_override = session.regions_override.clone();
         // Blank-builder launch: the `_base`-seeded catalog set the run used (see
@@ -896,6 +905,7 @@ impl BuilderState {
                     dim: session.config.generation.sector_width,
                 };
                 let rolled = build_random_config(&seed, size);
+                session.config.project = rolled.project;
                 session.config.generation = rolled.generation;
                 session.config.generation.seed = seed.clone();
                 session.root_seed = seed;
@@ -976,6 +986,21 @@ impl BuilderState {
         };
         session.current_step = prev;
         self.rerun_preview(ctx);
+    }
+
+    /// Whether the wizard holds something that a new one would lose.
+    #[must_use]
+    pub fn wizard_under_way(&self) -> bool {
+        self.iterative_gen.as_ref().is_some_and(|w| w.revision > 0)
+    }
+
+    /// Go to `step`, which was reached before, and re-run the prefix through it. Leaves
+    /// `accepted_through` alone, like [`Self::step_back`].
+    pub fn go_to_step(&mut self, ctx: &egui::Context, step: GenStep) {
+        if let Some(session) = self.iterative_gen.as_mut() {
+            session.current_step = step;
+            self.rerun_preview(ctx);
+        }
     }
 
     /// DAG invalidation (ITERATIVE_GENERATION.md §2.3): clear `accepted_through`
@@ -1466,6 +1491,26 @@ mod step_nav_tests {
         assert_eq!(s.nonces.suffix(Stage::Placement), "");
         // Size invalidates everything downstream.
         assert_eq!(s.accepted_through, None);
+    }
+
+    /// The new sector never carries the name of the open project.
+    #[test]
+    fn every_seed_names_the_project() {
+        let title = |s: &BuilderState| sess(s).config.project.title.clone();
+        let mut state = session_state();
+        assert_eq!(title(&state), "Random Sector seed");
+
+        let session = state.iterative_gen.as_mut().unwrap();
+        session.config.generation.system_count = 5;
+        session.set_seed("typed".into());
+        assert_eq!(title(&state), "Random Sector typed");
+        assert_eq!(sess(&state).root_seed, "typed");
+        let generation = &sess(&state).config.generation;
+        assert_eq!((&*generation.seed, generation.system_count), ("typed", 5));
+
+        state.reroll_step(&ctx(), GenStep::Size);
+        let drawn = build_random_config(&sess(&state).root_seed, SectorSize::Small);
+        assert_eq!(title(&state), drawn.project.title);
     }
 
     // --- no-session no-ops --------------------------------------------------

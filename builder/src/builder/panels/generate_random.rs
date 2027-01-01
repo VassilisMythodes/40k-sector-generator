@@ -105,6 +105,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         custom_h,
         seed,
         baseline,
+        error,
     } = state.feedback.modal.clone().unwrap_or_else(default_modal)
     else {
         return false;
@@ -206,12 +207,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         },
     );
     ui.small("Leave the seed blank to mint a fresh random one (echoed in the project title).");
-    if let Some(work) = state.unsaved_work() {
-        let text = format!(
-            "Your {work} will be lost: the new sector takes the place of the open project. To \
-             keep them, cancel and save first."
-        );
-        ui.colored_label(palette::warning(), text);
+    if let Some(error) = &error {
+        ui.colored_label(palette::danger(), error);
+    }
+    if let Some(warning) = super::lost_work(state) {
+        ui.colored_label(palette::warning(), warning);
     }
     ui.add_space(6.0);
 
@@ -257,28 +257,29 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         custom_h,
         seed,
         baseline,
+        error,
     });
     false
 }
 
-/// Consume a finished generation job. Always returns `true` (dismiss): success
-/// replaces the whole session with the freshly reopened project (whose `modal`
-/// is already `None`, so the window closes); a failure swaps in a message modal.
+/// Consume a finished generation job. Success replaces the whole session with
+/// the freshly reopened project (whose `modal` is already `None`, so the window
+/// closes) and returns `true`; a failure goes into the form, which comes back.
 fn apply_result(state: &mut BuilderState, result: RandomJobResult) -> bool {
-    match result {
+    let why = match result {
         RandomJobResult::Done { dest } => match open_project(&dest) {
-            Ok(new_state) => *state = new_state,
-            Err(e) => {
-                state.feedback.modal = Some(ModalKind::Message(format!(
-                    "Generated the sector but reopening it failed: {e}"
-                )));
+            Ok(new_state) => {
+                *state = new_state;
+                return true;
             }
+            Err(e) => format!("Generated the sector but reopening it failed: {e}"),
         },
-        RandomJobResult::Failed(message) => {
-            state.feedback.modal = Some(ModalKind::Message(message));
-        }
+        RandomJobResult::Failed(message) => message,
+    };
+    if let Some(ModalKind::GenerateRandom { error, .. }) = &mut state.feedback.modal {
+        *error = Some(why);
     }
-    true
+    false
 }
 
 /// Progress popup shown while the background generation worker runs. Returns `true`
@@ -363,5 +364,6 @@ fn default_modal() -> ModalKind {
         custom_h: 16,
         seed: String::new(),
         baseline: "_full".to_string(),
+        error: None,
     }
 }

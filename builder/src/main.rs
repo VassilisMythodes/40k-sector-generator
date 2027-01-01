@@ -173,7 +173,8 @@ struct ScreenshotApp {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ScreenshotApp {
-    fn new(inner: BuilderApp, path: Utf8PathBuf, capture_at: u32) -> Self {
+    fn new(mut inner: BuilderApp, path: Utf8PathBuf, capture_at: u32) -> Self {
+        inner.confirm = |_| true; // nobody is there to answer
         Self {
             inner,
             path,

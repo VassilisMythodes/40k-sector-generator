@@ -179,8 +179,8 @@ impl RandomGenState {
             // A newer dispatch / cancel superseded this job; drop the result.
             return None;
         }
-        // RND-1: failures are surfaced by the caller (it routes
-        // `RandomJobResult::Failed` to a `ModalKind::Message`), so there is no
+        // RND-1: failures are surfaced by the caller (it puts
+        // `RandomJobResult::Failed` into the form), so there is no
         // separate `error` field to populate here.
         Some(result)
     }
