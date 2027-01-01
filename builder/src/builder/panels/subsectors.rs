@@ -216,7 +216,7 @@ fn show_recluster_bar(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector])
         if ui
             .button("↺  Recluster")
             .on_hover_text(
-                "Re-group the systems using the target above. The map regroups on its next refresh; manual moves and capital overrides are kept on top.",
+                "Group the systems again with this target. Your own moves and capitals stay on top.",
             )
             .clicked()
         {

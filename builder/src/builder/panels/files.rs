@@ -128,7 +128,12 @@ fn tab_strip(ui: &mut egui::Ui, state: &mut BuilderState) {
             {
                 new_active = Some(rel.clone());
             }
-            if ui.small_button("×").on_hover_text("Close tab").clicked() {
+            if ui
+                .add_enabled(!dirty, egui::Button::new("×").small())
+                .on_hover_text("Close tab")
+                .on_disabled_hover_text("Save or revert this file first")
+                .clicked()
+            {
                 to_close = Some(rel.clone());
             }
         }
@@ -234,9 +239,11 @@ fn editor_body(ui: &mut egui::Ui, state: &mut BuilderState) {
         state.dirty_files.insert(active.clone());
     }
     if do_revert {
+        // From the disk, because a save of the project may have changed it.
+        let root = state.project_path.as_ref();
+        let disk = root.and_then(|r| sectorforge::fs::read_to_string(r.join(&active)).ok());
         if let Some(b) = state.toml_editor.open.get_mut(&active) {
-            b.buffer = b.original.clone();
-            b.revalidate();
+            *b = OpenTomlBuffer::new(disk.unwrap_or_else(|| b.original.clone()));
         }
         state.dirty_files.remove(&active);
     }
@@ -255,14 +262,18 @@ pub fn save_one(state: &mut BuilderState, rel: &str) -> Result<(), String> {
         .project_path
         .clone()
         .ok_or_else(|| "no project open".to_string())?;
-    let text = state
+    let (text, before) = state
         .toml_editor
         .open
         .get(rel)
-        .map(|b| b.buffer.clone())
+        .map(|b| (b.buffer.clone(), b.original.clone()))
         .ok_or_else(|| format!("{rel} is not open"))?;
     if let Some(msg) = validate_toml(&text) {
         return Err(format!("invalid TOML — fix before saving: {msg}"));
+    }
+    // The text does not have that change and would take it back.
+    if project_io::reload_changes(state, rel, &before) == Some(true) {
+        return Err("this file was also changed in another tab or by another program. Copy your lines, save the project, press Revert, and add them again.".into());
     }
 
     // Keep the typed catalogs in sync with the hand edit. First, because a file that
@@ -285,7 +296,7 @@ pub fn save_one(state: &mut BuilderState, rel: &str) -> Result<(), String> {
 
 /// §PF5: "Save all". Flushes every dirty editor buffer (validating each), then
 /// runs the full `save_project` pass so catalog-derived files and the sector
-/// JSON are persisted too.
+/// JSON are persisted too. A text that is refused stays open, the rest is saved.
 pub fn save_all(state: &mut BuilderState) -> Result<(), String> {
     let dirty: Vec<String> = state
         .toml_editor
@@ -294,10 +305,16 @@ pub fn save_all(state: &mut BuilderState) -> Result<(), String> {
         .filter(|(_, b)| b.is_dirty())
         .map(|(k, _)| k.clone())
         .collect();
-    for rel in &dirty {
-        save_one(state, rel).map_err(|e| format!("{rel}: {e}"))?;
+    let refused: Vec<String> = dirty
+        .iter()
+        .filter_map(|rel| Some(format!("{rel}: {}", save_one(state, rel).err()?)))
+        .collect();
+    project_io::save_project(state).map_err(|e| e.to_string())?;
+    if refused.is_empty() {
+        Ok(())
+    } else {
+        Err(refused.join("\n"))
     }
-    project_io::save_project(state).map_err(|e| e.to_string())
 }
 
 // ── Syntax highlighting ──────────────────────────────────────────────────────
@@ -409,6 +426,7 @@ fn seg(job: &mut LayoutJob, text: &str, color: Color32, font: &FontId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use camino::Utf8Path;
 
     #[test]
     fn is_toml_matches_extension_case_insensitively() {
@@ -424,23 +442,76 @@ mod tests {
         assert_eq!(file_name("sectorforge.toml"), "sectorforge.toml");
     }
 
-    #[test]
-    fn no_save_loses_an_open_text() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = camino::Utf8PathBuf::from_path_buf(dir.path().into()).unwrap();
+    /// A saved project with `relations.toml` open as text.
+    fn open_text(root: &Utf8Path) -> BuilderState {
         let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
         state.config.inputs.relations = Some("relations.toml".into());
         state.data_catalogs.relations = Some(Default::default());
-        project_io::save_project_as(&mut state, &root).unwrap();
+        project_io::save_project_as(&mut state, root).unwrap();
         state.selected_file = Some("relations.toml".into());
         ensure_selected_open(&mut state).unwrap();
+        state
+    }
+
+    #[test]
+    fn a_text_does_not_take_back_a_change_from_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut state = open_text(root);
+        let open = state.toml_editor.open.get_mut("relations.toml").unwrap();
+        open.buffer.push_str("# mine");
+        let relations = state.data_catalogs.relations.as_mut().unwrap();
+        relations.feed_conflict = !relations.feed_conflict;
+        let changed = format!("feed_conflict = {}", relations.feed_conflict);
+
+        assert!(save_one(&mut state, "relations.toml").is_err());
+        assert!(save_all(&mut state).is_err());
+        // The change of the panel is saved, and the text is still there to copy.
+        let saved = sectorforge::fs::read_to_string(root.join("relations.toml")).unwrap();
+        assert!(saved.contains(&changed), "{saved}");
+        let open = &state.toml_editor.open["relations.toml"];
+        assert!(open.buffer.ends_with("# mine"));
+        assert!(state.has_unsaved_changes());
+    }
+
+    #[test]
+    fn a_line_typed_into_any_file_of_a_project_is_saved() {
+        let example = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/m42_project");
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let files = sectorforge::load_project(&example).unwrap().input_digests;
+        assert!(files.len() > 9, "{files:?}");
+        for rel in files.keys() {
+            std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+            std::fs::copy(example.join(rel), root.join(rel)).unwrap();
+        }
+
+        let mut state = project_io::open_project(root).unwrap();
+        for rel in files.keys() {
+            state.selected_file = Some(rel.into());
+            ensure_selected_open(&mut state).unwrap();
+            let open = state.toml_editor.open.get_mut(rel).unwrap();
+            open.buffer.push_str("\n# mine");
+        }
+        save_all(&mut state).unwrap();
+        for rel in files.keys() {
+            let saved = std::fs::read_to_string(root.join(rel)).unwrap();
+            assert!(saved.ends_with("# mine"), "{rel}");
+        }
+    }
+
+    #[test]
+    fn no_save_loses_an_open_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut state = open_text(root);
 
         // TOML, but nothing that the program can read.
         let wrong = "[relations]\nfeed_conflict = \"maybe\"\n";
         let open = state.toml_editor.open.get_mut("relations.toml").unwrap();
         open.buffer = wrong.into();
         assert!(save_all(&mut state).is_err());
-        assert!(project_io::open_project(&root).is_ok());
+        assert!(project_io::open_project(root).is_ok());
         // The Save for the panels does not take the text for saved.
         project_io::save_project(&mut state).unwrap();
         assert_eq!(state.toml_editor.open["relations.toml"].buffer, wrong);

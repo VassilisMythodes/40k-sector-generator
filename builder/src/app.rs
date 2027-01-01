@@ -447,6 +447,7 @@ mod tests {
     use sectorforge::analytics::FactionShare;
     use sectorforge::sector_model::HexCoord;
     use sectorforge::validation::{Severity, ValidationIssue};
+    use sectorforge_gui_core::ui_kit;
 
     /// The whole program on a screen that nobody sees.
     struct Screen {
@@ -833,6 +834,30 @@ mod tests {
             "{:?}",
             screen.texts
         );
+    }
+
+    #[test]
+    fn a_changed_text_closes_only_after_a_save_or_a_revert() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut screen = saved_project(Utf8Path::from_path(dir.path()).unwrap());
+        let file = "sectorforge.toml";
+        screen.state().selected_file = Some(file.into());
+        screen.state().set_active_tab(BuilderTab::Project);
+        ui_kit::open_section(&screen.ctx, &["proj_files"]);
+        screen.settle();
+        let open = screen.state().toml_editor.open.get_mut(file).unwrap();
+        open.buffer.push_str("# mine");
+        screen.state().config.project.title = "Another title".into();
+        project_io::save_project(screen.state()).unwrap();
+        screen.settle();
+
+        screen.click(screen.find("×").center());
+        assert!(screen.state().toml_editor.open.contains_key(file));
+        screen.click(screen.find("↩  Revert").center());
+        let text = &screen.state().toml_editor.open[file].buffer;
+        assert!(text.contains("Another title"), "{text}");
+        screen.click(screen.find("×").center());
+        assert!(screen.state().toml_editor.open.is_empty());
     }
 
     #[test]
