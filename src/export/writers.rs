@@ -150,12 +150,14 @@ impl<W: io::Write> io::Write for ProgressWriter<'_, W> {
 
 /// Write every configured output, with a progress callback invoked across the format writers —
 /// notably a live byte counter for the large `sector.json`. See
-/// [`ExportProgress`].
+/// [`ExportProgress`]. Once `should_cancel` returns `true`, no further format and no further
+/// system map is begun, and the result is [`SectorError::GenerationCancelled`].
 pub fn export_all_with_progress(
     sector: &GeneratedSector,
     output_config: &OutputConfig,
     output_dir: &Utf8Path,
     on_progress: &mut dyn FnMut(ExportProgress),
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<(), SectorError> {
     fs::create_dir_all(output_dir).map_err(|e| SectorError::io(output_dir.as_str(), e))?;
     on_progress(ExportProgress::Started {
@@ -173,6 +175,9 @@ pub fn export_all_with_progress(
         .map_err(|e| SectorError::InvalidConfig(format!("outputs.bitmap.theme: {e}")))?;
     let mut wrote_image = false;
     for fmt in &output_config.formats {
+        if should_cancel() {
+            return Err(SectorError::GenerationCancelled);
+        }
         on_progress(ExportProgress::FormatStarted { format: *fmt });
         match fmt {
             OutputFormat::Json => write_json(sector, output_dir, output_config, on_progress)?,
@@ -213,6 +218,7 @@ pub fn export_all_with_progress(
             bm.system_scale,
             sys_opts,
             on_progress,
+            should_cancel,
         )?;
     }
 

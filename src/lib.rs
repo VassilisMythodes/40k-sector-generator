@@ -470,7 +470,7 @@ pub fn export_sector(
     output_config: &config::OutputConfig,
     output_dir: impl AsRef<Utf8Path>,
 ) -> Result<(), SectorError> {
-    export::export_all_with_progress(sector, output_config, output_dir.as_ref(), &mut |_| {})
+    export_sector_with_progress(sector, output_config, output_dir, |_| {})
 }
 
 /// Like [`export_sector`], but reports progress through `on_progress` — chiefly
@@ -489,7 +489,8 @@ pub fn export_sector_with_progress<F>(
 where
     F: FnMut(ExportProgress),
 {
-    export::export_all_with_progress(sector, output_config, output_dir.as_ref(), &mut on_progress)
+    let dir = output_dir.as_ref();
+    export::export_all_with_progress(sector, output_config, dir, &mut on_progress, &|| false)
 }
 
 /// §8 NEW.md: read-only sector analytics dashboard.

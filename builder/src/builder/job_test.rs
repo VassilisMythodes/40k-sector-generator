@@ -11,11 +11,11 @@ use sectorforge::segmentum::SegmentumFile;
 use sectorforge::{ProjectInput, RerollNonces, Stage};
 use sectorforge_gui_core::jobs::{run_received_job, start_job, Job};
 
-use super::export_run::{ExportJob, ExportJobResult};
+use super::export_run::{ExportJob, ExportJobResult, ExportState};
 use super::preview::{PreviewJob, PreviewJobResult};
 use super::random_run::RandomJob;
 use super::search_run::{SearchJob, SearchJobResult};
-use super::segmentum_run::{ComposeJob, ComposeJobResult};
+use super::segmentum_run::{ComposeJob, ComposeJobResult, SegmentumState};
 use super::state::{IterativeJobResult, PrefixJob};
 use super::DataCatalogs;
 
@@ -177,6 +177,48 @@ fn a_cancelled_random_sector_leaves_no_folder() {
         assert_eq!(dest.join("out/sector.json").exists(), !cancel);
         assert_eq!(dest.exists(), !cancel);
     }
+}
+
+/// A web worker is gone at once. A thread looks before each file whether it should go on.
+#[test]
+fn a_cancelled_export_or_segmentum_writes_no_more_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = Utf8Path::from_path(tmp.path()).unwrap();
+    let ctx = egui::Context::default();
+    let mut config = project().config;
+    config.outputs.formats = vec![OutputFormat::Bitmap];
+    let sector = sectorforge::generate_sector(project()).unwrap();
+    let systems = sector.systems.len();
+    let job = ExportJob {
+        sector: sector.into(),
+        config,
+        reports: None,
+        only: None,
+        dir: dir.join("export"),
+    };
+    let mut export = ExportState::default();
+    export.spawn_bundle(&ctx, job);
+    while export.is_running() {
+        if export.status_text().is_some_and(|s| s.contains("maps")) {
+            export.cancel();
+        }
+        export.pump();
+    }
+    let said = export.result.unwrap().unwrap_err();
+    assert!(said.starts_with("Cancelled."), "{said}");
+    let maps = std::fs::read_dir(dir.join("export/systems")).unwrap();
+    assert!(maps.count() < systems);
+
+    let text = std::fs::read_to_string(examples().join("segmentum_example.toml")).unwrap();
+    let mut segmentum = SegmentumState::default();
+    let file = toml::from_str(&text).unwrap();
+    segmentum.spawn(&ctx, file, examples(), dir.join("segmentum"));
+    segmentum.cancel();
+    while segmentum.is_running() {
+        segmentum.pump();
+    }
+    let said = segmentum.result.unwrap().unwrap_err();
+    assert!(said.starts_with("Cancelled."), "{said}");
 }
 
 /// `run_job` in `builder/src/page.rs` tells the jobs apart by name.

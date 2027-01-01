@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use sectorforge::briefing::{self, AudiencePreset};
 use sectorforge::config::{AppConfig, OutputFormat};
+use sectorforge::export::export_all_with_progress;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::{ExportProgress, SectorError};
 use sectorforge_gui_core::human_bytes;
@@ -184,6 +185,11 @@ pub fn write_overlay(
     }
 }
 
+/// What a job says that was cancelled while it wrote into `dir`.
+pub(super) fn cancelled(dir: &Utf8Path) -> String {
+    format!("Cancelled. What was already written stays in {dir}")
+}
+
 /// Writes `sector` under `config.outputs` into `dir`.
 #[derive(Serialize, Deserialize)]
 pub struct ExportJob {
@@ -228,6 +234,9 @@ impl Job for ExportJob {
         let mut failures = Vec::new();
         if let Some(cats) = &self.reports {
             for (i, overlay) in OVERLAYS.iter().enumerate() {
+                if job_ctx.is_cancelled() {
+                    return ExportJobResult::Failed(cancelled(dir));
+                }
                 let name = overlay.label();
                 job_ctx.set_status(format!("Writing report {} of {reports}: {name}…", i + 1));
                 let written = write_overlay(sector, config, cats, dir, *overlay);
@@ -257,10 +266,13 @@ impl Job for ExportJob {
             }
             _ => {}
         };
-        if let Err(e) =
-            sectorforge::export_sector_with_progress(sector, outputs, dir, &mut on_progress)
-        {
-            return ExportJobResult::Failed(format!("The export failed: {e}"));
+        let cancel = || job_ctx.is_cancelled();
+        match export_all_with_progress(sector, outputs, dir, &mut on_progress, &cancel) {
+            Ok(()) => {}
+            Err(SectorError::GenerationCancelled) => {
+                return ExportJobResult::Failed(cancelled(dir));
+            }
+            Err(e) => return ExportJobResult::Failed(format!("The export failed: {e}")),
         }
         job_ctx.set_progress(1.0);
         if !failures.is_empty() {
@@ -308,8 +320,11 @@ pub struct ExportState {
     pub result: Option<Result<String, String>>,
     /// In-flight async bundle export. `Some` between dispatch and result drain.
     pub job: Option<JobHandle<ExportJobResult>>,
-    /// Bumped on every dispatch / cancel; stale worker results are dropped.
+    /// Bumped on every dispatch; stale worker results are dropped.
     pub revision: u64,
+    /// What the last bundle has written as `sector.json`. In the folder of the
+    /// project that is no change from outside.
+    pub exported: Option<Arc<GeneratedSector>>,
 }
 
 impl Default for ExportState {
@@ -325,6 +340,7 @@ impl Default for ExportState {
             result: None,
             job: None,
             revision: 0,
+            exported: None,
         }
     }
 }
@@ -348,7 +364,11 @@ impl ExportState {
     /// Latest live status line the worker posted (e.g. the `sector.json` byte
     /// counter), or `None` when idle / not yet reported.
     pub fn status_text(&self) -> Option<String> {
-        self.job.as_ref().and_then(JobHandle::status)
+        let job = self.job.as_ref()?;
+        if job.is_cancelled() {
+            return Some("Cancelling…".into());
+        }
+        job.status()
     }
 
     /// Dispatch an async export, streaming [`ExportProgress`] so the UI stays
@@ -359,6 +379,9 @@ impl ExportState {
         if let Some(job) = self.job.take() {
             job.cancel();
         }
+        if job.only.is_none() {
+            self.exported = Some(job.sector.clone());
+        }
         self.job = Some(start_job(
             ExportJob::NAME,
             self.revision,
@@ -368,13 +391,11 @@ impl ExportState {
         ));
     }
 
-    /// Detach the in-flight job (the worker keeps running; its result is dropped
-    /// on the next [`Self::pump`] because the revision no longer matches).
+    /// Stops the in-flight job before its next file. It runs until [`Self::pump`] hears from it.
     pub fn cancel(&mut self) {
-        if let Some(job) = self.job.take() {
+        if let Some(job) = &self.job {
             job.cancel();
         }
-        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Per-frame drain: takes over the result of the job once it is there.
@@ -384,6 +405,11 @@ impl ExportState {
             .as_ref()
             .and_then(|job| match job.receiver.try_recv() {
                 Ok(result) => Some((job.revision, result)),
+                // A web worker takes its files with it.
+                Err(TryRecvError::Disconnected) if job.is_cancelled() => Some((
+                    job.revision,
+                    ExportJobResult::Failed("Cancelled. Nothing was written.".into()),
+                )),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
                     ExportJobResult::Failed(stopped("The export", "it gave no result.")),
@@ -394,7 +420,7 @@ impl ExportState {
             return;
         };
         self.job = None;
-        // A newer dispatch / cancel supersedes this job; drop the result.
+        // A newer dispatch supersedes this job; drop the result.
         if revision == self.revision {
             self.result = Some(match result {
                 ExportJobResult::Done(message) => Ok(message),
