@@ -1,6 +1,5 @@
 //! Sector export: JSON, Markdown, manifest. All file-creating code lives here.
 
-use std::fs;
 use std::io::{self, BufWriter, Write as _};
 
 use camino::Utf8Path;
@@ -8,6 +7,7 @@ use serde::Serialize;
 
 use crate::config::{OutputConfig, OutputFormat};
 use crate::errors::SectorError;
+use crate::fs;
 use crate::render;
 use crate::sector_model::GeneratedSector;
 
@@ -94,6 +94,8 @@ pub enum ExportProgress {
     PerSystemJson { current: usize, total: usize },
     /// A format writer finished; `bytes` is its primary file size on disk.
     FormatComplete { format: OutputFormat, bytes: u64 },
+    /// The maps of the single systems, which follow the formats. They take far longer.
+    SystemMaps { current: usize, total: usize },
     /// All format writers finished.
     Complete,
 }
@@ -148,12 +150,14 @@ impl<W: io::Write> io::Write for ProgressWriter<'_, W> {
 
 /// Write every configured output, with a progress callback invoked across the format writers —
 /// notably a live byte counter for the large `sector.json`. See
-/// [`ExportProgress`].
+/// [`ExportProgress`]. Once `should_cancel` returns `true`, no further format and no further
+/// system map is begun, and the result is [`SectorError::GenerationCancelled`].
 pub fn export_all_with_progress(
     sector: &GeneratedSector,
     output_config: &OutputConfig,
     output_dir: &Utf8Path,
     on_progress: &mut dyn FnMut(ExportProgress),
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<(), SectorError> {
     fs::create_dir_all(output_dir).map_err(|e| SectorError::io(output_dir.as_str(), e))?;
     on_progress(ExportProgress::Started {
@@ -167,26 +171,29 @@ pub fn export_all_with_progress(
     }
 
     let bm = &output_config.bitmap;
-    let map_theme = crate::map_theme::resolve_map_theme(&bm.theme)
-        .map_err(|e| SectorError::InvalidConfig(format!("outputs.bitmap.theme: {e}")))?;
+    let opts = crate::bitmap::RenderOptions {
+        heatmap: bm.heatmap,
+        theme: crate::map_theme::resolve_map_theme(&bm.theme)
+            .map_err(|e| SectorError::InvalidConfig(format!("outputs.bitmap.theme: {e}")))?,
+        route_view_mode: crate::sector_model::RouteViewMode::default(),
+    };
     let mut wrote_image = false;
     for fmt in &output_config.formats {
+        if should_cancel() {
+            return Err(SectorError::GenerationCancelled);
+        }
         on_progress(ExportProgress::FormatStarted { format: *fmt });
         match fmt {
             OutputFormat::Json => write_json(sector, output_dir, output_config, on_progress)?,
             OutputFormat::Markdown => write_markdown(sector, output_dir)?,
             OutputFormat::Bitmap => {
-                let opts = crate::bitmap::RenderOptions {
-                    heatmap: bm.heatmap,
-                    theme: map_theme.clone(),
-                    route_view_mode: crate::sector_model::RouteViewMode::default(),
-                };
+                let opts = opts.clone();
                 crate::bitmap::write_bitmap_with(sector, output_dir, bm.sector_scale, None, opts)?;
                 wrote_image = true;
             }
             OutputFormat::Svg => {
                 let svg_path = output_dir.join("sector.svg");
-                crate::svg_export::write_sector_svg_to(sector, &svg_path, None)?;
+                crate::svg_export::write_sector_svg_to_with(sector, &svg_path, None, &opts)?;
             }
             OutputFormat::Html => {
                 crate::html_export::write_html(sector, output_dir, &output_config.html)?;
@@ -203,9 +210,16 @@ pub fn export_all_with_progress(
     if wrote_image && bm.render_systems {
         let sys_opts = crate::system_map::SystemRenderOptions {
             faction_fill: bm.faction_fill,
-            theme: map_theme,
+            theme: opts.theme,
         };
-        crate::system_map::write_system_maps(sector, output_dir, bm.system_scale, sys_opts)?;
+        crate::system_map::write_system_maps(
+            sector,
+            output_dir,
+            bm.system_scale,
+            sys_opts,
+            on_progress,
+            should_cancel,
+        )?;
     }
 
     on_progress(ExportProgress::Complete);
@@ -284,7 +298,7 @@ fn write_per_system_json_files(
     fs::create_dir_all(&systems_dir).map_err(|e| SectorError::io(systems_dir.as_str(), e))?;
     let total = sector.systems.len();
     for (i, sys) in sector.systems.iter().enumerate() {
-        let path = systems_dir.join(format!("{}.json", sys.id));
+        let path = systems_dir.join(format!("{}.json", file_stem(&sys.id)));
         let text = format
             .render(sys)
             .map_err(|e| SectorError::export(path.as_str(), e.to_string()))?;
@@ -303,7 +317,7 @@ fn remove_per_system_json_files(
 ) -> Result<(), SectorError> {
     let systems_dir = output_dir.join("systems");
     for sys in &sector.systems {
-        let path = systems_dir.join(format!("{}.json", sys.id));
+        let path = systems_dir.join(format!("{}.json", file_stem(&sys.id)));
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -372,13 +386,20 @@ pub fn export_bundle_with_progress(
     write_markdown(sector, &out_dir)?;
 
     if let Some(src) = data_dir {
-        let dest = sector_dir.join("data");
-        copy_dir_filtered(src, &dest)?;
+        fs::copy_dir(src, &sector_dir.join("data"), |path, is_dir| {
+            fs::same_place(path, &sector_dir) || (!is_dir && is_image_path(path))
+        })?;
     }
     Ok(())
 }
 
-fn sanitize_dir_name(name: &str) -> String {
+/// `id` in a file name. The id of someone else's file must not lead out of the folder.
+pub fn file_stem(id: &str) -> String {
+    id.replace(['/', '\\', ':'], "_")
+}
+
+/// `name` as the name of a folder.
+pub fn sanitize_dir_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| {
@@ -394,33 +415,6 @@ fn sanitize_dir_name(name: &str) -> String {
     } else {
         cleaned
     }
-}
-
-fn copy_dir_filtered(src: &Utf8Path, dest: &Utf8Path) -> Result<(), SectorError> {
-    fs::create_dir_all(dest).map_err(|e| SectorError::io(dest.as_str(), e))?;
-    let entries = fs::read_dir(src).map_err(|e| SectorError::io(src.as_str(), e))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| SectorError::io(src.as_str(), e))?;
-        let file_name = entry.file_name();
-        let name = match file_name.to_str() {
-            Some(s) => s.to_string(),
-            None => continue,
-        };
-        let src_path = src.join(&name);
-        let dest_path = dest.join(&name);
-        let file_type = entry
-            .file_type()
-            .map_err(|e| SectorError::io(src_path.as_str(), e))?;
-        if file_type.is_dir() {
-            copy_dir_filtered(&src_path, &dest_path)?;
-        } else if file_type.is_file() {
-            if is_image_path(&src_path) {
-                continue;
-            }
-            fs::copy(&src_path, &dest_path).map_err(|e| SectorError::io(src_path.as_str(), e))?;
-        }
-    }
-    Ok(())
 }
 
 fn is_image_path(path: &Utf8Path) -> bool {

@@ -1,13 +1,14 @@
 //! "New from preset" gallery (§9 NEW.md). A modal-ish window that lists every
 //! preset under `presets/` and lets the user scaffold a new project directory
 //! from one. Selecting a preset triggers the same `presets::scaffold` call as
-//! the CLI `new` command. The GUI does NOT auto-load the new project — it
-//! prints the next-step CLI invocation in a status line.
+//! the CLI `new` command. The new project is opened only if the user ticks the
+//! box for it; otherwise a status line names the next step.
 
 use camino::{Utf8Path, Utf8PathBuf};
 use egui::{RichText, ScrollArea, Ui};
 
 use sectorforge::presets::{self, PresetEntry};
+use sectorforge_gui_core::dialogs;
 
 use super::palette;
 
@@ -83,7 +84,24 @@ pub(crate) fn show(ui: &mut Ui, state: &mut PresetGalleryState) {
     ui.text_edit_singleline(&mut state.seed_text);
     ui.add_space(8.0);
 
-    ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+    if !state.status.is_empty() {
+        let color = if state.status.starts_with("OK") {
+            palette::success()
+        } else {
+            palette::danger()
+        };
+        ui.label(RichText::new(&state.status).color(color));
+        let next = if cfg!(target_arch = "wasm32") {
+            "Next: press FILES at the top of the page and choose \"Open in Builder\"."
+        } else {
+            "Next: make its sector, in the Builder or with \
+             `cargo run --bin sectorforge -- generate --project <dest>`."
+        };
+        ui.label(RichText::new(next).color(palette::chrome_text_dim()));
+        ui.add_space(8.0);
+    }
+
+    ScrollArea::vertical().show(ui, |ui| {
         for entry in &entries {
             ui.group(|ui| {
                 ui.label(
@@ -99,11 +117,13 @@ pub(crate) fn show(ui: &mut Ui, state: &mut PresetGalleryState) {
                     .button(RichText::new("CREATE PROJECT FROM THIS PRESET"))
                     .clicked()
                 {
-                    let dest_str = state.dest_text.trim();
-                    if dest_str.is_empty() {
-                        state.status = "Set a destination directory first.".into();
+                    let typed = state.dest_text.trim();
+                    let dest = if cfg!(target_arch = "wasm32") {
+                        dialogs::in_projects(typed, None)
                     } else {
-                        let dest = Utf8PathBuf::from(dest_str);
+                        Some(typed.into()).filter(|_| !typed.is_empty())
+                    };
+                    if let Some(dest) = dest {
                         let seed = if state.seed_text.trim().is_empty() {
                             None
                         } else {
@@ -127,27 +147,13 @@ pub(crate) fn show(ui: &mut Ui, state: &mut PresetGalleryState) {
                                 state.status = format!("FAILED: {e}");
                             }
                         }
+                    } else {
+                        state.status = "Set a destination directory first.".into();
                     }
                 }
             });
             ui.add_space(6.0);
         }
+        crate::ui_kit::follow_focus(ui);
     });
-
-    if !state.status.is_empty() {
-        ui.add_space(8.0);
-        let color = if state.status.starts_with("OK") {
-            palette::success()
-        } else {
-            palette::danger()
-        };
-        ui.label(RichText::new(&state.status).color(color));
-        ui.label(
-            RichText::new(
-                "Next: launch the GUI with `--project <dest>` or run \
-                 `cargo run --bin sectorforge -- generate --project <dest>`.",
-            )
-            .color(palette::chrome_text_dim()),
-        );
-    }
 }

@@ -24,8 +24,9 @@ use sectorforge_gui_core::ui_kit;
 
 use super::{
     analytics, briefing, control, diff, economy, export, factions, history, hooks, interestingness,
-    invariants as invariants_panel, iterative_gen, map, missions, personae, project, prose,
-    regions, relations, routes, search, segmentum, sites, subsectors, system, validation, world,
+    invariants as invariants_panel, is_writing, iterative_gen, map, missions, personae, project,
+    prose, regions, relations, routes, search, segmentum, sites, subsectors, system, text_buf,
+    validation, world,
 };
 
 /// §UO6 P2: the top tab strip grouped into labeled clusters. Every
@@ -204,6 +205,7 @@ pub fn show_nav_rail(ui: &mut egui::Ui, state: &mut BuilderState) {
                     );
                 });
             }
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -260,7 +262,16 @@ fn cluster_of(tab: BuilderTab) -> Option<&'static str> {
 
 /// Dispatch the active tab to its panel module (§N2).
 pub fn show_active_panel(ui: &mut egui::Ui, state: &mut BuilderState) {
-    match state.active_tab {
+    // One drag, or one visit of a field, is one undo step.
+    let ctx = ui.ctx().clone();
+    let (held, released) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_released()));
+    let focused = ctx.memory(egui::Memory::focused);
+    let focused = focused.and_then(|id| ctx.read_response(id));
+    let in_field = focused.is_some_and(|w| w.sense.drag); // each press of a button is a step
+    let goes_on = held || released || in_field;
+    state.drag_step = goes_on.then(|| state.drag_step.unwrap_or(usize::MAX));
+    // With an id of its own each tab keeps its own scroll position.
+    ui.push_id(state.active_tab, |ui| match state.active_tab {
         BuilderTab::Project => project::show(ui, state),
         BuilderTab::Map => map::show(ui, state),
         BuilderTab::System => system::show(ui, state),
@@ -292,6 +303,10 @@ pub fn show_active_panel(ui: &mut egui::Ui, state: &mut BuilderState) {
         // `validation_report` directly for an always-visible summary.
         BuilderTab::Validation => validation::show(ui, state),
         BuilderTab::Invariants => invariants_panel::show(ui, state),
+    });
+    if (released && !is_writing(&ctx)) || text_buf::has_left_field(&ctx) {
+        state.drag_step = None;
+        let _ = state.flush_catalog_session();
     }
 }
 

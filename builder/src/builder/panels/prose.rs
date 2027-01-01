@@ -2,17 +2,15 @@
 //!
 //! §PR1  Per-system prose editor: rows render the derived paragraphs from the
 //!       cached [`ProseReport`] published by [`BuilderState::recompute_prose`].
-//!       An "Override" toggle flips
+//!       A "Write my own" toggle flips
 //!       [`ProseConfig::overrides::systems`](sectorforge::prose::ProseOverrides)
 //!       for the selected system; while on, the text-edit box edits the
 //!       replacement prose, and the derived paragraphs stay cached on
-//!       [`SystemProse::derived_paragraphs`] so a one-click "Revert" can
-//!       restore them. Overrides survive every "Regenerate prose" pass
-//!       because they live inside `data_catalogs.prose`.
-//! §PR2  Per-sector overview editor: same Override toggle / text-edit pattern
-//!       bound to [`ProseOverrides::overview`]. `overview_is_override` on the
-//!       cached report mirrors the toggle state so the panel can flag the
-//!       "authored" badge.
+//!       [`SystemProse::derived_paragraphs`] so a one-click "Use generated
+//!       text" can restore them. Overrides survive every "Regenerate prose"
+//!       pass because they live inside `data_catalogs.prose`.
+//! §PR2  Per-sector overview editor: same toggle / text-edit pattern
+//!       bound to [`ProseOverrides::overview`].
 //! §PR3  Tone preset selector: a `ComboBox` over
 //!       [`ProseTone::Gazetteer`] / [`ProseTone::Dispatch`] bound to
 //!       [`ProseConfig::tone`]. Changing the tone rewrites the derived
@@ -27,7 +25,7 @@
 //! mutations land in [`BuilderState::data_catalogs::prose`] and the recompute
 //! pass rewrites the published overlay.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::SystemId;
 use sectorforge::prose::{ProseConfig, ProseTone};
@@ -49,7 +47,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Prose");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "The flavour text for your sector — a sector overview plus a paragraph for each system. \
          Regenerate to refresh it; anything you write by hand is kept.",
     );
@@ -95,7 +93,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                                     DEFAULT_PROSE_PATH.to_string(),
                                 ),
                             };
-                            ui.colored_label(Color32::DARK_GRAY, status)
+                            ui.colored_label(palette::chrome_text_dim(), status)
                                 .on_hover_text(format!("File: {where_hover}"));
                         },
                     );
@@ -114,6 +112,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     });
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -145,9 +144,7 @@ fn show_header_actions(ui: &mut Ui, state: &mut BuilderState) {
             .data_catalogs
             .prose
             .as_ref()
-            .and_then(|c| c.overrides.overview.as_deref())
-            .map(|t| !t.trim().is_empty())
-            .unwrap_or(false);
+            .is_some_and(|c| c.overrides.overview.is_some());
         ui.label(format!(
             "{systems} system(s)  ·  {overrides_count} hand-written{}",
             if overview_override {
@@ -210,7 +207,7 @@ fn show_tone_section(ui: &mut Ui, state: &mut BuilderState) {
         },
     );
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Tone only affects generated text — anything you write by hand is stored as-is and ignores this setting.",
     );
     if changed {
@@ -222,16 +219,9 @@ fn show_tone_section(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Sector overview").strong());
-    let report = state.prose_report.clone();
+    let derived_overview = state.prose_report.as_ref().map(|r| r.overview.clone());
     let cfg = state.data_catalogs.prose.get_or_insert_default();
-
-    let derived_overview = report.as_ref().map(|r| r.overview.clone());
-    let mut is_override = cfg
-        .overrides
-        .overview
-        .as_ref()
-        .map(|t| !t.trim().is_empty())
-        .unwrap_or(false);
+    let mut is_override = cfg.overrides.overview.is_some();
     let mut changed = false;
 
     ui.horizontal_wrapped(|ui| {
@@ -255,22 +245,18 @@ fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
         if is_override {
             ui.colored_label(palette::warning(), "Hand-written");
         } else {
-            ui.colored_label(Color32::DARK_GRAY, "Generated");
+            ui.colored_label(palette::chrome_text_dim(), "Generated");
         }
     });
 
     if is_override {
-        let mut text = cfg.overrides.overview.clone().unwrap_or_default();
-        let resp = ui.add(
-            egui::TextEdit::multiline(&mut text)
+        let text = cfg.overrides.overview.get_or_insert_default();
+        changed |= super::edit_text(ui, text, |t| {
+            egui::TextEdit::multiline(t)
                 .desired_width(f32::INFINITY)
                 .desired_rows(4)
-                .hint_text("Type the sector overview here..."),
-        );
-        if resp.changed() {
-            cfg.overrides.overview = Some(text);
-            changed = true;
-        }
+                .hint_text("Type the sector overview here...")
+        });
     } else if let Some(text) = derived_overview {
         ui.add(
             egui::TextEdit::multiline(&mut text.as_str())
@@ -296,7 +282,7 @@ fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
 /// reading column. Both run sequentially so each takes `state` fresh.
 fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Per-system prose").strong());
-    let Some(report) = state.prose_report.clone() else {
+    let Some(report) = &state.prose_report else {
         ui_kit::placeholder(
             ui,
             "No prose yet — click \"Regenerate prose\" above to create it.",
@@ -306,7 +292,7 @@ fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
     if report.system_entries.is_empty() {
         ui_kit::placeholder(
             ui,
-            "This sector has no systems yet — add some before writing prose.",
+            "No per-system entries. They need systems in the sector and “Per-system entries” switched on.",
         );
         return;
     }
@@ -335,7 +321,8 @@ fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
                 .as_ref()
                 .map(label_for)
                 .unwrap_or_else(|| "Pick a system…".to_string());
-            ui_kit::combo("pr1_system", current_label).show_ui(ui, |ui| {
+            let list = ui_kit::combo("pr1_system", current_label).truncate();
+            list.show_ui(ui, |ui| {
                 for e in &report.system_entries {
                     if ui
                         .selectable_label(
@@ -348,17 +335,17 @@ fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
                     }
                 }
             });
-            if let Some(sid) = selected.as_ref() {
-                if ui
-                    .link("Open in System tab  →")
-                    .on_hover_text("Jump to the System tab to edit this system's data.")
-                    .clicked()
-                {
-                    state.focus_entity(EntityRef::System(sid.clone()));
-                }
-            }
         },
     );
+    if let Some(sid) = selected.as_ref() {
+        if ui
+            .link("Open in System tab  →")
+            .on_hover_text("Jump to the System tab to edit this system's data.")
+            .clicked()
+        {
+            state.focus_entity(EntityRef::System(sid.clone()));
+        }
+    }
     if selected != state.selection.prose_system_id {
         state.selection.prose_system_id = selected.clone();
     }
@@ -367,7 +354,7 @@ fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
 // ── §PR1 per-system editor (right reading column) ─────────────────────────
 
 fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
-    let Some(report) = state.prose_report.clone() else {
+    let Some(report) = &state.prose_report else {
         return;
     };
     if report.system_entries.is_empty() {
@@ -392,12 +379,7 @@ fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
     };
 
     let cfg = state.data_catalogs.prose.get_or_insert_default();
-    let mut is_override = cfg
-        .overrides
-        .systems
-        .get(&sid)
-        .map(|t| !t.trim().is_empty())
-        .unwrap_or(false);
+    let mut is_override = cfg.overrides.systems.contains_key(&sid);
     let mut changed = false;
 
     ui.horizontal_wrapped(|ui| {
@@ -428,22 +410,18 @@ fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
                 changed = true;
             }
         } else {
-            ui.colored_label(Color32::DARK_GRAY, "Generated");
+            ui.colored_label(palette::chrome_text_dim(), "Generated");
         }
     });
 
     if is_override {
-        let mut text = cfg.overrides.systems.get(&sid).cloned().unwrap_or_default();
-        let resp = ui.add(
-            egui::TextEdit::multiline(&mut text)
+        let text = cfg.overrides.systems.entry(sid.clone()).or_default();
+        changed |= super::edit_text(ui, text, |t| {
+            egui::TextEdit::multiline(t)
                 .desired_width(f32::INFINITY)
                 .desired_rows(8)
-                .hint_text("Type this system's prose here..."),
-        );
-        if resp.changed() {
-            cfg.overrides.systems.insert(sid.clone(), text);
-            changed = true;
-        }
+                .hint_text("Type this system's prose here...")
+        });
         if !entry.derived_paragraphs.is_empty() {
             ui.collapsing("Generated text (for reference)", |ui| {
                 for p in &entry.derived_paragraphs {
@@ -493,7 +471,7 @@ fn ensure_prose_catalog(state: &mut BuilderState) {
 fn on_catalog_edited(state: &mut BuilderState) {
     // Audit finding #8: arm the coalescing session (see personae.rs).
     state.note_catalog_edit();
-    state.mark_catalog_dirty(state.config.inputs.prose.clone(), DEFAULT_PROSE_PATH);
+    state.mark_catalog_dirty(|i| &mut i.prose, DEFAULT_PROSE_PATH);
     state.mark_validation_dirty();
     if state.prose_auto_recompute {
         state.recompute_prose();

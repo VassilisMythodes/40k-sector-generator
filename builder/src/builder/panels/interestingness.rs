@@ -82,7 +82,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Interestingness");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Pick a target feel, score your sector against it, and tune the bands each metric should fall in.",
     );
     ui.separator();
@@ -114,6 +114,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     show_metrics_chart(right, state);
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -146,7 +147,7 @@ fn show_profile_row(ui: &mut Ui, state: &mut BuilderState) {
         },
     );
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         profile_blurb(state.interestingness_panel.profile),
     );
 }
@@ -184,15 +185,22 @@ fn show_score_row(ui: &mut Ui, state: &mut BuilderState) {
     if !report.strengths.is_empty() {
         ui.label(RichText::new("Strengths").strong());
         for s in &report.strengths {
-            ui.colored_label(palette::success(), format!("• {s}"));
+            ui.colored_label(palette::success(), score_line(s));
         }
     }
     if !report.weaknesses.is_empty() {
         ui.label(RichText::new("Weaknesses").strong());
         for w in &report.weaknesses {
-            ui.colored_label(palette::danger(), format!("• {w}"));
+            ui.colored_label(palette::danger(), score_line(w));
         }
     }
+}
+
+/// A line of the report with the names of this tab.
+fn score_line(line: &str) -> String {
+    let (name, rest) = line.split_once(':').unwrap_or((line, ""));
+    let rest = rest.replace("..=", " to ");
+    format!("• {}:{rest}", metric_label(name).text())
 }
 
 fn rescore(state: &mut BuilderState) {
@@ -239,9 +247,12 @@ fn show_metrics_chart(ui: &mut Ui, state: &mut BuilderState) {
 
 fn draw_metric_row(ui: &mut Ui, score: &MetricScore) {
     ui.horizontal(|ui| {
-        ui.add_sized([200.0, 18.0], egui::Label::new(metric_label(&score.name)).wrap())
-            .on_hover_text(format!("metric id: {}", score.name));
-        let bar_size = Vec2::new(320.0, 18.0);
+        ui.add_sized(
+            [200.0, 18.0],
+            egui::Label::new(metric_label(&score.name)).wrap(),
+        )
+        .on_hover_text(format!("metric id: {}", score.name));
+        let bar_size = Vec2::new(ui.available_width().min(320.0), 18.0);
         let (rect, _) = ui.allocate_exact_size(bar_size, Sense::hover());
 
         let vmax = (score.target_high * 1.5)
@@ -271,23 +282,23 @@ fn draw_metric_row(ui: &mut Ui, score: &MetricScore) {
             2.0,
             Stroke::new(1.0, Color32::from_gray(120)),
         );
-
-        ui.label(
-            RichText::new(format!(
-                "now {:.2} · ideal {:.2}..={:.2} · fit {:>3.0}% · weight {:.1}",
-                score.observed,
-                score.target_low,
-                score.target_high,
-                score.fit * 100.0,
-                score.weight
-            ))
-            .monospace()
-            .color(fit_color(score.fit)),
-        )
-        .on_hover_text(
-            "now = your sector's value · ideal = the target band · fit = how close (100% is inside the band) · weight = how much this metric counts toward the overall score",
-        );
     });
+    // Below the bar, because beside it there is no room in any window.
+    ui.label(
+        RichText::new(format!(
+            "now {:.2} · ideal {:.2} to {:.2} · fit {:>3.0}% · weight {:.1}",
+            score.observed,
+            score.target_low,
+            score.target_high,
+            score.fit * 100.0,
+            score.weight
+        ))
+        .monospace()
+        .color(fit_color(score.fit)),
+    )
+    .on_hover_text(
+        "now = your sector's value · ideal = the target band · fit = how close (100% is inside the band) · weight = how much this metric counts toward the overall score",
+    );
 }
 
 fn lerp_x(rect: Rect, t: f32) -> f32 {
@@ -300,7 +311,7 @@ fn lerp_x(rect: Rect, t: f32) -> f32 {
 fn show_custom_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Tune metric targets").strong());
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Nudge the ideal band for any metric. Each target profile keeps its own tweaks when you switch away and back.",
     );
 
@@ -326,7 +337,7 @@ fn show_custom_editor(ui: &mut Ui, state: &mut BuilderState) {
     let mut updates: Vec<(String, MetricTarget)> = Vec::new();
     for (name, target) in &entries {
         let mut current = *target;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_sized([200.0, 18.0], egui::Label::new(metric_label(name)).wrap())
                 .on_hover_text(format!("metric id: {name}"));
             ui.label("low")
@@ -599,6 +610,18 @@ mod tests {
         assert!(state.interestingness_panel.report.is_some());
         let r = state.interestingness_panel.report.as_ref().unwrap();
         assert_eq!(r.profile, "political_sandbox");
+    }
+
+    #[test]
+    fn the_score_is_told_in_words() {
+        let mut state = seeded_state();
+        rescore(&mut state);
+        let report = state.interestingness_panel.report.unwrap();
+        let lines = report.strengths.iter().chain(&report.weaknesses);
+        let lines: Vec<_> = lines.map(|line| score_line(line)).collect();
+        assert!(!lines.is_empty());
+        let plain = |line: &String| !line.contains("..=") && !line.contains('_');
+        assert!(lines.iter().all(plain), "{lines:?}");
     }
 
     #[test]

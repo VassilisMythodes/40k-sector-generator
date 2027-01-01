@@ -73,6 +73,25 @@ fn every_hook_anchors_to_a_real_target_and_id_is_unique() {
 }
 
 #[test]
+fn own_hooks_do_not_count_for_the_limit_of_a_place() {
+    let sector = fixture_sector();
+    let derived = hooks::derive(sector).hooks;
+    let own = |id: &str| hooks::Hook {
+        id: id.into(),
+        weight: 0,
+        ..derived[0].clone()
+    };
+    // The last one takes the place of a generated hook.
+    let ids = ["own-1", "own-2", "own-3", "own-4", "own-5", &derived[0].id];
+    let cfg = HooksConfig {
+        manual: ids.map(own).into(),
+        ..HooksConfig::default()
+    };
+    let all = hooks::derive_with(sector, &cfg).hooks;
+    assert_eq!(all.len(), derived.len() + 5);
+}
+
+#[test]
 fn hooks_are_sorted_by_descending_weight() {
     let report = hooks::derive(fixture_sector());
     let mut last: Option<u32> = None;

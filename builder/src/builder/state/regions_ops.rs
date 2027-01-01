@@ -15,7 +15,9 @@ use sectorforge::invariants::check_sector;
 use sectorforge::MutationError;
 
 use super::super::command::BuilderCommand;
+use super::super::derivation_cache::DepClass;
 use super::super::errors::BuilderError;
+use super::undo::edit_sector;
 use super::BuilderState;
 
 impl BuilderState {
@@ -63,9 +65,11 @@ impl BuilderState {
         id: &str,
         hex: sectorforge::sector_model::HexCoord,
     ) -> Result<(), BuilderError> {
-        self.sector
-            .add_region_hex(id, hex)
-            .map_err(BuilderError::Mutation)?;
+        let (map, classes) = (&mut self.map_view.cache, &[DepClass::Regions]);
+        edit_sector(&mut self.sector, map, classes, |s| {
+            s.add_region_hex(id, hex)
+        })
+        .map_err(BuilderError::Mutation)?;
         self.dirty = true;
         self.invariant_report = Some(check_sector(&self.sector));
         self.mark_validation_dirty();
@@ -79,9 +83,11 @@ impl BuilderState {
         id: &str,
         hex: sectorforge::sector_model::HexCoord,
     ) -> Result<(), BuilderError> {
-        self.sector
-            .remove_region_hex(id, hex)
-            .map_err(BuilderError::Mutation)?;
+        let (map, classes) = (&mut self.map_view.cache, &[DepClass::Regions]);
+        edit_sector(&mut self.sector, map, classes, |s| {
+            s.remove_region_hex(id, hex)
+        })
+        .map_err(BuilderError::Mutation)?;
         self.dirty = true;
         self.invariant_report = Some(check_sector(&self.sector));
         self.mark_validation_dirty();

@@ -18,20 +18,20 @@
 //! §BR4  "Generate briefing" runs [`sectorforge::apply_briefing`] (the
 //!        public alias for `briefing::apply`) and stores both the
 //!        redacted pack and the rendered Markdown on the builder state.
-//!        The redacted Markdown is shown verbatim in a scrollable side
-//!        panel so the GM can read what the audience will see before
+//!        The redacted Markdown is shown verbatim in a scrollable
+//!        preview so the GM can read what the audience will see before
 //!        committing to an export.
-//! §BR5  "Export to folder…" pops a native folder picker via `rfd` and
-//!        writes `briefing-<profile_id>.md` + `briefing-<profile_id>.json`
-//!        through [`sectorforge::write_briefing`]. The picked folder
+//! §BR5  "Export .md + .json" writes `briefing-<profile_id>.md` +
+//!        `briefing-<profile_id>.json` through
+//!        [`sectorforge::write_briefing`]. The picked folder
 //!        sticks on `BuilderState::briefing_panel.export_dir` so a follow-up
 //!        export to the same target needs no second pick.
 
-use camino::Utf8PathBuf;
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::briefing::{self, AudiencePreset, BriefingProfile};
 use sectorforge::ids::FactionId;
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
@@ -61,7 +61,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Briefing");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Build a sector briefing for a given audience: pick who is reading, who is watching, how much they can know, then preview and export the redacted pack.",
     );
     ui.separator();
@@ -71,6 +71,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     // Markdown preview fills the right column, width-capped via
     // `reading_column` so the redacted body keeps a readable line length on a
     // wide window. Collapses to a single stacked column on a narrow window.
+    let room = ui.available_height();
     egui::ScrollArea::vertical()
         .id_salt("br_root_scroll")
         .auto_shrink([false; 2])
@@ -97,9 +98,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     if n == 1 {
                         right.separator();
                     }
-                    show_preview(right, state);
+                    show_preview(right, state, room);
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -124,7 +126,9 @@ fn show_preset_row(ui: &mut Ui, state: &mut BuilderState) {
             }
         },
     );
-    ui.label(RichText::new(preset_blurb(state.briefing_panel.preset)).color(Color32::DARK_GRAY));
+    ui.label(
+        RichText::new(preset_blurb(state.briefing_panel.preset)).color(palette::chrome_text_dim()),
+    );
 }
 
 // ── §BR2 observer-faction picker ──────────────────────────────────────────
@@ -154,8 +158,10 @@ fn show_observer_row(ui: &mut Ui, state: &mut BuilderState) {
         },
     );
     ui.label(
-        RichText::new("With no watcher, intel that belongs to another faction is left out.")
-            .color(Color32::DARK_GRAY),
+        RichText::new(
+            "With no watcher, intel that belongs to a faction is left out, except for the GM.",
+        )
+        .color(palette::chrome_text_dim()),
     );
 }
 
@@ -176,20 +182,23 @@ fn show_confidence_row(ui: &mut Ui, state: &mut BuilderState) {
         |ui| {
             let prev = state.briefing_panel.min_confidence;
             ui.add(
-                egui::Slider::new(&mut state.briefing_panel.min_confidence, 0..=100)
-                    .text("0 = show all, 100 = directly observable only"),
+                egui::Slider::new(&mut state.briefing_panel.min_confidence, 0..=100),
             );
             if state.briefing_panel.min_confidence != prev {
                 invalidate_preview(state);
             }
         },
     );
+    ui.label(
+        RichText::new("0 = show all, 100 = directly observable only")
+            .color(palette::chrome_text_dim()),
+    );
     let effective = effective_min_confidence(state);
     if effective != state.briefing_panel.min_confidence {
         ui.colored_label(
             palette::warning(),
             format!(
-                "The {} audience raises the floor to {effective}.",
+                "The {} audience sets the floor to {effective}.",
                 preset_label(state.briefing_panel.preset)
             ),
         );
@@ -236,7 +245,7 @@ fn show_generate_row(ui: &mut Ui, state: &mut BuilderState) {
             regenerate_preview(state);
         }
         if state.briefing_panel.preview_md.is_some() {
-            ui.colored_label(Color32::DARK_GRAY, "preview ready");
+            ui.colored_label(palette::chrome_text_dim(), "preview ready");
         }
     });
     if state.briefing_panel.preview_md.is_none() {
@@ -245,9 +254,15 @@ fn show_generate_row(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 fn regenerate_preview(state: &mut BuilderState) {
+    state.refresh_for_save(); // the pack holds relations, economy and history
     let profile = build_profile(state);
     let pack = sectorforge::apply_briefing(&state.sector, &profile);
     let md = briefing::render_markdown(&pack, &profile);
+    // In a browser memory grows by 64 KB at a time, and with a large sector each step takes a
+    // millisecond. So take what the layout of the text needs at once: it stays with the program.
+    let mut room = Vec::<u8>::new();
+    _ = room.try_reserve(md.len() * 300);
+    std::hint::black_box(room);
     state.briefing_panel.preview_md = Some(md);
     state.briefing_panel.preview_pack = Some(pack);
     state.mark_derivation_fresh(DerivationKind::Briefing);
@@ -269,20 +284,14 @@ fn build_profile(state: &BuilderState) -> BriefingProfile {
 
 fn show_export_row(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
-        if ui
-            .button("📂  Choose folder…")
-            .on_hover_text("Pick the folder the .md and .json files are written to")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Choose briefing export folder")
-                .pick_folder()
-            {
-                if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                    state.briefing_panel.export_dir = Some(path);
-                }
-            }
-        }
+        dialogs::export_folder_button(
+            ui,
+            &mut state.briefing_panel.export_dir,
+            "/Downloads/briefing",
+            "📂  Choose folder…",
+            "Pick the folder the .md and .json files are written to",
+            "Choose briefing export folder",
+        );
         let has_pack = state.briefing_panel.preview_pack.is_some();
         let has_dir = state.briefing_panel.export_dir.is_some();
         if ui
@@ -301,7 +310,7 @@ fn show_export_row(ui: &mut Ui, state: &mut BuilderState) {
             .as_ref()
             .map(|p| p.to_string())
             .unwrap_or_else(|| "(no folder picked)".to_string());
-        ui.colored_label(Color32::DARK_GRAY, dir_label);
+        ui.colored_label(palette::chrome_text_dim(), dir_label);
     });
     if state.briefing_panel.preview_pack.is_none() {
         ui_kit::placeholder(
@@ -334,8 +343,8 @@ fn export_pack(state: &mut BuilderState) {
 
 // ── §BR4 preview pane ─────────────────────────────────────────────────────
 
-fn show_preview(ui: &mut Ui, state: &mut BuilderState) {
-    ui.label(RichText::new("Redacted preview").strong());
+fn show_preview(ui: &mut Ui, state: &mut BuilderState, room: f32) {
+    let title = ui.label(RichText::new("Redacted preview").strong());
     let Some(md) = state.briefing_panel.preview_md.as_ref() else {
         ui_kit::placeholder(
             ui,
@@ -345,9 +354,10 @@ fn show_preview(ui: &mut Ui, state: &mut BuilderState) {
     };
     // §COLUMNS — width-cap the rendered Markdown so the monospace body keeps a
     // readable line length on a wide window instead of running edge-to-edge.
+    let room = room - title.rect.height() - ui.spacing().item_spacing.y;
     egui::ScrollArea::both()
         .id_salt("br_preview_scroll")
-        .max_height(360.0)
+        .max_height(room.max(360.0))
         .show(ui, |ui| {
             ui_kit::reading_column(ui, |ui| {
                 ui.add(

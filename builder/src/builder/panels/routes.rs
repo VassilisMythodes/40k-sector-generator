@@ -1,9 +1,9 @@
 //! ROUTES tab (§N1 / §N2) — Phase B §R1..§R7 route editor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::{self, FactionId, RouteId, SystemId};
 use sectorforge::routes::{RouteCondition, RouteModifier, RouteRules};
@@ -29,10 +29,11 @@ const ROUTE_STABILITIES: [RouteStability; 4] = [
 ];
 
 pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
+    state.begin_catalog_session();
     ui.heading("Routes");
     ui.label(
         RichText::new("Travel lanes between systems — their danger, who patrols them, and how the network stays connected.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
     // §COLUMNS — the summary line (route / component / hop counts) stays
@@ -70,6 +71,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
                 show_hidden_routes_panel(ui, state);
                 ui.separator();
                 show_ensure_connected(ui, state);
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -80,14 +82,15 @@ fn show_summary(ui: &mut Ui, state: &BuilderState) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{} route(s)", state.sector.routes.len())).strong());
         ui.label(
-            RichText::new(format!("· {components} connected group(s)")).color(Color32::DARK_GRAY),
+            RichText::new(format!("· {components} connected group(s)"))
+                .color(palette::chrome_text_dim()),
         )
         .on_hover_text(
             "How many separate clusters the systems form (schema: routes graph components). \
                  1 means every system can be reached from every other.",
         );
         if state.config.generation.routes.ensure_connected_graph {
-            ui.label(RichText::new("· auto-connect on").color(Color32::DARK_GRAY))
+            ui.label(RichText::new("· auto-connect on").color(palette::chrome_text_dim()))
                 .on_hover_text(
                     "New edits automatically add bridge routes so the network stays in one piece \
                      (schema: ensure_connected_graph). Toggle under \"Keep everything reachable\".",
@@ -97,7 +100,7 @@ fn show_summary(ui: &mut Ui, state: &BuilderState) {
     ui.label(
         RichText::new("Tip: draw new routes on the Map tab — click one system then another, or drag between them.")
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
 }
 
@@ -131,14 +134,7 @@ fn show_route_roster(ui: &mut Ui, state: &mut BuilderState) {
             .clicked()
         {
             if let Some(id) = state.selection.route_id.clone() {
-                let cmd = BuilderCommand::RemoveRoute { id, before: None };
-                if let Err(e) = state.run(cmd) {
-                    state.feedback.modal =
-                        Some(ModalKind::Message(format!("Delete route failed: {e}")));
-                } else {
-                    apply_ensure_connected_if_enabled(state);
-                    state.selection.route_id = state.sector.routes.first().map(|r| r.id.clone());
-                }
+                delete_route(state, id);
             }
         }
     });
@@ -151,44 +147,39 @@ fn show_route_roster(ui: &mut Ui, state: &mut BuilderState) {
         );
         return;
     }
-    let current = state.selection.route_id.clone();
-    let mut pick: Option<RouteId> = None;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            for route in &state.sector.routes {
-                let sel = current.as_ref() == Some(&route.id);
-                // §BEAUTY: animated selectable plate; the stability dot keeps its
-                // meaning-carrying colour and tooltip inside the plate content.
-                let (resp, _) = card::selectable_plate(ui, ("route_row", &route.id), sel, |ui| {
-                    ui.label(RichText::new("●").color(palette::stability_color(route.stability)))
-                        .on_hover_text(format!("Travel danger: {}", route.stability.as_slug()));
-                    ui.label(RichText::new(format!(
-                        "{} → {}  ({} hops)",
-                        route.from_system_id, route.to_system_id, route.distance
-                    )));
-                });
-                if resp
-                    .on_hover_text(format!("Route id: {}", route.id))
-                    .clicked()
-                {
-                    pick = Some(route.id.clone());
-                }
-            }
+    let routes = &state.sector.routes;
+    let current = &mut state.selection.route_id;
+    super::roster::long_list(ui, routes.len(), |ui, i| {
+        let route = &routes[i];
+        let sel = current.as_ref() == Some(&route.id);
+        // §BEAUTY: animated selectable plate; the stability dot keeps its
+        // meaning-carrying colour and tooltip inside the plate content.
+        let (resp, _) = card::selectable_plate(ui, ("route_row", &route.id), sel, |ui| {
+            ui.label(RichText::new("●").color(palette::stability_color(route.stability)))
+                .on_hover_text(format!("Travel danger: {}", route.stability.as_slug()));
+            ui.label(RichText::new(format!(
+                "{} → {}  ({} hops)",
+                route.from_system_id, route.to_system_id, route.distance
+            )));
         });
-    if let Some(id) = pick {
-        state.selection.route_id = Some(id);
-    }
+        if resp
+            .on_hover_text(format!("Route id: {}", route.id))
+            .clicked()
+        {
+            *current = Some(route.id.clone());
+        }
+    });
 }
 
 fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
     let original = state.sector.routes[idx].clone();
     let mut draft = original.clone();
+    let ending = route_id_ending(&original);
 
     ui.group(|ui| {
         ui.horizontal_wrapped(|ui| {
             ui.heading(draft.id.to_string());
-            ui.label(RichText::new("Jump to endpoint:").color(Color32::DARK_GRAY));
+            ui.label(RichText::new("Jump to endpoint:").color(palette::chrome_text_dim()));
             if sectorforge_gui_core::entity_link(ui, "from", false)
                 .on_hover_text("Open the system this route starts at")
                 .clicked()
@@ -214,9 +205,9 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                     "Route id",
                     "Unique identifier (schema: id). Derived from the two endpoints; usually leave as-is.",
                     |ui| {
-                        let mut id_buf = draft.id.to_string();
-                        if ui.text_edit_singleline(&mut id_buf).changed() {
-                            draft.id = RouteId::new(id_buf.trim());
+                        let taken = |new: &str| state.index.routes.contains_key(new);
+                        if let Some(id) = super::roster::id_field(ui, draft.id.as_str(), taken) {
+                            draft.id = id.into();
                         }
                     },
                 );
@@ -224,13 +215,19 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                     ui,
                     "From",
                     "System this route starts at (schema: from_system_id).",
-                    |ui| system_combo(ui, "route_from_combo", &mut draft.from_system_id, state),
+                    |ui| {
+                        let (from, to) = (&mut draft.from_system_id, &original.to_system_id);
+                        system_combo(ui, "route_from_combo", from, to, &ending, state)
+                    },
                 );
                 labeled(
                     ui,
                     "To",
                     "System this route ends at (schema: to_system_id).",
-                    |ui| system_combo(ui, "route_to_combo", &mut draft.to_system_id, state),
+                    |ui| {
+                        let (to, from) = (&mut draft.to_system_id, &original.from_system_id);
+                        system_combo(ui, "route_to_combo", to, from, &ending, state)
+                    },
                 );
                 labeled(
                     ui,
@@ -252,7 +249,7 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                 let endpoints_changed = draft.from_system_id != original.from_system_id
                     || draft.to_system_id != original.to_system_id;
                 if endpoints_changed {
-                    canonicalize_route_endpoints(&mut draft);
+                    canonicalize_route_endpoints(&mut draft, &ending);
                     if let Some(auto) = route_auto_distance(&state.sector, &draft) {
                         draft.distance = auto;
                     }
@@ -270,13 +267,13 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                 |ui| {
                     let mut distance = i64::from(draft.distance);
                     if ui
-                        .add(egui::DragValue::new(&mut distance).range(0..=999))
+                        .add(egui::DragValue::new(&mut distance).range(0..=999).clamp_existing_to_range(false))
                         .changed()
                     {
                         draft.distance = distance.clamp(0, 999) as u32;
                     }
                     if let Some(auto) = auto {
-                        ui.label(RichText::new(format!("straight-line: {auto}")).color(Color32::DARK_GRAY));
+                        ui.label(RichText::new(format!("straight-line: {auto}")).color(palette::chrome_text_dim()));
                         if ui
                             .button("Use straight-line")
                             .on_hover_text("Set length to the hex distance between the two systems")
@@ -305,7 +302,10 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
         });
 
         ui_kit::collapsing_section(ui, "route_control", "Who controls this lane", false, |ui| {
-            show_controls_editor(ui, state, &mut draft)
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                show_controls_editor(ui, state, &mut draft);
+                ui_kit::follow_focus(ui);
+            });
         });
     });
 
@@ -320,7 +320,7 @@ fn show_tags_editor(ui: &mut Ui, route: &mut GeneratedRoute) {
     ui.label(
         RichText::new("Free-form labels used by bulk operations and filters (schema: tags).")
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     if route.tags.is_empty() {
         ui_kit::placeholder(ui, "No tags yet — add one to group or filter this route.");
@@ -328,8 +328,8 @@ fn show_tags_editor(ui: &mut Ui, route: &mut GeneratedRoute) {
     let mut remove = None;
     for (i, tag) in route.tags.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            let mut text = tag.to_string();
-            if ui.text_edit_singleline(&mut text).changed() {
+            let field = super::text_field(ui, tag, |text| egui::TextEdit::singleline(text));
+            if let Some(text) = field.inner {
                 *tag = Arc::from(text.trim());
             }
             if ui
@@ -359,7 +359,7 @@ fn show_controls_editor(ui: &mut Ui, state: &BuilderState, route: &mut Generated
             "Each row is one faction's grip on this lane, as a 0–100% rating (schema: controls).",
         )
         .small()
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.horizontal(|ui| {
         if ui
@@ -371,7 +371,7 @@ fn show_controls_editor(ui: &mut Ui, state: &BuilderState, route: &mut Generated
         }
         ui.label(
             RichText::new(format!("{} faction row(s)", route.controls.len()))
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
     });
     if route.controls.is_empty() {
@@ -480,14 +480,36 @@ fn percent_drag(ui: &mut Ui, value: &mut f32) {
         egui::DragValue::new(value)
             .speed(0.5)
             .range(0.0..=100.0)
+            .clamp_existing_to_range(false)
             .max_decimals(1),
     );
 }
 
-fn system_combo(ui: &mut Ui, id: &str, value: &mut SystemId, state: &BuilderState) {
+/// Offers only systems that give a new route together with the `other` end.
+fn system_combo(
+    ui: &mut Ui,
+    id: &str,
+    value: &mut SystemId,
+    other: &SystemId,
+    ending: &str,
+    state: &BuilderState,
+) {
     ui_kit::combo(id, value.to_string()).show_ui(ui, |ui| {
+        // The id alone does not tell, because a hidden lane has an ending of its own.
+        let routes = state.sector.routes.iter();
+        let linked: BTreeSet<&SystemId> = routes
+            .map(|r| [&r.from_system_id, &r.to_system_id])
+            .filter(|ends| ends.contains(&other))
+            .flatten()
+            .collect();
         for sys in &state.sector.systems {
-            ui.selectable_value(value, sys.id.clone(), format!("{} — {}", sys.id, sys.name));
+            let route = format!("{}{ending}", ids::route_id(&sys.id, other));
+            let is_new = sys.id != *other
+                && !linked.contains(&sys.id)
+                && !state.index.routes.contains_key(route.as_str());
+            if is_new || sys.id == *value {
+                ui.selectable_value(value, sys.id.clone(), format!("{} — {}", sys.id, sys.name));
+            }
         }
     });
 }
@@ -530,11 +552,19 @@ fn stability_combo(ui: &mut Ui, id: &str, value: &mut RouteStability) -> bool {
     *value != before
 }
 
-fn canonicalize_route_endpoints(route: &mut GeneratedRoute) {
+fn canonicalize_route_endpoints(route: &mut GeneratedRoute, ending: &str) {
     if route.to_system_id < route.from_system_id {
         std::mem::swap(&mut route.from_system_id, &mut route.to_system_id);
     }
-    route.id = ids::route_id(&route.from_system_id, &route.to_system_id);
+    let id = ids::route_id(&route.from_system_id, &route.to_system_id);
+    route.id = format!("{id}{ending}").into();
+}
+
+/// What the id of a hidden lane has behind its systems, such as "-smuggling".
+fn route_id_ending(route: &GeneratedRoute) -> String {
+    let id = ids::route_id(&route.from_system_id, &route.to_system_id);
+    let ending = route.id.strip_prefix(id.as_str());
+    ending.unwrap_or_default().to_owned()
 }
 
 fn route_auto_distance(sector: &GeneratedSector, route: &GeneratedRoute) -> Option<u32> {
@@ -578,6 +608,24 @@ fn replace_routes(state: &mut BuilderState, mut routes: Vec<GeneratedRoute>) {
     }
 }
 
+/// One undo step, also when the gap has to be bridged.
+fn delete_route(state: &mut BuilderState, id: RouteId) {
+    let mut routes = state.sector.routes.clone();
+    routes.retain(|r| r.id != id);
+    let mut steps = vec![BuilderCommand::RemoveRoute { id, before: None }];
+    if state.config.generation.routes.ensure_connected_graph {
+        let (after, bridges) = ensure_connected_routes(state, routes);
+        if bridges > 0 {
+            let before = Vec::new();
+            steps.push(BuilderCommand::ReplaceRoutes { before, after });
+        }
+    }
+    if let Err(e) = state.run(BuilderCommand::Several(steps)) {
+        state.feedback.modal = Some(ModalKind::Message(format!("Route update failed: {e}")));
+    }
+    state.selection.route_id = state.sector.routes.first().map(|r| r.id.clone());
+}
+
 // ── R4 bulk ops ──────────────────────────────────────────────────────────────
 
 fn show_bulk_ops(ui: &mut Ui, state: &mut BuilderState) {
@@ -590,7 +638,7 @@ fn show_bulk_ops(ui: &mut Ui, state: &mut BuilderState) {
             ui.label(
                 RichText::new("1. Pick which routes to match")
                     .strong()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             labeled(
                 ui,
@@ -659,7 +707,7 @@ fn show_bulk_ops(ui: &mut Ui, state: &mut BuilderState) {
             ui.label(
                 RichText::new("2. Apply a change to the matches")
                     .strong()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             ui.horizontal_wrapped(|ui| {
                 ui.label("Set lane type to");
@@ -824,14 +872,8 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
         ui.label(
             RichText::new("Tuning the generator uses when it draws routes for you.")
                 .small()
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
-        if state.config.inputs.route_rules.is_none() {
-            ui.colored_label(
-                palette::warning(),
-                "No save file is set for these rules yet — changes apply now but won't be saved until the project has a route-rules file.",
-            );
-        }
 
         let mut changed = false;
         {
@@ -848,7 +890,8 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .add(
                             egui::DragValue::new(&mut rules.default_weight)
                                 .speed(0.1)
-                                .range(0.01..=1000.0),
+                                .range(0.01..=1000.0)
+                                .clamp_existing_to_range(false),
                         )
                         .changed();
                 },
@@ -859,7 +902,11 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                 "Longest route the generator will draw, in hexes (schema: max_distance).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut rules.max_distance).range(1..=64))
+                        .add(
+                            egui::DragValue::new(&mut rules.max_distance)
+                                .range(1..=64)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -891,7 +938,12 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
             );
 
             ui.separator();
-            changed |= show_route_modifiers(ui, rules);
+            let modifiers = egui::ScrollArea::horizontal().show(ui, |ui| {
+                let changed = show_route_modifiers(ui, rules);
+                ui_kit::follow_focus(ui);
+                changed
+            });
+            changed |= modifiers.inner;
         }
 
         if changed {
@@ -908,7 +960,7 @@ fn show_route_modifiers(ui: &mut Ui, rules: &mut RouteRules) -> bool {
              Leave a column at \"(any)\" to ignore it.",
         )
         .small()
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     if rules.modifiers.is_empty() {
         ui_kit::placeholder(
@@ -983,7 +1035,8 @@ fn show_route_modifiers(ui: &mut Ui, rules: &mut RouteRules) -> bool {
                     .add(
                         egui::DragValue::new(&mut modifier.multiplier)
                             .speed(0.05)
-                            .range(0.01..=100.0),
+                            .range(0.01..=100.0)
+                            .clamp_existing_to_range(false),
                     )
                     .changed();
                 if ui.small_button("×").on_hover_text("Remove this modifier").clicked() {
@@ -1035,10 +1088,8 @@ fn optional_enum_combo<T: Clone + PartialEq>(
 }
 
 fn mark_route_rules_changed(ui: &Ui, state: &mut BuilderState) {
-    state.dirty = true;
-    if let Some(rel) = &state.config.inputs.route_rules {
-        state.dirty_files.insert(rel.clone());
-    }
+    state.note_catalog_edit();
+    state.mark_catalog_dirty(|i| &mut i.route_rules, "data/routes/route_rules.toml");
     state.mark_validation_dirty();
     let now = ui.ctx().input(|i| i.time);
     state
@@ -1049,13 +1100,13 @@ fn mark_route_rules_changed(ui: &Ui, state: &mut BuilderState) {
 
 fn show_preview_status(ui: &mut Ui, state: &BuilderState) {
     if state.generation.preview.timer.is_some() {
-        ui.label(RichText::new("Preview update queued…").color(Color32::DARK_GRAY));
+        ui.label(RichText::new("Preview update queued…").color(palette::chrome_text_dim()));
     } else if state.generation.preview.job.is_some() {
-        ui.label(RichText::new("Updating preview…").color(Color32::DARK_GRAY));
+        ui.label(RichText::new("Updating preview…").color(palette::chrome_text_dim()));
     } else if let Some(sector) = &state.generation.preview.sector {
         ui.label(
             RichText::new(format!("Preview ready: {} route(s).", sector.routes.len()))
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
     } else if let Some(err) = &state.generation.preview.error {
         ui.colored_label(palette::danger(), err);
@@ -1074,7 +1125,7 @@ fn show_hidden_routes_panel(ui: &mut Ui, state: &mut BuilderState) {
             ui.label(
             RichText::new("Generate covert links between chosen systems — they bypass the normal route network.")
                 .small()
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
             labeled(
                 ui,
@@ -1100,7 +1151,7 @@ fn show_hidden_routes_panel(ui: &mut Ui, state: &mut BuilderState) {
             ui.label(
                 RichText::new("Endpoints to link:")
                     .small()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -1127,14 +1178,16 @@ fn show_hidden_routes_panel(ui: &mut Ui, state: &mut BuilderState) {
                 }
                 ui.label(
                     RichText::new(format!("{} selected", state.hidden_routes.endpoints.len()))
-                        .color(Color32::DARK_GRAY),
+                        .color(palette::chrome_text_dim()),
                 );
             });
 
+            let row_h = ui.spacing().interact_size.y;
             egui::ScrollArea::vertical()
                 .max_height(160.0)
-                .show(ui, |ui| {
-                    for sys in &state.sector.systems {
+                .auto_shrink([false, true])
+                .show_rows(ui, row_h, state.sector.systems.len(), |ui, shown| {
+                    for sys in &state.sector.systems[shown] {
                         let mut selected = state.hidden_routes.endpoints.contains(&sys.id);
                         if ui
                             .checkbox(&mut selected, format!("{} — {}", sys.id, sys.name))
@@ -1147,6 +1200,7 @@ fn show_hidden_routes_panel(ui: &mut Ui, state: &mut BuilderState) {
                             }
                         }
                     }
+                    ui_kit::follow_focus(ui);
                 });
 
             ui.horizontal_wrapped(|ui| {
@@ -1229,7 +1283,7 @@ fn show_ensure_connected(ui: &mut Ui, state: &mut BuilderState) {
                     "Bridge routes link otherwise-isolated clusters so no system is stranded.",
                 )
                 .small()
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
             );
             let mut enabled = state.config.generation.routes.ensure_connected_graph;
             if ui
@@ -1251,11 +1305,11 @@ fn show_ensure_connected(ui: &mut Ui, state: &mut BuilderState) {
                 &state.sector.systems,
                 &state.sector.routes,
             );
-            let added = ensure_connected_routes(state, state.sector.routes.clone()).1;
+            let added = components.saturating_sub(1);
             if components <= 1 {
                 ui.label(
                     RichText::new("Everything is reachable — one connected network.")
-                        .color(Color32::DARK_GRAY),
+                        .color(palette::chrome_text_dim()),
                 );
             } else {
                 ui.label(
@@ -1351,6 +1405,21 @@ mod tests {
             .iter()
             .any(|r| (r.from_system_id == c || r.to_system_id == c)
                 && r.tags.iter().any(|t| t.as_ref() == "bridge")));
+    }
+
+    #[test]
+    fn a_deleted_route_and_its_bridge_are_one_undo_step() {
+        let mut state = blank();
+        state.config.generation.routes.ensure_connected_graph = true;
+        let [a, b] = [0, 3].map(|q| state.sector.add_system(HexCoord { q, r: 0 }, "S").unwrap());
+        let (lane, stability) = (RouteType::Webway, RouteStability::Perilous);
+        let id = state.sector.add_route(&a, &b, lane, stability).unwrap();
+        let before = state.sector.routes.clone();
+        delete_route(&mut state, id);
+        let bridge = &state.sector.routes[0];
+        assert!(bridge.tags.iter().any(|t| t.as_ref() == "bridge"));
+        state.undo().unwrap();
+        assert_eq!(state.sector.routes, before);
     }
 
     #[test]

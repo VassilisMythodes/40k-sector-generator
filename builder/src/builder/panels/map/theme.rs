@@ -21,15 +21,18 @@
 
 use egui::{Color32, RichText, Ui};
 
+use sectorforge::export::file_stem;
 use sectorforge::heatmap::{HeatmapMode, StabilityDimension};
 use sectorforge::map_theme::{
     normalize_name, parse_map_theme_file, resolve_map_theme, LabelDensity, LegendStyle, MapTheme,
     MapThemeConfig, RouteLineMode, SymbolSet, BUILTIN_THEME_NAMES,
 };
 use sectorforge::sector_model::RouteStability;
+use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::panels::system::pretty_slug;
+use crate::builder::state::{ConfirmAction, ModalKind};
 use crate::builder::BuilderState;
 
 /// Entry point: heatmap selector row (§T3) + the collapsing theme section
@@ -90,7 +93,7 @@ fn show_heatmap_selector(ui: &mut Ui, state: &mut BuilderState) {
                 }
             });
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "A Control overlay takes over while it's active.",
         );
     });
@@ -133,18 +136,45 @@ fn show_theme_picker(ui: &mut Ui, state: &mut BuilderState) {
                         .on_hover_text(format!("schema: {name}"))
                         .clicked()
                     {
-                        // Pick a clean builtin — drop any custom overrides.
-                        state.config.outputs.bitmap.theme = MapThemeConfig::named(*name);
-                        state.theme_panel.save_name = (*name).to_string();
-                        mark_theme_dirty(state);
+                        let now = look(&state.config.outputs.bitmap.theme);
+                        let mut builtin = BUILTIN_THEME_NAMES.iter();
+                        if builtin.any(|name| look(&MapThemeConfig::named(*name)) == now) {
+                            use_theme(state, name);
+                            continue;
+                        }
+                        state.feedback.modal = Some(ModalKind::ConfirmDestructive {
+                            title: "Replace your own map theme?".into(),
+                            body: format!(
+                                "“{}” replaces your own colours and settings. To keep them, save \
+                                 them first under “Custom theme editor”.",
+                                theme_display_name(name)
+                            ),
+                            action: ConfirmAction::UseMapTheme((*name).to_string()),
+                        });
                     }
                 }
             });
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Applies to the live map and PNG/SVG export.",
         );
     });
+}
+
+/// What a theme looks like. Two that look the same can be written in different ways.
+fn look(theme: &MapThemeConfig) -> String {
+    format!("{:?}", resolve_map_theme(theme))
+}
+
+/// Puts a built-in theme in the place of the one in use, with its own colours.
+pub(crate) fn use_theme(state: &mut BuilderState, name: &str) {
+    let new = MapThemeConfig::named(name);
+    let theme = &mut state.config.outputs.bitmap.theme;
+    if look(theme) != look(&new) {
+        *theme = new;
+        mark_theme_dirty(state);
+    }
+    state.theme_panel.save_name = name.to_string();
 }
 
 // ── §T4 route-style legend (live) ────────────────────────────────────────────
@@ -154,7 +184,7 @@ fn show_route_legend(ui: &mut Ui, state: &BuilderState) {
     ui.label(
         RichText::new("Route colours")
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.horizontal_wrapped(|ui| {
         for (stab, name) in [
@@ -175,14 +205,14 @@ fn show_route_legend(ui: &mut Ui, state: &BuilderState) {
             pretty_slug(theme.symbol_set.as_slug()),
         ))
         .small()
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
 }
 
 // ── §T2 custom theme editor ──────────────────────────────────────────────────
 
 fn show_custom_editor(ui: &mut Ui, state: &mut BuilderState) {
-    egui::CollapsingHeader::new(RichText::new("Custom theme editor (§T2)").strong())
+    egui::CollapsingHeader::new(RichText::new("Custom theme editor").strong())
         .id_salt("map_theme_custom")
         .show(ui, |ui| {
             let changed = {
@@ -206,7 +236,7 @@ fn edit_theme_fields(ui: &mut Ui, cfg: &mut MapThemeConfig) -> bool {
     ui.label(
         RichText::new("Colours — pick a swatch to override the theme default.")
             .small()
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     // Each row: human label (left, with the schema field + note in its hover) →
     // swatch → reset. Replaces the old control-left / raw-field-name-right grid.
@@ -325,7 +355,11 @@ fn edit_theme_fields(ui: &mut Ui, cfg: &mut MapThemeConfig) -> bool {
     }
 
     ui.add_space(4.0);
-    ui.label(RichText::new("Rendering").small().color(Color32::DARK_GRAY));
+    ui.label(
+        RichText::new("Rendering")
+            .small()
+            .color(palette::chrome_text_dim()),
+    );
     changed |= line_mode_row(ui, &mut cfg.route_line_mode, def.route_line_mode);
     changed |= label_density_row(ui, &mut cfg.label_density, def.label_density);
     changed |= legend_row(ui, &mut cfg.legend, def.legend);
@@ -339,7 +373,11 @@ fn edit_theme_fields(ui: &mut Ui, cfg: &mut MapThemeConfig) -> bool {
     );
 
     ui.add_space(4.0);
-    ui.label(RichText::new("Factors").small().color(Color32::DARK_GRAY));
+    ui.label(
+        RichText::new("Factors")
+            .small()
+            .color(palette::chrome_text_dim()),
+    );
     changed |= factor_row(
         ui,
         "Faction tint strength",
@@ -425,14 +463,14 @@ fn show_save_load_row(ui: &mut Ui, state: &mut BuilderState) {
             load_theme_from_disk(state);
         }
         if !has_project {
-            ui.colored_label(Color32::DARK_GRAY, "(open a project to save)");
+            ui.colored_label(palette::chrome_text_dim(), "(open a project to save)");
         }
     });
     if let Some(msg) = &state.theme_panel.status {
-        let col = if msg.starts_with('✓') {
-            Color32::from_rgb(120, 200, 130)
+        let col = if msg.starts_with('✔') {
+            palette::success()
         } else {
-            Color32::from_rgb(230, 110, 110)
+            palette::danger()
         };
         ui.colored_label(col, msg);
     }
@@ -444,7 +482,7 @@ fn save_theme_to_disk(state: &mut BuilderState) {
     let Some(root) = state.project_path.clone() else {
         return;
     };
-    let name = state.theme_panel.save_name.trim().to_string();
+    let name = file_stem(state.theme_panel.save_name.trim());
     let mut cfg = state.config.outputs.bitmap.theme.clone();
     if cfg.name.is_none() {
         cfg.name = Some(name.clone());
@@ -453,21 +491,21 @@ fn save_theme_to_disk(state: &mut BuilderState) {
     let text = match toml::to_string_pretty(&file) {
         Ok(t) => t,
         Err(e) => {
-            state.theme_panel.status = Some(format!("✗ Could not serialise theme: {e}"));
+            state.theme_panel.status = Some(format!("✖ Could not serialise theme: {e}"));
             return;
         }
     };
     let dir = root.join("data").join("map_themes");
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        state.theme_panel.status = Some(format!("✗ Could not create folder: {e}"));
+    if let Err(e) = sectorforge::fs::create_dir_all(&dir) {
+        state.theme_panel.status = Some(format!("✖ Could not create folder: {e}"));
         return;
     }
     let path = dir.join(format!("{name}.toml"));
     match crate::builder::project_io::atomic_write(&path, text.as_bytes()) {
         Ok(()) => {
-            state.theme_panel.status = Some(format!("✓ Saved data/map_themes/{name}.toml"));
+            state.theme_panel.status = Some(format!("✔ Saved data/map_themes/{name}.toml"));
         }
-        Err(e) => state.theme_panel.status = Some(format!("✗ Could not write file: {e}")),
+        Err(e) => state.theme_panel.status = Some(format!("✖ Could not write file: {e}")),
     }
 }
 
@@ -475,15 +513,15 @@ fn load_theme_from_disk(state: &mut BuilderState) {
     let Some(root) = state.project_path.clone() else {
         return;
     };
-    let name = state.theme_panel.save_name.trim().to_string();
+    let name = file_stem(state.theme_panel.save_name.trim());
     let path = root
         .join("data")
         .join("map_themes")
         .join(format!("{name}.toml"));
-    let text = match std::fs::read_to_string(&path) {
+    let text = match sectorforge::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => {
-            state.theme_panel.status = Some(format!("✗ Could not read file: {e}"));
+            state.theme_panel.status = Some(format!("✖ Could not read file: {e}"));
             return;
         }
     };
@@ -491,9 +529,9 @@ fn load_theme_from_disk(state: &mut BuilderState) {
         Ok(cfg) => {
             state.config.outputs.bitmap.theme = cfg;
             mark_theme_dirty(state);
-            state.theme_panel.status = Some(format!("✓ Loaded data/map_themes/{name}.toml"));
+            state.theme_panel.status = Some(format!("✔ Loaded data/map_themes/{name}.toml"));
         }
-        Err(e) => state.theme_panel.status = Some(format!("✗ Could not parse theme: {e}")),
+        Err(e) => state.theme_panel.status = Some(format!("✖ Could not parse theme: {e}")),
     }
 }
 
@@ -513,7 +551,8 @@ fn colour_row(
             .and_then(|s| Color32::from_hex(s).ok())
             .map(|c| [c.r(), c.g(), c.b()])
             .unwrap_or(default_rgb);
-        if ui.color_edit_button_srgb(&mut rgb).changed() {
+        let shown = rgb; // an open picker reports its own rounding as a change
+        if ui.color_edit_button_srgb(&mut rgb).changed() && rgb != shown {
             *slot = Some(to_hex(rgb));
             changed = true;
         }
@@ -527,7 +566,11 @@ fn colour_row(
                 changed = true;
             }
         } else {
-            ui.label(RichText::new("default").small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new("default")
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
         }
     });
     changed
@@ -619,24 +662,15 @@ fn enum_combo<E: Copy + PartialEq>(
             .selected_text(text)
             .show_ui(ui, |ui| {
                 let default_label = format!("Default ({})", pretty_slug(slug(def)));
-                if ui
-                    .selectable_label(slot.is_none(), default_label)
+                changed |= ui
+                    .selectable_value(slot, None, default_label)
                     .on_hover_text("Inherit this value from the theme")
-                    .clicked()
-                    && slot.is_some()
-                {
-                    *slot = None;
-                    changed = true;
-                }
+                    .changed();
                 for v in variants {
-                    if ui
-                        .selectable_label(*slot == Some(*v), pretty_slug(slug(*v)))
+                    changed |= ui
+                        .selectable_value(slot, Some(*v), pretty_slug(slug(*v)))
                         .on_hover_text(format!("schema: {}", slug(*v)))
-                        .clicked()
-                    {
-                        *slot = Some(*v);
-                        changed = true;
-                    }
+                        .changed();
                 }
             });
     });
@@ -661,7 +695,11 @@ fn bool_row(ui: &mut Ui, label: &str, help: &str, slot: &mut Option<bool>, def: 
                 changed = true;
             }
         } else {
-            ui.label(RichText::new("default").small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new("default")
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
         }
     });
     changed
@@ -681,7 +719,12 @@ fn factor_row(
     labeled(ui, label, help, |ui| {
         let mut v = slot.unwrap_or(def);
         if ui
-            .add(egui::DragValue::new(&mut v).speed(0.01).range(min..=max))
+            .add(
+                egui::DragValue::new(&mut v)
+                    .speed(0.01)
+                    .range(min..=max)
+                    .clamp_existing_to_range(false),
+            )
             .changed()
         {
             *slot = Some(v);
@@ -697,7 +740,11 @@ fn factor_row(
                 changed = true;
             }
         } else {
-            ui.label(RichText::new("default").small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new("default")
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
         }
     });
     changed

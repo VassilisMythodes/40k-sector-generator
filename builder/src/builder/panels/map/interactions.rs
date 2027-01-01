@@ -52,19 +52,24 @@ pub(super) fn show_hex_map(ui: &mut Ui, state: &mut BuilderState) {
 
     let rect_select = state.drag.rect_select;
 
-    let (subsectors_slice, lookup) = state
-        .map_view
-        .cache
-        .as_ref()
+    let overlay = state.map_view.control_overlay;
+    if let Some(cache) = &mut state.map_view.cache {
+        if cache.tint.0 != overlay {
+            let cells = crate::builder::panels::control::build_overlay_cells(
+                &state.sector,
+                &state.sector.factions,
+                overlay,
+                Some(&cache.lookup),
+            );
+            cache.tint = (overlay, cells);
+        }
+    }
+
+    let cache = state.map_view.cache.as_ref();
+    let (subsectors_slice, lookup) = cache
         .map(|cache| (cache.subsectors.as_slice(), &cache.lookup))
         .unzip();
-
-    let overlay_cells = crate::builder::panels::control::build_overlay_cells(
-        &state.sector,
-        &state.sector.factions,
-        state.map_view.control_overlay,
-        lookup,
-    );
+    let overlay_cells = cache.and_then(|cache| cache.tint.1.as_ref());
     // §35 T3: scalar heatmap layer. A CONTROL overlay (§C7/§C8) always wins;
     // otherwise a per-dimension stability overlay takes precedence over the
     // economy/HeatmapMode picker, which itself is skipped when `Off`.
@@ -83,7 +88,7 @@ pub(super) fn show_hex_map(ui: &mut Ui, state: &mut BuilderState) {
     } else {
         None
     };
-    let heatmap_ref = overlay_cells.as_ref().or(scalar_cells.as_ref());
+    let heatmap_ref = overlay_cells.or(scalar_cells.as_ref());
 
     let lifeline_routes = crate::builder::panels::economy::lifeline_route_ids(state);
     let lifeline_ref = (!lifeline_routes.is_empty()).then_some(&lifeline_routes);
@@ -392,6 +397,11 @@ pub(super) fn paint_region_preview(state: &mut BuilderState, hex: HexCoord, eras
     let Some(id) = state.selection.region_id.clone() else {
         return;
     };
+    // The pointer stays on a hex for many pictures, and only the first one changes it.
+    let painted = (state.sector.regions.iter()).any(|r| r.id == id && r.hexes.contains(&hex));
+    if painted != erase {
+        return;
+    }
     let _ = if erase {
         state.erase_region_hex(&id, hex)
     } else {

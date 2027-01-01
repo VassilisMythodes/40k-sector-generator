@@ -6,25 +6,24 @@
 //! seed-lock toggle plus deterministic re-roll (§G2), the live debounced
 //! preview pipeline (§G3, §G4), per-subsector partial regeneration (§G5),
 //! and the "New sector from preset" launcher (§G6) that scaffolds a fresh
-//! project on disk and pushes it onto a [`super::super::BuilderWorkspace`]
-//! tab when one is provided.
+//! project on disk and opens it in a new [`super::super::BuilderWorkspace`]
+//! tab.
 //!
 //! Hosted from [`super::project::show`] as a collapsing header so the §N1
 //! tab list (locked at 24 tabs) stays stable.
 
-use camino::Utf8PathBuf;
 use egui::{RichText, Ui};
 
 use sectorforge::sector_model::HexCoord;
 use sectorforge_gui_core::{
-    palette,
+    dialogs, modal, palette,
     ui_kit::{self, labeled},
     widgets,
 };
 
-use crate::builder::project_io::{new_project, NewProjectOptions};
-use crate::builder::state::PartialRegenRect;
-use crate::builder::{BuilderState, BuilderWorkspace, ModalKind};
+use crate::builder::project_io::{new_project, size_fault, NewProjectOptions};
+use crate::builder::state::{ConfirmAction, PartialRegenRect};
+use crate::builder::{BuilderCommand, BuilderError, BuilderState, BuilderWorkspace, ModalKind};
 
 const DEBOUNCE_SECONDS: f64 = 0.20;
 
@@ -38,16 +37,7 @@ fn subhead(ui: &mut Ui, text: &str) {
 }
 
 /// §6 entry point. Renders every G1..G6 surface.
-///
-/// `workspace` is optional — when supplied the §G6 button pushes the new
-/// state onto it. Hosts that have not yet adopted [`BuilderWorkspace`] can
-/// pass `None` and the §G6 button will scaffold but report that no host
-/// workspace is available.
-pub(crate) fn show(
-    ui: &mut Ui,
-    state: &mut BuilderState,
-    workspace: Option<&mut BuilderWorkspace>,
-) {
+pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     show_g1_parameters(ui, state);
     ui.add_space(6.0);
     show_g2_seed_lock(ui, state);
@@ -56,7 +46,7 @@ pub(crate) fn show(
     ui.add_space(6.0);
     show_g5_partial_regen(ui, state);
     ui.add_space(6.0);
-    show_g6_new_from_preset(ui, state, workspace);
+    show_g6_new_from_preset(ui, state);
 }
 
 // ── G1 ──────────────────────────────────────────────────────────────────────
@@ -82,6 +72,9 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 palette::warning(),
                 "◧ Sectors are always square — width and height stay locked equal.",
             );
+            if let Some(fault) = size_fault(&state.config.generation) {
+                ui.colored_label(palette::danger(), fault);
+            }
             ui.add_space(2.0);
             let gen = &mut state.config.generation;
 
@@ -102,7 +95,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
             "Sector width in hexes (schema: sector_width). Locked equal to height — sectors are always square.",
             |ui| {
                 if ui
-                    .add(egui::DragValue::new(&mut gen.sector_width).range(1..=200))
+                    .add(
+                        egui::DragValue::new(&mut gen.sector_width)
+                            .range(1..=200)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed()
                 {
                     gen.sector_height = gen.sector_width;
@@ -116,7 +113,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
             "Sector height in hexes (schema: sector_height). Locked equal to width — sectors are always square.",
             |ui| {
                 if ui
-                    .add(egui::DragValue::new(&mut gen.sector_height).range(1..=200))
+                    .add(
+                        egui::DragValue::new(&mut gen.sector_height)
+                            .range(1..=200)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed()
                 {
                     gen.sector_width = gen.sector_height;
@@ -130,7 +131,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "How many star systems to place (schema: system_count).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut gen.system_count).range(0..=2000))
+                        .add(
+                            egui::DragValue::new(&mut gen.system_count)
+                                .range(0..=2000)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -139,9 +144,14 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Min worlds / system",
                 "Fewest worlds any system may hold (schema: min_worlds_per_system).",
                 |ui| {
-                    changed |= ui
-                        .add(egui::DragValue::new(&mut gen.min_worlds_per_system).range(0..=20))
-                        .changed();
+                    let worlds = egui::DragValue::new(&mut gen.min_worlds_per_system)
+                        .range(0..=20)
+                        .clamp_existing_to_range(false);
+                    if ui.add(worlds).changed() {
+                        let most = &mut gen.max_worlds_per_system;
+                        *most = gen.min_worlds_per_system.max(*most);
+                        changed = true;
+                    }
                 },
             );
             labeled(
@@ -149,9 +159,14 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Max worlds / system",
                 "Most worlds any system may hold (schema: max_worlds_per_system).",
                 |ui| {
-                    changed |= ui
-                        .add(egui::DragValue::new(&mut gen.max_worlds_per_system).range(0..=20))
-                        .changed();
+                    let worlds = egui::DragValue::new(&mut gen.max_worlds_per_system)
+                        .range(0..=20)
+                        .clamp_existing_to_range(false);
+                    if ui.add(worlds).changed() {
+                        let fewest = &mut gen.min_worlds_per_system;
+                        *fewest = gen.max_worlds_per_system.min(*fewest);
+                        changed = true;
+                    }
                 },
             );
             labeled(
@@ -160,7 +175,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "How many notable features each world may gain (schema: world_feature_count).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut gen.world_feature_count).range(0..=10))
+                        .add(
+                            egui::DragValue::new(&mut gen.world_feature_count)
+                                .range(0..=10)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -180,10 +199,10 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Higher = systems clump into denser pockets (schema: placement.cluster_bias).",
                 |ui| {
                     changed |= ui
-                        .add(egui::Slider::new(
-                            &mut gen.placement.cluster_bias,
-                            0.0..=1.0,
-                        ))
+                        .add(
+                            egui::Slider::new(&mut gen.placement.cluster_bias, 0.0..=1.0)
+                                .clamping(egui::SliderClamping::Edits),
+                        )
                         .changed();
                 },
             );
@@ -195,7 +214,8 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 changed |= ui
                     .add(
                         egui::DragValue::new(&mut gen.placement.minimum_system_distance)
-                            .range(1..=16),
+                            .range(1..=16)
+                            .clamp_existing_to_range(false),
                     )
                     .changed();
             },
@@ -208,10 +228,13 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
             "Higher = worlds in a system lean toward one star colour (schema: world_selection.same_star_colour_bias).",
             |ui| {
                 changed |= ui
-                    .add(egui::Slider::new(
-                        &mut gen.world_selection.same_star_colour_bias,
-                        0.0..=5.0,
-                    ))
+                    .add(
+                        egui::Slider::new(
+                            &mut gen.world_selection.same_star_colour_bias,
+                            0.0..=5.0,
+                        )
+                        .clamping(egui::SliderClamping::Edits),
+                    )
                     .changed();
             },
         );
@@ -254,7 +277,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Longest a single route may span, in hexes (schema: routes.max_route_distance).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut gen.routes.max_route_distance).range(1..=16))
+                        .add(
+                            egui::DragValue::new(&mut gen.routes.max_route_distance)
+                                .range(1..=16)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -264,7 +291,10 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Higher = more routes drawn between systems (schema: routes.route_density).",
                 |ui| {
                     changed |= ui
-                        .add(egui::Slider::new(&mut gen.routes.route_density, 0.0..=1.0))
+                        .add(
+                            egui::Slider::new(&mut gen.routes.route_density, 0.0..=1.0)
+                                .clamping(egui::SliderClamping::Edits),
+                        )
                         .changed();
                 },
             );
@@ -286,7 +316,11 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
             "Fewest worlds a faction needs before it counts as present (schema: relations.min_world_presence).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut gen.relations.min_world_presence).range(0..=64))
+                    .add(
+                        egui::DragValue::new(&mut gen.relations.min_world_presence)
+                            .range(0..=64)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );
@@ -294,6 +328,7 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
     );
 
     if changed {
+        state.mark_file_dirty("sectorforge.toml");
         let now = ui.ctx().input(|i| i.time);
         state.generation.preview.schedule(now, DEBOUNCE_SECONDS);
     }
@@ -320,21 +355,15 @@ fn show_g2_seed_lock(ui: &mut Ui, state: &mut BuilderState) {
                 );
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button("🎲  Re-roll")
                 .on_hover_text("Draw a fresh seed (or keep it when locked) and rebuild the preview")
                 .clicked()
             {
-                let new_seed = state.reroll_seed();
+                state.reroll_seed();
                 let now = ui.ctx().input(|i| i.time);
                 state.generation.preview.schedule(now, DEBOUNCE_SECONDS);
-                let preview = if state.generation.seed_locked {
-                    "(locked)"
-                } else {
-                    &new_seed
-                };
-                ui.label(format!("seed: {preview}"));
             }
             ui.label(
                 RichText::new(format!("active seed: {}", &state.config.generation.seed))
@@ -401,11 +430,25 @@ fn show_g3_g4_preview(ui: &mut Ui, state: &mut BuilderState) {
                 )
                 .clicked()
             {
-                let pinned_count = state.pinned_systems.len();
-                if state.apply_preview() {
-                    ui.label(format!(
-                        "Preview applied. Pinned systems kept: {pinned_count}."
-                    ));
+                let done = &state.command_log[..state.command_cursor];
+                let by_hand = |c: &BuilderCommand| !matches!(c, BuilderCommand::EditCatalog { .. });
+                // Settings and data files stay as they are, but their undo steps go too.
+                let lost = if state.has_unsaved_changes() && done.iter().any(by_hand) {
+                    "unsaved changes"
+                } else {
+                    "undo history"
+                };
+                if state.command_log.is_empty() {
+                    apply_preview(state);
+                } else {
+                    state.feedback.modal = Some(ModalKind::ConfirmDestructive {
+                        title: "Replace your sector?".into(),
+                        body: format!(
+                            "The preview will replace your sector, and your {lost} will be lost. \
+                             Pinned systems and snapshots are kept."
+                        ),
+                        action: ConfirmAction::ApplyPreview,
+                    });
                 }
             }
         } else if state.generation.preview.job.is_some() {
@@ -419,6 +462,14 @@ fn show_g3_g4_preview(ui: &mut Ui, state: &mut BuilderState) {
             ui_kit::placeholder(ui, "No preview yet — edit any setting above to build one.");
         }
     });
+}
+
+pub(crate) fn apply_preview(state: &mut BuilderState) {
+    if state.apply_preview() {
+        state.feedback.modal = Some(ModalKind::Message(
+            "The preview is your sector now. Pinned systems were kept.".into(),
+        ));
+    }
 }
 
 // ── G5 ──────────────────────────────────────────────────────────────────────
@@ -459,6 +510,7 @@ fn show_g5_partial_regen(ui: &mut Ui, state: &mut BuilderState) {
                     max_q: 0,
                     max_r: 0,
                 });
+            let mut changed = false;
             ui.label(
                 RichText::new("Box to rebuild (hex coordinates):")
                     .color(palette::chrome_text_dim()),
@@ -468,7 +520,7 @@ fn show_g5_partial_regen(ui: &mut Ui, state: &mut BuilderState) {
                 "Left edge (q)",
                 "Smallest column in the box (schema: min_q).",
                 |ui| {
-                    ui.add(egui::DragValue::new(&mut rect.min_q));
+                    changed |= ui.add(egui::DragValue::new(&mut rect.min_q)).changed();
                 },
             );
             labeled(
@@ -476,7 +528,7 @@ fn show_g5_partial_regen(ui: &mut Ui, state: &mut BuilderState) {
                 "Top edge (r)",
                 "Smallest row in the box (schema: min_r).",
                 |ui| {
-                    ui.add(egui::DragValue::new(&mut rect.min_r));
+                    changed |= ui.add(egui::DragValue::new(&mut rect.min_r)).changed();
                 },
             );
             labeled(
@@ -484,7 +536,7 @@ fn show_g5_partial_regen(ui: &mut Ui, state: &mut BuilderState) {
                 "Right edge (q)",
                 "Largest column in the box (schema: max_q).",
                 |ui| {
-                    ui.add(egui::DragValue::new(&mut rect.max_q));
+                    changed |= ui.add(egui::DragValue::new(&mut rect.max_q)).changed();
                 },
             );
             labeled(
@@ -492,21 +544,22 @@ fn show_g5_partial_regen(ui: &mut Ui, state: &mut BuilderState) {
                 "Bottom edge (r)",
                 "Largest row in the box (schema: max_r).",
                 |ui| {
-                    ui.add(egui::DragValue::new(&mut rect.max_r));
+                    changed |= ui.add(egui::DragValue::new(&mut rect.max_r)).changed();
                 },
             );
-            // Normalise the corners so the helper doesn't see inverted rects.
-            let normalised = PartialRegenRect::from_corners(
-                HexCoord {
-                    q: rect.min_q,
-                    r: rect.min_r,
-                },
-                HexCoord {
-                    q: rect.max_q,
-                    r: rect.max_r,
-                },
-            );
-            state.map_view.partial_regen_rect = Some(normalised);
+            if changed {
+                // Normalise the corners so the helper doesn't see inverted rects.
+                state.map_view.partial_regen_rect = Some(PartialRegenRect::from_corners(
+                    HexCoord {
+                        q: rect.min_q,
+                        r: rect.min_r,
+                    },
+                    HexCoord {
+                        q: rect.max_q,
+                        r: rect.max_r,
+                    },
+                ));
+            }
 
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -520,18 +573,20 @@ fn show_g5_partial_regen(ui: &mut Ui, state: &mut BuilderState) {
                 if ui
                     .button("🔄  Rebuild these hexes")
                     .on_hover_text(
-                        "Regenerate only the systems inside the box; pinned systems are skipped",
+                        "Regenerate only the systems inside the box; pinned systems, and those with a pinned world, are skipped",
                     )
                     .clicked()
                 {
-                    match state.regenerate_partial() {
-                        Ok(n) => {
-                            ui.label(format!("Rebuilt {n} system(s) (pinned skipped)."));
-                        }
-                        Err(e) => {
-                            ui.colored_label(palette::danger(), format!("Couldn't rebuild: {e}"));
-                        }
-                    }
+                    let text = match state.regenerate_partial() {
+                        Ok(0) => "The box holds no systems that are free to change.".into(),
+                        Ok(n) => format!(
+                            "{n} system(s) rebuilt. Undo brings the old ones back.\n\nHISTORY, \
+                             ECONOMY and RELATIONS may still describe the old ones: the button at \
+                             the top of each tab brings it up to date."
+                        ),
+                        Err(e) => format!("Nothing was rebuilt: {e}"),
+                    };
+                    state.feedback.modal = Some(ModalKind::Message(text));
                 }
             });
             ui.label(
@@ -544,129 +599,110 @@ fn show_g5_partial_regen(ui: &mut Ui, state: &mut BuilderState) {
 
 // ── G6 ──────────────────────────────────────────────────────────────────────
 
-fn show_g6_new_from_preset(
-    ui: &mut Ui,
-    state: &mut BuilderState,
-    mut workspace: Option<&mut BuilderWorkspace>,
-) {
+fn show_g6_new_from_preset(ui: &mut Ui, state: &mut BuilderState) {
     ui_kit::collapsing_section(
         ui,
         "gen_new_from_preset",
         "Start a new sector from a preset",
         false,
         |ui| {
-            if workspace.is_none() {
-                ui.colored_label(
-                    palette::warning(),
-                    "No second tab available — the new sector will replace this one.",
-                );
-            }
-            let mut modal = match state.feedback.modal.clone() {
-                Some(ModalKind::NewFromPreset {
-                    preset_id,
-                    dest,
-                    seed,
-                }) => (preset_id, dest, seed, true),
-                _ => (
-                    "embattled-frontier".to_string(),
-                    Utf8PathBuf::from("./new-sector"),
-                    state.config.generation.seed.clone(),
-                    false,
-                ),
-            };
             if ui
                 .button("🚀  Open preset launcher")
                 .on_hover_text("Pick a preset, a folder, and a seed for a brand-new sector")
                 .clicked()
             {
-                modal.3 = true;
-            }
-            if modal.3 {
-                labeled(
-                    ui,
-                    "Preset",
-                    "Which starting preset to scaffold from (schema: preset id).",
-                    |ui| {
-                        ui.text_edit_singleline(&mut modal.0);
-                    },
-                );
-                labeled(
-                    ui,
-                    "Save to folder",
-                    "Where the new project files will be written (schema: destination path).",
-                    |ui| {
-                        let mut dest_str = modal.1.to_string();
-                        if ui.text_edit_singleline(&mut dest_str).changed() {
-                            modal.1 = Utf8PathBuf::from(dest_str);
-                        }
-                    },
-                );
-                labeled(
-                    ui,
-                    "Seed",
-                    "Starting seed for the new sector (schema: seed).",
-                    |ui| {
-                        ui.text_edit_singleline(&mut modal.2);
-                    },
-                );
-                let mut persist_modal = true;
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .button("🚀  Create and open")
-                        .on_hover_text("Scaffold the project on disk and open it in a new tab")
-                        .clicked()
-                    {
-                        let opts = NewProjectOptions {
-                            dest: modal.1.clone(),
-                            id: modal.1.file_name().unwrap_or("new-sector").to_string(),
-                            title: modal.1.file_name().unwrap_or("New Sector").to_string(),
-                            seed: modal.2.clone(),
-                            width: state.config.generation.sector_width,
-                            height: state.config.generation.sector_height,
-                            preset: Some(modal.0.clone()),
-                        };
-                        match new_project(opts) {
-                            Ok(new_state) => {
-                                state.feedback.modal = None;
-                                persist_modal = false;
-                                if let Some(ws) = workspace.as_mut() {
-                                    ws.push(new_state);
-                                } else {
-                                    *state = new_state;
-                                }
-                            }
-                            Err(e) => {
-                                state.feedback.modal = Some(ModalKind::Message(format!(
-                                    "Couldn't create the new sector: {e}"
-                                )));
-                                persist_modal = false;
-                            }
-                        }
-                    }
-                    if ui
-                        .button("Cancel")
-                        .on_hover_text("Close the launcher without creating anything")
-                        .clicked()
-                    {
-                        state.feedback.modal = None;
-                        persist_modal = false;
-                    }
+                let folder = if cfg!(target_arch = "wasm32") {
+                    "/Projects/new-sector"
+                } else {
+                    "./new-sector"
+                };
+                state.feedback.modal = Some(ModalKind::NewFromPreset {
+                    preset_id: "embattled-frontier".to_string(),
+                    dest: folder.into(),
+                    seed: state.config.generation.seed.clone(),
+                    error: None,
                 });
-                // Persist edits back to the modal state for the next frame.
-                if persist_modal
-                    && (matches!(state.feedback.modal, Some(ModalKind::NewFromPreset { .. }))
-                        || modal.3)
-                {
-                    state.feedback.modal = Some(ModalKind::NewFromPreset {
-                        preset_id: modal.0,
-                        dest: modal.1,
-                        seed: modal.2,
-                    });
-                }
             }
         },
     );
+}
+
+/// The contents of the preset launcher's window.
+pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace) {
+    let state = workspace.active_mut();
+    let Some(ModalKind::NewFromPreset {
+        preset_id,
+        dest,
+        seed,
+        error,
+    }) = &mut state.feedback.modal
+    else {
+        return;
+    };
+    let keys = modal::Keys::new(ui);
+    labeled(
+        ui,
+        "Preset",
+        "Which starting preset to scaffold from (schema: preset id).",
+        |ui| keys.first_field(&ui.text_edit_singleline(preset_id)),
+    );
+    labeled(
+        ui,
+        "Save to folder",
+        "Where the new project files will be written (schema: destination path).",
+        |ui| {
+            let mut text = dest.to_string();
+            if ui.text_edit_singleline(&mut text).changed() {
+                *dest = text.into();
+            }
+        },
+    );
+    labeled(
+        ui,
+        "Seed",
+        "Starting seed for the new sector (schema: seed).",
+        |ui| {
+            ui.text_edit_singleline(seed);
+        },
+    );
+    if let Some(error) = error {
+        ui.colored_label(palette::danger(), error.as_str());
+    }
+    ui.add_space(4.0);
+    let create = ui
+        .button("🚀  Create and open")
+        .on_hover_text("Scaffold the project on disk and open it in a new tab");
+    let cancel = ui
+        .button("Cancel")
+        .on_hover_text("Close the launcher without creating anything");
+    if keys.ok(&create) {
+        let dest = if cfg!(target_arch = "wasm32") {
+            dialogs::in_projects(dest.as_str(), None) // all else is gone with the page
+        } else {
+            Some(dest.clone()).filter(|d| !d.as_str().trim().is_empty())
+        };
+        let no_folder = || BuilderError::Refused("type a folder for it first".into());
+        let created = dest.ok_or_else(no_folder).and_then(|dest| {
+            new_project(NewProjectOptions {
+                id: dest.file_name().unwrap_or("new-sector").to_string(),
+                title: dest.file_name().unwrap_or("New Sector").to_string(),
+                dest,
+                seed: seed.clone(),
+                width: state.config.generation.sector_width,
+                height: state.config.generation.sector_height,
+                preset: Some(preset_id.clone()),
+            })
+        });
+        match created {
+            Ok(new_state) => {
+                state.feedback.modal = None;
+                workspace.push(new_state);
+            }
+            Err(e) => *error = Some(format!("Couldn't create the new sector: {e}")),
+        }
+    } else if keys.cancel(&cancel) {
+        state.feedback.modal = None;
+    }
 }
 
 #[cfg(test)]
@@ -719,6 +755,8 @@ mod tests {
             max_q: 1,
             max_r: 1,
         });
+        let coord = sectorforge::sector_model::HexCoord { q: 0, r: 0 };
+        state.sector.add_system(coord, "A").unwrap();
         // No worlds catalog -> synthesize returns None.
         assert!(state.regenerate_partial().is_err());
     }

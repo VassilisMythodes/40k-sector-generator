@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::regions::{
     apply_route_effects, dominant_route_condition, seed_region, ConditionEntry,
@@ -36,7 +36,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         RichText::new(
             "Paint warp phenomena over the map — storms, calm corridors, anomalies — that bend nearby routes.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.add_space(2.0);
 
@@ -48,20 +48,25 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     // pane fills the rest, so each is declared before the CentralPanel. Each
     // closure takes `&mut state` in turn (left, then right, then centre), so
     // there is never more than one live mutable borrow.
+    // In a narrow window the region in the middle needs its share.
+    let room = ui.available_width();
     egui::SidePanel::left("regions_table")
         .resizable(true)
         .default_width(250.0)
-        .width_range(200.0..=420.0)
+        .width_range(200.0..=(room * 0.25).clamp(200.0, 420.0))
         .show_inside(ui, |ui| show_region_table(ui, state));
 
     egui::SidePanel::right("regions_config")
         .resizable(true)
         .default_width(300.0)
-        .width_range(240.0..=480.0)
+        .width_range(240.0..=(room * 0.3).clamp(240.0, 480.0))
         .show_inside(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
-                .show(ui, |ui| show_regions_config_editor(ui, state));
+                .show(ui, |ui| {
+                    show_regions_config_editor(ui, state);
+                    ui_kit::follow_focus(ui);
+                });
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -81,6 +86,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                 show_route_effects(ui, state);
                 show_paint_hint(ui, state);
                 show_glyph_preview(ui, state);
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -132,7 +138,7 @@ fn show_invariants(ui: &mut Ui, state: &BuilderState) {
         .filter(|v| codes.contains(&v.code.as_str()))
         .collect();
     if hits.is_empty() {
-        ui.colored_label(Color32::DARK_GREEN, "✔ No region problems found.");
+        ui.colored_label(palette::success(), "✔ No region problems found.");
         return;
     }
     ui.colored_label(
@@ -187,6 +193,7 @@ fn show_region_picker(ui: &mut Ui, state: &mut BuilderState) {
                     pick = Some(r.id.clone());
                 }
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some(id) = pick {
         state.selection.region_id = Some(id);
@@ -206,9 +213,9 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
     let region = state.sector.regions[idx].clone();
     let id = region.id.clone();
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(region.name.clone()).strong());
-            ui.label(RichText::new(format!("id: {id}")).color(Color32::DARK_GRAY))
+            ui.label(RichText::new(format!("id: {id}")).color(palette::chrome_text_dim()))
                 .on_hover_text("Stable identifier (schema: id) — used by saved files and the map.");
         });
         ui.label(
@@ -219,23 +226,19 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                 region.centre.r,
                 region.kind.glyph(),
             ))
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
         );
         ui.add_space(2.0);
 
         // name (schema: name)
-        let name_key = egui::Id::new(("region_name_buf", id.as_str()));
-        let name_src = region.name.clone();
         labeled(
             ui,
             "Display name",
             "Friendly name shown in the region list and tooltips (schema: name).",
             |ui| {
-                let (name, resp) =
-                    crate::builder::panels::persistent_singleline(ui, name_key, &name_src);
-                if resp.lost_focus() && name != name_src {
+                let field = super::text_field(ui, &region.name, |t| egui::TextEdit::singleline(t));
+                if let Some(name) = field.inner {
                     let _ = state.update_region(&id, |r| r.name = name.clone());
-                    crate::builder::panels::persistent_text_clear(ui, name_key);
                 }
             },
         );
@@ -257,7 +260,7 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
         if current != region.kind {
             let _ = state.update_region(&id, |r| r.kind = current);
         }
-        ui.label(RichText::new(current.description()).color(Color32::DARK_GRAY));
+        ui.label(RichText::new(current.description()).color(palette::chrome_text_dim()));
         ui.add_space(2.0);
 
         // centre (schema: centre)
@@ -271,10 +274,10 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                 let w = state.sector.width.saturating_sub(1) as i32;
                 let h = state.sector.height.saturating_sub(1) as i32;
                 ui.label("q");
-                ui.add(egui::DragValue::new(&mut q).range(0..=w));
+                ui.add(egui::DragValue::new(&mut q).range(0..=w).clamp_existing_to_range(false));
                 ui.label("r");
                 let mut r = r_old;
-                ui.add(egui::DragValue::new(&mut r).range(0..=h));
+                ui.add(egui::DragValue::new(&mut r).range(0..=h).clamp_existing_to_range(false));
                 if (q, r) != (region.centre.q, region.centre.r) {
                     let _ = state.update_region(&id, |reg| {
                         reg.centre = HexCoord { q, r };
@@ -299,24 +302,24 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                         .map(|h| format!("({},{})", h.q, h.r))
                         .collect::<Vec<_>>()
                         .join("");
-                    ui.label(RichText::new(preview).monospace().color(Color32::DARK_GRAY));
-                    if region.hexes.len() > 20 {
-                        ui.label(format!("(+{} more)", region.hexes.len() - 20));
-                    }
+                    let more = region.hexes.len().saturating_sub(20);
+                    let more = if more > 0 { format!(" (+{more} more)") } else { String::new() };
+                    let list = RichText::new(preview + &more).monospace();
+                    ui.add(egui::Label::new(list.color(palette::chrome_text_dim())).wrap());
                 }
             },
         );
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
-                .button("🧹  Clear hexes")
+                .button("🗑  Clear hexes")
                 .on_hover_text("Empty this region's painted cells (keeps the region)")
                 .clicked()
             {
                 let _ = state.update_region(&id, |r| r.hexes.clear());
             }
             if ui
-                .button("🖌  Paint on map  →")
+                .button("✏  Paint on map  →")
                 .on_hover_text("Switch to the map's region brush to paint this region's cells")
                 .clicked()
             {
@@ -388,13 +391,13 @@ fn show_grow_seeded(ui: &mut Ui, state: &mut BuilderState) {
             },
         );
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mode_label = if state.selection.region_id.is_some() {
                 "Grow will replace the selected region's hexes"
             } else {
                 "Grow will create a new region"
             };
-            ui.colored_label(Color32::DARK_GRAY, mode_label);
+            ui.colored_label(palette::chrome_text_dim(), mode_label);
             if ui
                 .button("🌱  Grow")
                 .on_hover_text("Flood-fill a blob of hexes from the seed")
@@ -446,7 +449,7 @@ fn show_grow_seeded(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
     ui_kit::section(ui, "How regions change routes", |ui| {
-        let regions: Vec<WarpRegion> = state.sector.regions.iter().cloned().collect();
+        let regions = state.sector.regions.clone();
         let systems = &state.sector.systems;
         let coord_by_id: BTreeMap<&str, HexCoord> =
             systems.iter().map(|s| (s.id.as_str(), s.coord)).collect();
@@ -483,7 +486,7 @@ fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
             ui.colored_label(palette::warning(), format!("↓ worse: {degrade}"));
             ui.colored_label(palette::success(), format!("↑ better: {upgrade}"));
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     affected > 0,
@@ -496,12 +499,11 @@ fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
                 // live `state.sector` borrow held across the dispatch), then route
                 // the write through the command bus so the edit is undoable.
                 // `ReplaceRoutes::apply` captures `before`, so we pass an empty Vec.
-                let regions_clone = regions.clone();
                 let systems_clone = state.sector.systems.clone();
                 let max_route_distance = state.config.generation.routes.max_route_distance;
                 let mut after = state.sector.routes.clone();
                 apply_route_effects(
-                    &regions_clone,
+                    &regions,
                     &systems_clone,
                     &mut after,
                     max_route_distance,
@@ -516,7 +518,7 @@ fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
                 }
             }
             ui.colored_label(
-                Color32::DARK_GRAY,
+                palette::chrome_text_dim(),
                 "Affected routes get tagged with the region that changed them, so the effect is visible later.",
             );
         });
@@ -530,7 +532,7 @@ fn show_paint_hint(ui: &mut Ui, state: &mut BuilderState) {
         ui.horizontal_wrapped(|ui| {
             let active = state.map_view.tool == MapTool::RegionPaint;
             if ui
-                .selectable_label(active, "🖌  Region brush")
+                .selectable_label(active, "✏  Region brush")
                 .on_hover_text("Turn on the map's region brush and jump to the map")
                 .clicked()
             {
@@ -538,7 +540,7 @@ fn show_paint_hint(ui: &mut Ui, state: &mut BuilderState) {
                 state.focus_entity(EntityRef::Tab(BuilderTab::Map));
             }
             ui.colored_label(
-                Color32::DARK_GRAY,
+                palette::chrome_text_dim(),
                 "Left-click paints into the selected region, right-click erases. \
                  Painting onto another region flags an overlap warning.",
             );
@@ -594,7 +596,7 @@ fn show_glyph_preview(ui: &mut Ui, state: &BuilderState) {
                 .interactive(false),
         );
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Legend: @ system  ~ storm  ^ turbulence  = calm corridor  # blackout  * anomaly  % necropolis  + beacon  ? bleed",
         );
     });
@@ -653,7 +655,11 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
             "Number of regions to place when generating (schema: count).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut cfg.count).range(0..=2_000u32))
+                    .add(
+                        egui::DragValue::new(&mut cfg.count)
+                            .range(0..=2_000u32)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );
@@ -663,7 +669,11 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
             "Average hex count per generated region (schema: mean_size).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut cfg.mean_size).range(1..=2_000u32))
+                    .add(
+                        egui::DragValue::new(&mut cfg.mean_size)
+                            .range(1..=2_000u32)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );
@@ -687,39 +697,11 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
             ui.horizontal(|ui| {
                 ui_kit::combo(("region_cfg_kind", i), entry.kind.label()).show_ui(ui, |ui| {
                     for k in RegionConditionKind::ALL {
-                        if ui.selectable_label(entry.kind == *k, k.label()).clicked() {
-                            entry.kind = *k;
-                            changed = true;
-                        }
+                        changed |= ui
+                            .selectable_value(&mut entry.kind, *k, k.label())
+                            .changed();
                     }
                 });
-                ui.label("weight")
-                    .on_hover_text("Relative likelihood of this phenomenon (schema: weight).");
-                changed |= ui
-                    .add(
-                        egui::DragValue::new(&mut entry.weight)
-                            .range(0.0..=100.0)
-                            .speed(0.1),
-                    )
-                    .changed();
-                ui.label("label")
-                    .on_hover_text("Optional custom name for this phenomenon (schema: label).");
-                let label_key = egui::Id::new(("region_cfg_label_buf", i));
-                let label_src = entry.label.clone().unwrap_or_default();
-                let (label_buf, resp) =
-                    crate::builder::panels::persistent_singleline(ui, label_key, &label_src);
-                if resp.lost_focus() {
-                    let new = if label_buf.is_empty() {
-                        None
-                    } else {
-                        Some(label_buf)
-                    };
-                    if new != entry.label {
-                        entry.label = new;
-                        changed = true;
-                    }
-                    crate::builder::panels::persistent_text_clear(ui, label_key);
-                }
                 if ui
                     .button(RichText::new("×").color(palette::danger()))
                     .clicked()
@@ -727,12 +709,33 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
                     remove_idx = Some(i);
                 }
             });
+            // On a line of its own, or the panel takes the room of the region beside it.
+            ui.horizontal(|ui| {
+                ui.label("weight")
+                    .on_hover_text("Relative likelihood of this phenomenon (schema: weight).");
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut entry.weight)
+                            .range(0.0..=100.0)
+                            .clamp_existing_to_range(false)
+                            .speed(0.1),
+                    )
+                    .changed();
+                ui.label("label")
+                    .on_hover_text("Optional custom name for this phenomenon (schema: label).");
+                let label = entry.label.as_deref().unwrap_or_default();
+                let field = super::text_field(ui, label, |t| egui::TextEdit::singleline(t));
+                if let Some(label) = field.inner {
+                    entry.label = (!label.is_empty()).then_some(label);
+                    changed = true;
+                }
+            });
         }
         if let Some(i) = remove_idx {
             cfg.conditions.remove(i);
             changed = true;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button("➕  Add phenomenon")
                 .on_hover_text("Add another phenomenon to the generation mix")

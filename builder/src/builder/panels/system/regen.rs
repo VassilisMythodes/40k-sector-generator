@@ -16,11 +16,13 @@ pub(super) fn show_regen_section(ui: &mut Ui, state: &mut BuilderState, sys_idx:
         let original_coord = sys.coord;
         let sys_id = sys.id.clone();
         let id = sys.id.clone();
-        let regen_q_key = egui::Id::new(("sys_regen_coord_q", id.as_str()));
-        let regen_r_key = egui::Id::new(("sys_regen_coord_r", id.as_str()));
-        let regen_index_key = egui::Id::new(("sys_regen_index", id.as_str()));
-        // Persist q/r/index across frames so DragValue edits survive until
-        // the user clicks a Regenerate button.
+        let seed_src = state.config.generation.seed.clone();
+        // Persist q/r/index/seed across frames so edits survive until the user
+        // clicks a Regenerate button, or until their source changes.
+        let regen_q_key = egui::Id::new(("sys_regen_coord_q", id.as_str(), sys.coord));
+        let regen_r_key = egui::Id::new(("sys_regen_coord_r", id.as_str(), sys.coord));
+        let regen_index_key = egui::Id::new(("sys_regen_index", id.as_str(), sys.index));
+        let seed_key = egui::Id::new(("sys_regen_seed", id.as_str(), seed_src.as_str()));
         let mut q = ui
             .data_mut(|d| d.get_temp::<i32>(regen_q_key))
             .unwrap_or(sys.coord.q);
@@ -30,9 +32,9 @@ pub(super) fn show_regen_section(ui: &mut Ui, state: &mut BuilderState, sys_idx:
         let mut index = ui
             .data_mut(|d| d.get_temp::<usize>(regen_index_key))
             .unwrap_or(sys.index);
-        let seed_src = state.config.generation.seed.clone();
-        let seed_key = egui::Id::new(("sys_regen_seed_buf", id.as_str()));
-        let mut seed = seed_src.clone();
+        let mut seed = ui
+            .data_mut(|d| d.get_temp::<String>(seed_key))
+            .unwrap_or(seed_src);
 
         egui::Grid::new("sys_regen_grid")
             .num_columns(2)
@@ -63,9 +65,8 @@ pub(super) fn show_regen_section(ui: &mut Ui, state: &mut BuilderState, sys_idx:
                 ui.end_row();
                 ui.label("Seed")
                     .on_hover_text("Random seed for this system. Change it to get a different result; leave it to reproduce the same one (schema: generation.seed).");
-                let (buf, _) =
-                    crate::builder::panels::persistent_singleline(ui, seed_key, &seed_src);
-                seed = buf;
+                ui.text_edit_singleline(&mut seed);
+                ui.data_mut(|d| d.insert_temp(seed_key, seed.clone()));
                 ui.end_row();
             });
 

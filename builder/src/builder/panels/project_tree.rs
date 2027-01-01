@@ -10,11 +10,9 @@
 //! are touched. egui's `CollapsingHeader` keeps its own open/closed state, so
 //! we don't need to mirror it in `BuilderState`.
 
-use std::path::Path;
-
 use camino::{Utf8Path, Utf8PathBuf};
-use egui::{Color32, RichText, ScrollArea};
-use sectorforge_gui_core::ui_kit;
+use egui::{RichText, ScrollArea};
+use sectorforge_gui_core::{palette, ui_kit};
 
 use crate::builder::BuilderState;
 
@@ -35,11 +33,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         .max_height(360.0)
         .show(ui, |ui| {
             render_dir(ui, &root, &root, state);
+            ui_kit::follow_focus(ui);
         });
 }
 
 fn render_dir(ui: &mut egui::Ui, dir: &Utf8Path, root: &Utf8Path, state: &mut BuilderState) {
-    let Ok(read) = std::fs::read_dir(Path::new(dir.as_str())) else {
+    let Ok(read) = sectorforge::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<_> = read.flatten().collect();
@@ -65,14 +64,13 @@ fn render_dir(ui: &mut egui::Ui, dir: &Utf8Path, root: &Utf8Path, state: &mut Bu
                 .id_salt(utf8.as_str())
                 .show(ui, |ui| render_dir(ui, &utf8, root, state));
         } else if ft.is_file() {
-            let rel = utf8
-                .strip_prefix(root)
-                .map(Utf8Path::to_string)
-                .unwrap_or_else(|_| utf8.to_string());
+            // The settings name their files with `/` on Windows too.
+            let rel = utf8.strip_prefix(root).unwrap_or(&utf8).as_str();
+            let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
             let is_dirty = state.dirty_files.contains(&rel);
             let is_selected = state.selected_file.as_deref() == Some(Utf8Path::new(&rel));
             let label = if is_dirty {
-                RichText::new(format!("● {name}")).color(Color32::YELLOW)
+                RichText::new(format!("● {name}")).color(palette::warning())
             } else {
                 RichText::new(name)
             };
@@ -81,6 +79,7 @@ fn render_dir(ui: &mut egui::Ui, dir: &Utf8Path, root: &Utf8Path, state: &mut Bu
                 .on_hover_text("Open in the Files editor");
             if resp.clicked() {
                 state.selected_file = Some(Utf8PathBuf::from(&rel));
+                ui_kit::open_section(ui.ctx(), &["proj_files"]);
             }
         }
     }

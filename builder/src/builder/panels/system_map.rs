@@ -11,7 +11,7 @@ use std::sync::Arc;
 use egui::Pos2;
 
 use sectorforge::ids::{SystemId, WorldId};
-use sectorforge::sector_model::GeneratedStar;
+use sectorforge::sector_model::{GeneratedStar, GeneratedSystem};
 
 use sectorforge_gui_core::system_view::{pick_world, SystemPick, SystemSelection};
 
@@ -177,13 +177,7 @@ pub(super) fn apply_system_menu_action(state: &mut BuilderState, action: SystemM
             duplicate_world(state, &system, &world);
         }
         SystemMenuAction::RemoveWorld { world } => {
-            let cmd = BuilderCommand::RemoveWorld {
-                world,
-                before: None,
-                parent_system: None,
-                parent_position: None,
-            };
-            if let Err(e) = state.run(cmd) {
+            if let Err(e) = state.remove_world(&world) {
                 state.feedback.modal =
                     Some(ModalKind::Message(format!("Remove world failed: {e}")));
             }
@@ -194,16 +188,7 @@ pub(super) fn apply_system_menu_action(state: &mut BuilderState, action: SystemM
         SystemMenuAction::AddWorldAtOrbit { system, orbit } => {
             add_world_at_orbit(state, system, orbit);
         }
-        SystemMenuAction::AddWorldDefault { system } => {
-            let next_orbit = state
-                .sector
-                .systems
-                .iter()
-                .find(|s| s.id == system)
-                .map(|s| s.worlds.iter().map(|w| w.orbit).max().unwrap_or(0) + 1)
-                .unwrap_or(1);
-            add_world_at_orbit(state, system, next_orbit);
-        }
+        SystemMenuAction::AddWorldDefault { system } => add_world(state, system),
         SystemMenuAction::RegenerateSystem { system } => {
             let entry = state
                 .sector
@@ -269,110 +254,61 @@ fn cycle_spectral_class(state: &mut BuilderState, system: &SystemId) {
     }
 }
 
-/// §6.7 DUPLICATE WORLD — dispatches [`BuilderCommand::AddWorld`] then an
-/// [`BuilderCommand::EditWorld`] that swaps the new world's full payload to
-/// mirror `source`. §R4: both steps land on the undo log (the old code patched
-/// the new world directly because there was no `DuplicateWorld` command), so
-/// the net effect is two undo entries — add + edit — both reversible.
+/// Index and id that [`BuilderCommand::AddWorld`] gives to the next world of `sys`.
+fn next_world(sys: &GeneratedSystem) -> (usize, WorldId) {
+    let index = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
+    (index, sectorforge::ids::world_id(sys.index, index))
+}
+
+/// §6.7 DUPLICATE WORLD — adds a world with everything that `source` has, its orbit
+/// too, as one undo step.
 fn duplicate_world(state: &mut BuilderState, system: &SystemId, source: &WorldId) {
-    let source_payload = state.sector.all_worlds().find(|w| w.id == *source).cloned();
-    let Some(source_payload) = source_payload else {
+    let Some(mut copy) = state.sector.get_world(source).cloned() else {
         return;
     };
-    let next_index = state
-        .sector
-        .systems
-        .iter()
-        .find(|s| s.id == *system)
-        .map(|s| s.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1)
-        .unwrap_or(1);
-    let cmd = BuilderCommand::AddWorld {
-        system: system.clone(),
-        name: format!("{}-copy", source_payload.name),
-        result_id: None,
-    };
-    if let Err(e) = state.run(cmd) {
-        state.feedback.modal = Some(ModalKind::Message(format!("Duplicate world failed: {e}")));
-        return;
-    }
-    // The freshly added world is the one carrying `next_index`. Capture its
-    // identity (id / index / name) so the EditWorld preserves them while every
-    // other field is overwritten from the source.
-    let new_world = state
-        .sector
-        .systems
-        .iter()
-        .find(|s| s.id == *system)
-        .and_then(|s| s.worlds.iter().find(|w| w.index == next_index))
-        .map(|w| (w.id.clone(), w.index, w.name.clone()));
-    let Some((new_id, new_idx, new_name)) = new_world else {
+    copy.name = format!("{}-copy", copy.name).into();
+    let Some(old) = state.sector.get_system(system) else {
         return;
     };
-    let mut draft = source_payload.clone();
-    draft.id = new_id.clone();
-    draft.index = new_idx;
-    draft.name = new_name;
-    // Mirror the source's orbit so the duplicate lands on the same ring.
-    draft.orbit = source_payload.orbit;
-    let cmd = BuilderCommand::EditWorld {
-        world: new_id,
-        before: None,
-        after: Box::new(draft),
-    };
-    if let Err(e) = state.run(cmd) {
+    let mut sys = old.clone();
+    (copy.index, copy.id) = next_world(&sys);
+    sys.worlds.push(copy);
+    state.follow_worlds(old, &mut sys);
+    if let Err(e) = state.edit_system(system.clone(), |s| *s = sys) {
         state.feedback.modal = Some(ModalKind::Message(format!("Duplicate world failed: {e}")));
     }
 }
 
-/// §6.8/§6.9 ADD WORLD — dispatches [`BuilderCommand::AddWorld`] and then pins
-/// the resulting world's orbit through [`BuilderCommand::SetWorldOrbit`]. §R4:
-/// the orbit pin now rides the bus too (was a direct `w.orbit` write), so the
-/// add and the orbit land as two undoable entries.
+/// Adds a world on the first orbit outside the others.
+pub(super) fn add_world(state: &mut BuilderState, system: SystemId) {
+    let sys = state.sector.get_system(&system);
+    let orbits = sys.iter().flat_map(|s| &s.worlds).map(|w| w.orbit);
+    let next = orbits.max().unwrap_or(0).saturating_add(1);
+    add_world_at_orbit(state, system, next);
+}
+
+/// §6.8/§6.9 ADD WORLD — adds a world and puts it on `orbit`, as one undo step.
 pub(super) fn add_world_at_orbit(state: &mut BuilderState, system: SystemId, orbit: u8) {
-    let (next_index, sys_name) = state
-        .sector
-        .systems
-        .iter()
-        .find(|s| s.id == system)
-        .map(|s| {
-            (
-                s.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1,
-                s.name.to_string(),
-            )
-        })
-        .unwrap_or((1, String::new()));
-    let name = format!(
-        "{sys_name} {}",
-        sectorforge::names::roman_numeral(orbit as usize)
-    );
-    let cmd = BuilderCommand::AddWorld {
-        system: system.clone(),
-        name,
-        result_id: None,
-    };
-    if let Err(e) = state.run(cmd) {
-        state.feedback.modal = Some(ModalKind::Message(format!("Add world failed: {e}")));
+    let Some(sys) = state.sector.get_system(&system) else {
         return;
-    }
-    // The freshly added world is the one carrying `next_index`. `before: 0`
-    // per the command convention — SetWorldOrbit::apply re-captures the world's
-    // real prior orbit, so revert is exact regardless of the placeholder.
-    let new_world = state
-        .sector
-        .systems
-        .iter()
-        .find(|s| s.id == system)
-        .and_then(|s| s.worlds.iter().find(|w| w.index == next_index))
-        .map(|w| w.id.clone());
-    if let Some(world) = new_world {
-        let cmd = BuilderCommand::SetWorldOrbit {
+    };
+    let number = sectorforge::names::roman_numeral(orbit as usize);
+    let name = format!("{} {number}", sys.name);
+    let world = next_world(sys).1;
+    let commands = vec![
+        BuilderCommand::AddWorld {
+            system,
+            name,
+            result_id: None,
+        },
+        BuilderCommand::SetWorldOrbit {
             world,
             before: 0,
             after: orbit,
-        };
-        if let Err(e) = state.run(cmd) {
-            state.feedback.modal = Some(ModalKind::Message(format!("Set orbit failed: {e}")));
-        }
+        },
+    ];
+    if let Err(e) = state.run(BuilderCommand::Several(commands)) {
+        state.feedback.modal = Some(ModalKind::Message(format!("Add world failed: {e}")));
     }
 }
 
@@ -536,7 +472,7 @@ fn render_star_menu(ui: &mut egui::Ui, state: &mut BuilderState, system: SystemI
     }
 
     if has_star {
-        if ui.selectable_label(false, "✕ REMOVE STAR").clicked() {
+        if ui.selectable_label(false, "✖ REMOVE STAR").clicked() {
             close |= apply_system_menu_action(state, SystemMenuAction::RemoveStar { system });
         }
     } else if ui.selectable_label(false, "ADD STAR").clicked() {
@@ -616,7 +552,7 @@ fn render_world_menu(
             },
         );
     }
-    if ui.selectable_label(false, "✕ REMOVE WORLD").clicked() {
+    if ui.selectable_label(false, "✖ REMOVE WORLD").clicked() {
         close |= apply_system_menu_action(
             state,
             SystemMenuAction::RemoveWorld {
@@ -718,9 +654,9 @@ pub(super) fn show_world_rename_dialog(ctx: &egui::Context, state: &mut BuilderS
         .map(|w| w.name.to_string())
         .unwrap_or_default();
     let mut text = pending.text.clone();
-    let (commit, close) = super::map::prompt_window(ctx, "Rename world", "Rename", |ui| {
+    let (commit, close) = super::map::prompt_window(ctx, "Rename world", "Rename", |ui, keys| {
         ui.label(format!("world: {} — current: {}", pending.world, before));
-        ui.text_edit_singleline(&mut text);
+        keys.first_field(&ui.text_edit_singleline(&mut text));
         !text.trim().is_empty() && text != before
     });
     if commit {
@@ -759,6 +695,7 @@ mod tests {
             .add_system(HexCoord { q: 0, r: 0 }, "A")
             .unwrap();
         let w = state.sector.add_world_to_system(&sys, "Capitis").unwrap();
+        state.index = crate::builder::index::BuilderIndex::rebuild(&state.sector);
         (sys, w)
     }
 

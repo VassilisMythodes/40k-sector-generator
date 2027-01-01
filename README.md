@@ -2,7 +2,7 @@
 
 `sectorforge` is a deterministic Warhammer 40,000 star-sector generator. It reads a project directory of typed TOML configuration files and turns it into a complete, reproducible sector — stars and worlds, the factions contesting them, the warp lanes between systems, the warp-storm regions painted across the map, an inter-faction diplomacy matrix, a trade-and-tithe economy, and a dated in-universe chronicle — then exports that sector as JSON, Markdown, a PNG hex map, an SVG map, and a self-contained interactive HTML page. Generation is a **pure function of the project input**: the same seed and configuration produce byte-identical output on every run, on every machine. Every random draw is keyed through a stage-keyed `blake3`-seeded `ChaCha8Rng`, every output writer is byte-stable, and the guarantees are locked down by committed golden tests.
 
-The repository is a Rust workspace with five crates: the `sectorforge` generation engine and CLI (library + binary), a full-construction egui editor (`sectorforge-builder`), an egui viewer with limited in-place editing (`sectorforge-viewer`), a shared egui widget library (`sectorforge-gui-core`), and a web page that runs the generator in a browser (`sectorforge-web`).
+The repository is a Rust workspace with four crates: the `sectorforge` generation engine and CLI (library + binary), a full-construction egui editor (`sectorforge-builder`), an egui viewer with limited in-place editing (`sectorforge-viewer`), and a shared egui widget library (`sectorforge-gui-core`). The three programs also run in a browser, with nothing to install: **<https://vassilismythodes.github.io/40k-sector-generator/>** ([WEBPAGE.md](WEBPAGE.md)).
 
 ## Table of contents
 
@@ -30,6 +30,7 @@ The repository is a Rust workspace with five crates: the `sectorforge` generatio
 - **Five export formats** from one engine: canonical JSON, a Markdown report, a PNG hex map, an SVG hex map, and a single-file interactive HTML page (inlined JSON + CSS + vanilla-JS renderer, no external assets).
 - **A rich CLI**: validate, generate, generate a single system, generate every project in a tree, fully-random synthesis from nothing but a size, deterministic constraint-directed seed search, multi-sector segmentum composition, and a family of read-only derivations (analysis, history, personae, hooks, prose, relations, regions, economy, interestingness, briefing, missions, sites, diff).
 - **Two desktop apps**: a full-construction builder with a command bus + undo/redo, and a viewer for inspecting, analyzing, and lightly editing an already-built sector.
+- **The same programs on a web page**: the CLI, the builder and the viewer are compiled from the same code for browsers and write the same bytes. Everything stays on the visitor's computer.
 - **Square-sector invariant** enforced everywhere (`sector_width == sector_height`), so the grid geometry can never diverge by hand-edit, by loaded sector, or by any UI path.
 - **Golden-test-locked byte stability** for every writer (JSON, PNG, SVG, HTML, heatmap, system map, segmentum), with self-blessing `blake3` pins that fail the build on any drift.
 
@@ -42,7 +43,7 @@ A generated sector is a single `GeneratedSector` — a named, seeded N×N hex-gr
 - **Factions** — the powers contesting the sector (Imperium, Chaos, the xenos races, criminal/merchant/rebel groups). Modelled as a three-level hierarchy (faction → subfaction → force), each with a typed faction kind (~34 known kinds plus an `Unknown` escape hatch), a disposition, the systems/worlds it occupies, and an aggregated multi-dimensional power profile.
 - **Routes (warp lanes & webway)** — the navigable links between systems: Warp travel lanes plus the hidden Aeldari Webway. Each route connects two systems with a distance, a route type (`StableWarpLane` / `ChartedPassage` / `SecretPassage` / `Webway` / `BlackShip` / `SmugglingLane`), a stability rating (`Stable` … `Perilous`), and per-faction route control. The last three types are hidden lanes visible only to their owning faction.
 - **Regions (warp-phenomena overlay)** — large-scale warp/territory phenomena painted across the map (warp storms, blessed zones, dead zones, …). Each region is a named blob of hex cells with a condition that biases nearby route stability and world generation and tints the map. This overlay is built *before* routes so routes react to it.
-- **Subsectors** — a *derived* spatial partition (not a hand-authored entity): the sector's systems are grouped into rectangular tiles of ~12 systems each (`DEFAULT_TARGET_SYSTEMS_PER_SUBSECTOR`), and each tile classifies its routes as internal vs. border, resolves a controlling faction plus a capital system/world, and carries a deterministic per-tile summary. Subsector cluster borders are drawn on the PNG and SVG maps (when the active map theme's `show_subsector_borders` is on), feed the `analyze` dashboard's per-subsector variety report, and seed subsector chronicle events.
+- **Subsectors** — a *derived* spatial partition (not a hand-authored entity): the sector's systems are grouped into clusters of ~12 neighbouring systems each (`DEFAULT_TARGET_SYSTEMS_PER_SUBSECTOR`), and each cluster classifies its routes as internal vs. border, resolves a controlling faction plus a capital system/world, and carries a deterministic summary. Subsector cluster borders are drawn on the maps of the programs and on the PNG and SVG files that the viewer exports (when the active map theme's `show_subsector_borders` is on); the clusters feed the `analyze` dashboard's per-subsector variety report, and seed subsector chronicle events.
 - **Presence & control** — who actually holds sway, and how openly. A faction's footprint on a world is recorded via an influence tier (`Hidden` / `Minor` / `Significant` / `Dominant`), nine presence dimensions (admin, military, orbital, economic, industrial, ideological, covert, logistics, legitimacy), and a derived dominance bucket; world- and system-level control summaries roll these up into named winners (dominant, sovereign, occupier, economic hegemon, hidden master).
 - **Claims** — the legal/ideological basis on which a faction asserts ownership of a world (Imperial mandate, treaty right, religious or dynastic right, military occupation, ancient xenos domain, rebellion, …). Each claim ties a faction to a claim type (11 kinds) and a 0–100 strength; claims drive the territorial border outlines on the map and feed the strongest-claimant "sovereign" winner.
 - **Relations (diplomacy matrix)** — how every pair of factions regards one another. Each unordered pair gets a public/secret attitude, directional per-side views, treaty status, numeric trust/fear/rivalry/economic/military/covert dimensions, and a derived tension scalar from worlds where both co-occur.
@@ -57,10 +58,11 @@ Sectors also carry two further map overlays — a continuous Voronoi-style **inf
 You need **Rust** installed via [rustup](https://rustup.rs/). The minimum supported Rust version (MSRV) is **1.94** (Rust edition 2021).
 
 - **macOS:** Install Xcode Command Line Tools first (`xcode-select --install`), then run the rustup installer.
-- **Linux (Ubuntu/Debian):** install the X11 dev packages the GUI crates link against:
+- **Linux (Ubuntu/Debian):** install the X11 dev packages the GUI crates link against, and `zenity`:
   ```bash
-  sudo apt install pkg-config libx11-dev libxcb1-dev libxi-dev libxinerama-dev libxcursor-dev libxrandr-dev
+  sudo apt install pkg-config libx11-dev libxcb1-dev libxi-dev libxinerama-dev libxcursor-dev libxrandr-dev zenity
   ```
+  The builder and the viewer show their questions with `zenity`, and their file windows too where the desktop has none to offer. Without it each of these counts as **Cancel** and nothing appears.
 - **Windows:** run the rustup installer; it includes a Rust-compatible MSVC build toolchain.
 
 Verify your toolchain:
@@ -122,13 +124,15 @@ cargo run -p sectorforge-viewer -- --project examples/m42_project
 
 ## The three apps
 
+All three also run [on a web page](https://vassilismythodes.github.io/40k-sector-generator/). [WEBPAGE.md](WEBPAGE.md) lists the few differences.
+
 ### CLI — `sectorforge`
 
 The headless engine. It validates projects, runs the generation pipeline, exports the configured formats, and runs every post-generation derivation (analysis, history, economy, briefings, diffs, segmentum composition, seed search, …). This is the deterministic core; both desktop apps build on the same library. Full surface in the [CLI reference](#cli-reference).
 
 ### Builder — `sectorforge-builder`
 
-A native egui desktop editor for **full sector construction** — building a complete sector from scratch or from an opened project, with multiple sectors open at once as switchable workspace tabs. Every document mutation flows through a **command bus**, giving full undo/redo (`Ctrl+Z` / `Ctrl+Y`). Its **27 panels** are grouped into clustered navigation: **BUILD** (project, map, subsectors, regions, routes), **ENTITIES** (systems, worlds, factions, sites), **POWER** (control, economy, relations), **LORE** (history/chronicle, personae, hooks, missions, prose, briefing), **ANALYZE** (analytics, interestingness, search, diff), **OUTPUT** (segmentum, iterative-gen, export), and **CHECK** (validation, invariants). It also offers procedural generation (the random / iterative-gen / segmentum tabs in the OUTPUT cluster), an in-app data-catalog editor (e.g. the `worlds.toml` generation tables), a `Ctrl+K` command palette, debounced auto-save, and a file watcher with a conflict resolver for external changes.
+A native egui desktop editor for **full sector construction** — building a complete sector from scratch or from an opened project, with multiple sectors open at once as switchable workspace tabs. Every document mutation flows through a **command bus**, giving full undo/redo (`Ctrl+Z` / `Ctrl+Y`). Its **27 panels** are grouped into clustered navigation: **BUILD** (project, map, subsectors, regions, routes), **ENTITIES** (systems, worlds, factions, sites), **POWER** (control, economy, relations), **LORE** (history/chronicle, personae, hooks, missions, prose, briefing), **ANALYZE** (analytics, interestingness, search, diff), **OUTPUT** (segmentum, iterative-gen, export), and **CHECK** (validation, invariants). It also offers procedural generation (the project panel makes a sector from the project's own settings, from nothing but a size with **Random sector…**, or step by step with **Iterative sector…**), an in-app data-catalog editor (e.g. the `worlds.toml` generation tables), a `Ctrl+K` command palette, `Ctrl+S` on every tab to save the project and all files open as text, and a file watcher with a conflict resolver for external changes.
 
 Launch with `cargo run -p sectorforge-builder`. Optional `--project <DIR>` opens an existing project on startup; otherwise it starts with a blank 8×8 "Small" scratch sector. The window opens at 1400×900.
 
@@ -144,7 +148,7 @@ What it **can** edit is confined to an already-built sector and its generation i
 
 It can open/scaffold-new/save/save-as projects and export PNG / SVG / HTML / JSON bundle / per-system PNGs.
 
-**The builder-vs-viewer boundary:** the viewer hand-edits an already-built sector's data, but it has **no command bus and no undo/redo**. Free-form, stage-by-stage construction — world-pool curation, region/influence/chronicle authoring, presence/claim/roster/relations/economy overrides — lives only in the builder. In short: *view, analyze, and lightly edit an already-generated sector in the viewer; build a sector from scratch in the builder.*
+**The builder-vs-viewer boundary:** the viewer hand-edits an already-built sector's data, but it has **no command bus and no undo/redo**. So it asks before it deletes a system, a world, a route or a faction, and its history tab can take snapshots of the sector and go back to them. Free-form, stage-by-stage construction — world-pool curation, region/influence/chronicle authoring, presence/claim/roster/relations/economy overrides — lives only in the builder. In short: *view, analyze, and lightly edit an already-generated sector in the viewer; build a sector from scratch in the builder.*
 
 Launch options (window opens at 1400×900):
 
@@ -210,7 +214,7 @@ cargo run --bin sectorforge -- validate --project examples/m42_project --strict
 
 ### `generate`
 
-Generate a full sector (all configured exports) from a project directory.
+Generate a full sector (all configured exports) from a project directory. It replaces the sector in `<project>/out`, also one that was edited in the Builder; `--out` keeps it.
 
 | Flag | Meaning |
 |---|---|
@@ -218,9 +222,9 @@ Generate a full sector (all configured exports) from a project directory.
 | `--seed <SEED>` | Override the seed from `sectorforge.toml`. |
 | `--out <DIR>` | Override the output directory. |
 | `--allow-warnings` | Continue if validation produced warnings (not errors). |
-| `--heatmap <MODE>` | PNG heatmap mode: `off`, `control`, `military`, `trade`, `industrial`, `covert`, `faith`, `threat`, `intel`, `tension`, `trade_volume`, `food`, `tithe`, `supply`, `conflict`. |
+| `--heatmap <MODE>` | Heatmap of the PNG and the SVG map: `off`, `control`, `military`, `trade`, `industrial`, `covert`, `faith`, `threat`, `intel`, `tension`, `trade_volume`, `food`, `tithe`, `supply`, `conflict`. |
 | `--no-faction-fill` | Disable the per-system planet-map faction tint (the sector hex grid itself is never faction-tinted). |
-| `--theme <THEME>` | PNG map theme: `gm_dark`, `print_mono`, `imperial_archive`, `navis_tactical`, `inquisition_redacted`, `subsector_political`. |
+| `--theme <THEME>` | Theme of the PNG and the SVG map: `gm_dark`, `print_mono`, `imperial_archive`, `navis_tactical`, `inquisition_redacted`, `subsector_political`. |
 | `--constraints <PATH>` | Constraint file the generated sector must satisfy. |
 | `--max-candidates <N>` | Maximum number of candidate seeds to evaluate against the constraints. |
 | `--formats <LIST>` | Comma-separated output formats; overrides `[outputs].formats`. |
@@ -379,7 +383,7 @@ Deterministic constraint-directed seed search: reads a `wishes.toml` and enumera
 | `--strict` | Exit 1 if no candidate satisfied the constraints. |
 
 ```bash
-cargo run --bin sectorforge -- search --project examples/m42_project --wishes wishes.toml --budget 500 --strict
+cargo run --bin sectorforge -- search --project examples/m42_project --wishes examples/wishes_example.toml --budget 500 --strict
 ```
 
 ### `history`
@@ -530,7 +534,7 @@ Apply an audience-targeted redaction profile and write a redacted sector plus su
 | `--out <DIR>` | Output directory for the redacted sector + summary (required). |
 | `--preset <NAME>` | Built-in briefing profile: `gm` \| `navy` \| `inquisition` \| `trader` \| `governor` \| `public` (required). |
 | `--observer <FACTION>` | Observer faction id (defaults to none for `gm` / `public`). |
-| `--min-confidence <0-100>` | Override the preset's intel confidence cutoff. |
+| `--min-confidence <0-100>` | Intel confidence cutoff, within the limits of the preset: navy at least 20, trader at least 40, inquisition at most 20; gm always 0, governor always 60, public always 80. |
 
 ```bash
 cargo run --bin sectorforge -- briefing --sector examples/m42_project/out/sector.json --preset inquisition --observer ordo_xenos --out briefing/
@@ -570,7 +574,7 @@ cargo run --bin sectorforge -- sites --sector examples/m42_project/out/sector.js
 
 ### `diff`
 
-Deterministic sector diff in two modes: compare two saved sectors (`--before`/`--after`), or generate a project and diff before vs. after advancing N ticks (`--project`/`--ticks`).
+Deterministic sector diff in two modes: compare two saved sectors (`--before`/`--after`), or generate a project and diff before vs. after advancing N ticks (`--project`/`--ticks`). Besides added, removed and changed systems, worlds, routes and factions, it reports how the conflict of a system or world changed: intensity, momentum, mobilisation, attacker, defender and visible controller. A higher age alone is no change. `diff.json` has `conflict_before` and `conflict_after` only where one of these changed.
 
 | Flag | Meaning |
 |---|---|
@@ -601,10 +605,10 @@ The project manifest at the project root — the only file read by name. It is d
 | `[inputs]` | Relative paths to the data TOMLs below. **`world_data_dir` is the only required input**; every other entry is optional and defaults when omitted. |
 | `[generation]` | Core knobs: `seed`, `sector_width`, `sector_height` (must be **equal** — square-sector invariant), `system_count`, `min_worlds_per_system`, `max_worlds_per_system`, `allow_empty_hexes`, `world_feature_count`, plus subtables `[generation.placement]`, `[generation.world_selection]`, `[generation.routes]`, `[generation.relations]`. |
 | `[analyze]` | Health-flag thresholds for the `analyze` dashboard. |
-| `[search]` | Defaults for the seed-`search` budget / reporting. |
-| `[diff]` | Defaults for the sector `diff`. |
+| `[search]` | Accepted, but without effect: `search` takes its budget and reporting from the wishes file and its flags. |
+| `[diff]` | Accepted, but without effect: `diff` takes its options from its flags. |
 | `[history]` | Fallback chronicle eras / event knobs, used only when `inputs.history` is unset. |
-| `[outputs]` | `directory`, `formats` list, `pretty_json`, `write_per_system_files`, `write_manifest`, `write_diagnostics`, plus subtables `[outputs.bitmap]` and `[outputs.html]`. |
+| `[outputs]` | `directory`, `formats` list, `pretty_json`, `write_per_system_files`, `write_manifest`, `write_diagnostics` (reserved, no effect), plus subtables `[outputs.bitmap]` and `[outputs.html]`. |
 | `[map_theme]` | Optional top-level theme alias folded into `outputs.bitmap.theme` by the loader. |
 
 ### Data files
@@ -625,7 +629,7 @@ All of these live under the paths named in `[inputs]`. Each parses into a typed 
 | `system_names.toml` | `system_names` | No | Name-generation table for star systems (`[system_names]`: prefixes / suffixes / single_names). |
 | `world_names.toml` | `world_names` | No | Name-generation tables for worlds/locations (`[location_names]`, `[world_names]`). |
 
-The loader also recognises optional builder-only inputs `hooks` (`hooks.toml`), `missions` (`missions.toml`), and `prose` (`prose.toml`), each defaulting to its own config when absent; these are not present in `examples/m42_project`.
+The loader also recognises the optional inputs `hooks` (`hooks.toml`), `missions` (`missions.toml`), and `prose` (`prose.toml`): settings and hand-written texts for the subcommands of the same names, each defaulting to its own config when absent. These are not present in `examples/m42_project`, but in `presets/_full`.
 
 ## The generation pipeline
 
@@ -664,8 +668,8 @@ Selected by `[outputs].formats` in `sectorforge.toml` (token aliases: `md` = `ma
 |---|---|---|---|
 | **JSON (canonical sector)** | `out/sector.json` | `json` | The complete machine-readable sector — every system, world, faction, route, region, and overlay. The load-bearing artifact the viewer reads; **cannot be excluded**. Pretty vs. compact via `outputs.pretty_json`. |
 | **Markdown report** | `out/sector.md` | `markdown` (`md`) | Human-readable sector report. Dropped by `--light`. |
-| **PNG hex map** | `out/sector.png` | `png` (`bitmap`) | Raster hex map with legend — pointy-top odd-r grid, routes, systems, region overlay, and subsector cluster borders (when the theme's `show_subsector_borders` is on), with an embedded 5×7 bitmap font (no external font files). Resolution via `outputs.bitmap.sector_scale` (1–5). Modulated by `--heatmap`, `--theme` (`--no-faction-fill` only affects the per-system planet maps). Dropped by `--light`. |
-| **SVG hex map** | `out/sector.svg` | `svg` | Vector hex map — crisp at any zoom, with the same layout and subsector borders as the PNG. It shares the PNG's `RenderOptions` type, but the **CLI** SVG path always renders with the default theme: on the CLI the `--theme` / `--heatmap` modulators take effect on the PNG only (the viewer's SVG export *does* honor them). Dropped by `--light`. |
+| **PNG hex map** | `out/sector.png` | `png` (`bitmap`) | Raster hex map with legend — pointy-top odd-r grid, routes, systems and region overlay, with an embedded 5×7 bitmap font (no external font files). Resolution via `outputs.bitmap.sector_scale` (1–8). Modulated by `--heatmap`, `--theme` (`--no-faction-fill` only affects the per-system planet maps). Dropped by `--light`. |
+| **SVG hex map** | `out/sector.svg` | `svg` | Vector hex map — crisp at any zoom, with the same layout, theme and heatmap as the PNG (`--theme`, `--heatmap`). Dropped by `--light`. |
 | **Interactive HTML** | `out/sector.html` | `html` | One self-contained file: inlined sector JSON + inlined CSS + an inlined vanilla-JS hex renderer (pan/zoom, click-to-inspect, faction filter, heatmap toggle). No external assets — deterministic bytes. Supports a redacted player edition. Gating is by the `formats` list: dropped by `--light` or `--exclude html`. (The `[outputs.html]` table only carries theme + redaction options — it has no enable/disable toggle.) |
 
 ### Always-on / separately-gated artifacts
@@ -696,6 +700,7 @@ Verified on disk. **Examples** (`examples/`) are ready-to-run project directorie
 | `examples/big_test` | Large-scale stress test: 32×32 grid, 200 systems, `route_density 0.12`. Minimal outputs (json + markdown only) for scale/performance testing; `gm_dark` bitmap theme. |
 | `examples/big_sparse_test` | Sparse frontier-scale variant of `big_test`: 32×32, 80 systems, `route_density 0.048`. Minimal json + markdown outputs. |
 | `examples/segmentum_example.toml` | A standalone segmentum-composition manifest (not a project dir) for `compose`: stitches a 2×2 grid of four child sectors (alpha/beta/gamma/delta), each pointing at `m42_project`, with shared factions and deterministic stitch links keyed off `stitch_seed`. |
+| `examples/wishes_example.toml` | A wishes file (not a project dir) for `search --wishes` and `generate --constraints`: it asks for a seed in which the faction `imperial` has at least 75 % of the projected power of all factions, within 20 candidates. |
 
 ### Presets (`presets/`)
 
@@ -721,7 +726,7 @@ Determinism is the central design constraint, not an afterthought.
 
 ## Workspace layout
 
-All five crates share one version (0.1.0), edition (2021), and MSRV (1.94) via `[workspace.package]`.
+All four crates share one version (0.1.0), edition (2021), and MSRV (1.94) via `[workspace.package]`.
 
 | Crate | Path | Purpose |
 |---|---|---|
@@ -729,7 +734,8 @@ All five crates share one version (0.1.0), edition (2021), and MSRV (1.94) via `
 | `sectorforge-builder` | `builder/` | Egui desktop editor (eframe) for full sector construction with write access. Depends on `sectorforge` + `sectorforge-gui-core`. |
 | `sectorforge-viewer` | `viewer/` | Egui viewer (eframe) with limited in-place editing (map/faction/world edits, `worlds.toml` data editor, save/save-as). Depends on `sectorforge` + `sectorforge-gui-core`. |
 | `sectorforge-gui-core` | `gui-core/` | Shared egui widget library (`SectorView`, palette, `info_panel`, and the rest of the GUI chrome) used by both the builder and viewer. Owns the raw paint primitives; `#![forbid(unsafe_code)]`. |
-| `sectorforge-web` | `web/` | The generator on a web page: the engine compiled for browsers with the presets built in, plus the page itself (`web/site/`). Depends on `sectorforge`. See [WEBPAGE.md](WEBPAGE.md). |
+
+`web/` is not a crate. It holds the web page (`web/site/`), the script that compiles the three programs for it (`web/build.mjs`) and its checks. See [WEBPAGE.md](WEBPAGE.md).
 
 The builder and viewer both ship the bundled fonts that `gui-core` always embeds (no feature flag). Integration tests live as a single-binary suite under `tests/it/`.
 
@@ -744,19 +750,21 @@ cargo test --test it -- golden               # byte-stable golden output tests (
 cargo fmt --all                              # format all crates (tree is kept rustfmt-clean)
 cargo check --workspace --all-targets        # fast type-check, no binaries
 cargo clippy --workspace --all-targets -- -D warnings   # lint, warnings as errors
+node web/build.mjs quick                     # build the web page (WEBPAGE.md has the set-up)
 ```
 
-**Test layout.** Integration tests are a single binary at `tests/it.rs` that compiles the per-feature modules under `tests/it/` (so they are modules of one binary — hence `--test it`). Golden output tests (deterministic byte-stable PNG/SVG/HTML/JSON snapshots) run via the `golden` filter and gate all rendering changes. Property-based tests (proptest) cover invariants and route monotonicity, among others. A slow segmentum composition test is gated behind `#[ignore]`:
+**Test layout.** Integration tests are a single binary at `tests/it.rs` that compiles the per-feature modules under `tests/it/` (so they are modules of one binary — hence `--test it`). Golden output tests (deterministic byte-stable PNG/SVG/HTML/JSON snapshots) run via the `golden` filter and gate all rendering changes. Property-based tests (proptest) cover invariants and route monotonicity, among others. The slow segmentum composition tests are gated behind `#[ignore]`:
 
 ```bash
 cargo test --test it segmentum -- --ignored
 ```
 
-Several criterion benchmarks (`generation`, `briefing`, `seed_search`, `influence_field`) are defined as `[[bench]]` targets and are separate from the test suite.
+Several criterion benchmarks (`generation`, `briefing`, `seed_search`, `influence_field`, and in the GUI crates `builder_mutations` and `sector_view_render`) are defined as `[[bench]]` targets and are separate from the test suite.
 
 ## Documentation
 
 - **[GUIDE.md](GUIDE.md)** — the full user guide (prerequisites, quick start, config reference, workflows).
 - **[BUILDER.md](BUILDER.md)** — a procedural, step-by-step walkthrough of the builder UI, from launching the app to a small saved sector.
+- **[WEBPAGE.md](WEBPAGE.md)** — the web page: what it offers, how it differs from the desktop, and how to build, check and publish it.
 - **[docs/MAP.md](docs/MAP.md)** — the detailed file-by-file map of the codebase.
 - **[CLAUDE.md](CLAUDE.md)** — repository working conventions, determinism/geometry invariants, and the subagent routing guide.

@@ -27,45 +27,58 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     // right. Hand-assigned (not round-robin) so the action buttons + metadata
     // stay grouped in column 0 and the heavier editors flow into column 1; when
     // the window is narrow the two columns collapse to one and everything stacks.
-    ui_kit::columns_responsive(ui, 2, 360.0, |cols| {
-        let n = cols.len();
-        {
-            // Left column: actions + metadata.
-            let left = &mut cols[0];
-            show_actions(left, state);
-            left.add_space(6.0);
-            show_metadata(left, state);
-            left.add_space(6.0);
-            ui_kit::collapsing_section(left, "proj_snapshots", "Snapshots", false, |ui| {
-                show_snapshots(ui, state)
-            });
-            left.add_space(4.0);
-            ui_kit::collapsing_section(left, "proj_recent", "Recent projects", false, |ui| {
-                preferences::show(ui, state)
-            });
-        }
-        {
-            // Right column — or the same single column when collapsed to one:
-            // the project tree + file / world-data editors + generation.
-            let right = &mut cols[if n > 1 { 1 } else { 0 }];
-            egui::ScrollArea::vertical()
-                .auto_shrink([false; 2])
-                .show(right, |ui| {
-                    ui_kit::collapsing_section(ui, "proj_tree", "Project tree", true, |ui| {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            ui_kit::columns_responsive(ui, 2, 360.0, |cols| {
+                let n = cols.len();
+                {
+                    // Left column: actions + metadata.
+                    let left = &mut cols[0];
+                    show_actions(left, state);
+                    left.add_space(6.0);
+                    show_metadata(left, state);
+                    left.add_space(6.0);
+                    ui_kit::collapsing_section(left, "proj_snapshots", "Snapshots", false, |ui| {
+                        show_snapshots(ui, state)
+                    });
+                    left.add_space(4.0);
+                    ui_kit::collapsing_section(
+                        left,
+                        "proj_recent",
+                        "Recent projects",
+                        false,
+                        |ui| preferences::show(ui, state),
+                    );
+                }
+                {
+                    // Right column — or the same single column when collapsed to one:
+                    // the project tree + file / world-data editors + generation.
+                    let right = &mut cols[if n > 1 { 1 } else { 0 }];
+                    ui_kit::collapsing_section(right, "proj_tree", "Project tree", true, |ui| {
                         project_tree::show(ui, state)
                     });
-                    ui_kit::collapsing_section(ui, "proj_files", "Files", false, |ui| {
+                    ui_kit::collapsing_section(right, "proj_files", "Files", false, |ui| {
                         files::show(ui, state)
                     });
-                    ui_kit::collapsing_section(ui, "proj_world_data", "World data", false, |ui| {
-                        worlds_editor::show(ui, state)
-                    });
-                    ui_kit::collapsing_section(ui, "proj_generation", "Generation", false, |ui| {
-                        generation::show(ui, state, None)
-                    });
-                });
-        }
-    });
+                    ui_kit::collapsing_section(
+                        right,
+                        "proj_world_data",
+                        "World data",
+                        false,
+                        |ui| worlds_editor::show(ui, state),
+                    );
+                    ui_kit::collapsing_section(
+                        right,
+                        "proj_generation",
+                        "Generation",
+                        false,
+                        |ui| generation::show(ui, state),
+                    );
+                }
+            });
+            ui_kit::follow_focus(ui);
+        });
 }
 
 /// §COLUMNS — project I/O action buttons (New / Open / Random / Save / Save all).
@@ -86,6 +99,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
                     seed: "seed-1".to_string(),
                     width: 8,
                     height: 8,
+                    error: None,
                 });
             }
             if ui
@@ -105,10 +119,11 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             {
                 state.feedback.modal = Some(ModalKind::GenerateRandom {
                     size: "medium".to_string(),
-                    custom_w: 10,
-                    custom_h: 12,
+                    custom_w: 16,
+                    custom_h: 16,
                     seed: String::new(),
                     baseline: "_full".to_string(),
+                    error: None,
                 });
             }
             // ITERATIVE_GENERATION.md Phase P — open the stage-by-stage wizard.
@@ -117,14 +132,17 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             // and switches to the ITERATIVE tab. The session adopts the current
             // project's config as its baseline and rolls fresh generation knobs
             // from a freshly-minted seed at the default Medium (square) size.
-            if ui
-                .button("🧭  Iterative sector…")
+            let wizard = ui
+                .button("🗺  Iterative sector…")
                 .on_hover_text(
                     "Build a random sector one step at a time — tune and re-roll each stage \
                      (size, placement, regions, contents, factions, routes), then commit",
                 )
-                .clicked()
-            {
+                .clicked();
+            if wizard && state.wizard_under_way() {
+                // The user may have forgotten it: a new one starts after its Cancel.
+                state.set_active_tab(crate::builder::state::BuilderTab::IterativeGen);
+            } else if wizard {
                 let seed = sectorforge::random_sector::mint_seed();
                 let mut session = crate::builder::state::IterativeGenSession::new(
                     state.config.clone(),
@@ -169,13 +187,13 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             save_project::show(ui, state);
             // Single "Save all" — flush every dirty editor buffer, then run the
             // full project save.
-            let any_dirty = state.dirty || !state.dirty_files.is_empty();
+            let any_dirty = state.has_unsaved_changes();
             if ui
                 .add_enabled(
                     state.project_path.is_some() && any_dirty,
                     egui::Button::new("💾  Save all"),
                 )
-                .on_hover_text("Flush every unsaved file, then save the whole project")
+                .on_hover_text("Save every changed text and the whole project (Ctrl+S)")
                 .clicked()
             {
                 if let Err(e) = files::save_all(state) {
@@ -192,6 +210,8 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
 /// writes happen here (editing stays in the wizard + Generation section).
 fn show_metadata(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui_kit::section(ui, "Details", |ui| {
+        // A long title or description goes on in the next line, not over the right column.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         let proj = &state.config.project;
         labeled(
             ui,
@@ -266,7 +286,7 @@ fn show_metadata(ui: &mut egui::Ui, state: &mut BuilderState) {
                 ui.label(RichText::new(path).monospace());
             },
         );
-        if state.dirty || !state.dirty_files.is_empty() {
+        if state.has_unsaved_changes() {
             ui.label(RichText::new("● unsaved changes").color(palette::warning()));
         }
     });
@@ -275,14 +295,14 @@ fn show_metadata(ui: &mut egui::Ui, state: &mut BuilderState) {
 fn show_snapshots(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.label(
         RichText::new(
-            "Named save points. Capture one before risky edits; reverting restores the sector to that point.",
+            "Named save points. Capture one before risky edits; reverting restores the sector and its data files to that point.",
         )
         .color(palette::chrome_text_dim()),
     );
     let buf_id = egui::Id::new("project_snapshot_name");
     let mut name: String = ui.data_mut(|d| d.get_temp::<String>(buf_id).unwrap_or_default());
     let mut take = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Name:");
         if ui
             .add(egui::TextEdit::singleline(&mut name).hint_text("snapshot name…"))
@@ -321,7 +341,7 @@ fn show_snapshots(ui: &mut egui::Ui, state: &mut BuilderState) {
     let mut revert_to: Option<String> = None;
     let mut delete: Option<String> = None;
     for n in &names {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(format!("• {n}"));
             if ui
                 .small_button("↩ revert")
@@ -345,7 +365,7 @@ fn show_snapshots(ui: &mut egui::Ui, state: &mut BuilderState) {
     if let Some(name) = revert_to {
         state.feedback.modal = Some(ModalKind::ConfirmDestructive {
             title: "Revert to snapshot?".into(),
-            body: format!("Revert to “{name}”. Commands after it will be discarded."),
+            body: format!("Revert to “{name}”. Your changes after it will be lost."),
             action: ConfirmAction::RevertToSnapshot(name),
         });
     }

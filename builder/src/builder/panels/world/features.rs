@@ -1,6 +1,6 @@
 //! WORLD tab — notable features (§W5) and coupling warnings (§W6).
 
-use egui::{Color32, Ui};
+use egui::Ui;
 
 use crate::builder::state::ModalKind;
 use crate::builder::BuilderState;
@@ -47,7 +47,7 @@ pub(super) fn show_features_section(
                     ui.label(feature.display_name())
                         .on_hover_text(format!("id: {name}"));
                     if let Some(w) = weights.get(name) {
-                        ui.colored_label(Color32::DARK_GRAY, format!("(weight {w:.2})"));
+                        ui.colored_label(palette::chrome_text_dim(), format!("(weight {w:.2})"));
                     }
                     if ui
                         .small_button("×")
@@ -110,6 +110,7 @@ pub(super) fn show_features_section(
                             add = Some(v.clone());
                         }
                     }
+                    ui_kit::follow_focus(ui);
                 });
 
             // §R4: apply the pending add/remove to a world clone and dispatch
@@ -260,7 +261,10 @@ pub(super) fn show_coupling_warnings(
             for msg in warnings {
                 ui.colored_label(palette::warning(), format!("⚠ {msg}"));
             }
-            ui.colored_label(Color32::DARK_GRAY, "non-blocking — adjust if intentional");
+            ui.colored_label(
+                palette::chrome_text_dim(),
+                "non-blocking — adjust if intentional",
+            );
         },
     );
 }

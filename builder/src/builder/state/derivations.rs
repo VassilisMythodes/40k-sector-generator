@@ -3,8 +3,8 @@
 //! debounced validation, and the synthetic `ProjectInput` builder used by
 //! both validation and per-system regeneration.
 
-use std::collections::BTreeMap;
-use std::time::Instant;
+use std::collections::{BTreeMap, BTreeSet};
+use web_time::Instant;
 
 use camino::Utf8PathBuf;
 
@@ -47,15 +47,56 @@ impl BuilderState {
         self.feedback.validation_dirty_since = Some(Instant::now());
     }
 
+    /// The folder of the open project, to open again after a restart.
+    #[must_use]
+    pub fn open_folder(&self) -> Option<String> {
+        self.project_path.as_ref().map(ToString::to_string)
+    }
+
+    /// What is lost when this project closes. "Save" leaves the segmentum and the wizard alone,
+    /// because they have files of their own.
+    #[must_use]
+    pub fn unsaved_work(&self) -> Option<&'static str> {
+        self.unsaved_work_and(self.wizard_under_way())
+    }
+
+    /// [`Self::unsaved_work`] when `wizard` says whether the wizard's sector is lost too: its
+    /// commit keeps it.
+    pub(crate) fn unsaved_work_and(&self, wizard: bool) -> Option<&'static str> {
+        let segmentum = self.segmentum.has_unsaved_changes();
+        match (self.has_unsaved_changes(), segmentum, wizard) {
+            (true, _, _) => Some("unsaved changes"),
+            (_, true, true) => Some("unsaved changes in SEGMENTUM and ITERATIVE"),
+            (_, true, _) => Some("unsaved changes in SEGMENTUM"),
+            (_, _, true) => Some("unsaved changes in ITERATIVE"),
+            _ => None,
+        }
+    }
+
+    /// Whether "Save" has something to save.
+    #[must_use]
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.dirty || !self.dirty_files.is_empty()
+    }
+
     /// Mark the session dirty and flag the catalog file that backs it (§E13):
-    /// the configured input path, or `default` when the project has not pinned
-    /// one. Replaces the `if let Some(rel) = … { … } else { … default … }`
+    /// the configured input path. A project that has none gets `default`, because
+    /// a save writes only the catalogs that `[inputs]` names. Replaces the
     /// boilerplate the catalog panels' post-edit hooks hand-rolled (now
     /// `on_catalog_edited` in prose / history, `after_catalog_commit` elsewhere).
-    pub(crate) fn mark_catalog_dirty(&mut self, configured: Option<String>, default: &str) {
+    pub(crate) fn mark_catalog_dirty(
+        &mut self,
+        input: fn(&mut sectorforge::config::InputConfig) -> &mut Option<String>,
+        default: &str,
+    ) {
+        let path = input(&mut self.config.inputs).get_or_insert_with(|| default.into());
+        let path = path.clone();
+        self.mark_file_dirty(&path);
+    }
+
+    pub(crate) fn mark_file_dirty(&mut self, path: &str) {
         self.dirty = true;
-        self.dirty_files
-            .insert(configured.unwrap_or_else(|| default.to_string()));
+        self.dirty_files.insert(path.to_string());
     }
 
     // ── §39 live derivations (LD1..LD4) ─────────────────────────────────────
@@ -111,9 +152,11 @@ impl BuilderState {
     fn derivation_config_digest(&self, kind: DerivationKind) -> Option<String> {
         match kind {
             DerivationKind::Personae => digest_input(&self.data_catalogs.personae),
-            DerivationKind::Hooks => {
-                digest_input(&(&self.data_catalogs.hooks, self.hooks_panel.player_edition))
-            }
+            DerivationKind::Hooks => digest_input(&(
+                &self.data_catalogs.hooks,
+                self.hooks_panel.player_edition,
+                &*self.sector.economy,
+            )),
             DerivationKind::Sites => {
                 digest_input(&(&self.data_catalogs.sites, self.sites_panel.player_edition))
             }
@@ -214,6 +257,14 @@ impl BuilderState {
         if !self.derivations.is_stale(kind) {
             return;
         }
+        let known = self.derivations.fingerprints.get(&kind);
+        if known.is_some_and(String::is_empty) {
+            // It came with the sector, and only that knows what the user has set in ECONOMY.
+            if kind != DerivationKind::Economy {
+                self.recompute_derivation(kind);
+            }
+            return;
+        }
         // No usable cache key (input failed to serialize): recompute fresh and
         // leave the kind un-memoized rather than read/compare a colliding entry.
         let Some(current) = self.derivation_fingerprint(kind) else {
@@ -225,10 +276,10 @@ impl BuilderState {
             return;
         }
         self.recompute_derivation(kind);
-        self.mark_derivation_fresh(kind);
     }
 
-    /// Dispatch a stale auto-derived overlay to its `recompute_*` method.
+    /// Dispatch a stale auto-derived overlay to its `recompute_*` method, which
+    /// marks it fresh.
     /// Only the eight overlays with a state-level recompute are handled; the
     /// rest are panel-driven or computed live each frame.
     fn recompute_derivation(&mut self, kind: DerivationKind) {
@@ -262,14 +313,12 @@ impl BuilderState {
     /// [`Self::world_economy_overrides`] / [`Self::world_strategic_overrides`]
     /// pin those fields on top of the derived report, the system rollups are
     /// recomputed from the patched worlds, and per-system tithe / supply /
-    /// priority overrides are applied last. When `cfg.feed_stability` is on
-    /// the §E4 stranded nudge is re-applied to the sector. The fresh report is
-    /// installed at `sector.economy` (as an `Arc`) and invariant / validation
-    /// dirty markers are armed.
+    /// priority overrides are applied last. The fresh report is installed at
+    /// `sector.economy` (as an `Arc`) and invariant / validation dirty markers
+    /// are armed. `cfg.feed_stability` is left to the generator: here the worlds
+    /// would get hungrier with every refresh, out of reach of undo.
     pub fn recompute_economy(&mut self) {
-        use sectorforge::economy::{
-            apply_stability_nudge, derive_with, ResourceVector, RESOURCE_KEYS,
-        };
+        use sectorforge::economy::{derive_with, ResourceVector, RESOURCE_KEYS};
         let mut cfg = self.data_catalogs.economy.clone().unwrap_or_default();
         cfg.enabled = true;
         let mut report = derive_with(&self.sector, &cfg);
@@ -279,6 +328,7 @@ impl BuilderState {
         for w in report.worlds.iter_mut() {
             if let Some(v) = self.world_economy_overrides.get(&w.world_id) {
                 w.vector = v.clone();
+                w.own_vector = true;
                 w.shortages = RESOURCE_KEYS
                     .iter()
                     .filter(|k| v.get(k) <= -20.0)
@@ -287,6 +337,7 @@ impl BuilderState {
             }
             if let Some(s) = self.world_strategic_overrides.get(&w.world_id) {
                 w.strategic_output = *s;
+                w.own_output = true;
             }
         }
 
@@ -331,12 +382,15 @@ impl BuilderState {
         for sy in report.systems.iter_mut() {
             if let Some(t) = self.system_tithe_overrides.get(&sy.system_id) {
                 sy.tithe_status = *t;
+                sy.own_tithe = true;
             }
             if let Some(r) = self.system_supply_overrides.get(&sy.system_id) {
                 sy.supply_risk = *r;
+                sy.own_risk = true;
             }
             if let Some(p) = self.system_priority_overrides.get(&sy.system_id) {
                 sy.strategic_priority = *p;
+                sy.own_priority = true;
             }
         }
 
@@ -350,24 +404,14 @@ impl BuilderState {
         report.sector_balance = sector_balance;
         report.strategic_output = strategic;
 
-        let feed_stability = cfg.feed_stability;
         // D6: this install is *not* per-frame — every caller reaches here via
         // `ensure_fresh`, which gates on the LD1/LD2 BLAKE3 fingerprint and
         // only recomputes when an economy dependency actually changed.
         self.sector.economy = std::sync::Arc::new(report);
-        if feed_stability {
-            let report = self.sector.economy.as_ref().clone();
-            apply_stability_nudge(&report, self.sector_mut());
-        }
         self.dirty = true;
         self.invariant_report = Some(check_sector(&self.sector));
         self.mark_validation_dirty();
         self.trigger_auto_save();
-        // §E4 feed-stability nudges per-world stability — a systems/worlds
-        // input change — so every other overlay reading stability is now stale.
-        if feed_stability {
-            self.derivations.invalidate(&[DepClass::SystemsWorlds]);
-        }
         // §39 table: the economy config also feeds hooks (lifeline / starving),
         // so an economy-catalog edit (which routes here) leaves hooks stale.
         self.derivations.invalidate(&[DepClass::EconomyCfg]);
@@ -384,38 +428,105 @@ impl BuilderState {
     /// off when the catalog is absent) so [`sectorforge::conflict::advance_sector`]
     /// can re-read it on the next tick without a reload.
     pub fn recompute_relations(&mut self) {
-        let cfg = self.data_catalogs.relations.clone().unwrap_or_default();
-        let threshold = self.config.generation.relations.min_world_presence;
-        let matrix = sectorforge::relations::derive_with_threshold(&self.sector, &cfg, threshold);
-        self.sector.relations = std::sync::Arc::new(matrix);
-        self.dirty = true;
+        let matrix = self.derive_relations();
+        if digest_input(&matrix) != digest_input(&*self.sector.relations) {
+            self.sector.relations = std::sync::Arc::new(matrix);
+            self.dirty = true;
+            self.trigger_auto_save();
+        }
         self.mark_validation_dirty();
-        self.trigger_auto_save();
         // §39 table: the relations config also feeds the briefing pack, so a
         // relations-catalog edit (which routes here) leaves briefing stale.
         self.derivations.invalidate(&[DepClass::RelationsCfg]);
         self.mark_derivation_fresh(DerivationKind::Relations);
     }
 
+    pub(super) fn derive_relations(&self) -> sectorforge::relations::RelationsMatrix {
+        let cfg = self.data_catalogs.relations.clone().unwrap_or_default();
+        let threshold = self.config.generation.relations.min_world_presence;
+        sectorforge::relations::derive_with_threshold(&self.sector, &cfg, threshold)
+    }
+
+    /// For a sector from a file or the generator: what it has brought along
+    /// follows the edits from now on, like what was derived here.
+    pub(crate) fn adopt_stored_derivations(&mut self) {
+        let sector = &self.sector;
+        let stored = [
+            (DerivationKind::Economy, sector.economy.enabled),
+            (
+                DerivationKind::Relations,
+                !sector.relations.pairs.is_empty(),
+            ),
+            (DerivationKind::History, !sector.chronicle.is_empty()),
+        ];
+        for (kind, stored) in stored {
+            let known = self.derivations.fingerprints.get(&kind);
+            if stored && known.is_none_or(String::is_empty) {
+                self.derivations.mark_fresh(kind, String::new());
+            }
+        }
+    }
+
+    /// For a sector from a file: what the user has set by hand in ECONOMY stays as it is.
+    pub(crate) fn find_own_figures(&mut self) {
+        let economy = self.sector.economy.clone();
+        let (worlds, systems) = (&economy.worlds, &economy.systems);
+        let own = worlds.iter().filter(|w| w.own_vector);
+        self.world_economy_overrides = own
+            .map(|w| (w.world_id.clone(), w.vector.clone()))
+            .collect();
+        let own = worlds.iter().filter(|w| w.own_output);
+        self.world_strategic_overrides = own
+            .map(|w| (w.world_id.clone(), w.strategic_output))
+            .collect();
+        let own = systems.iter().filter(|s| s.own_tithe);
+        self.system_tithe_overrides = own.map(|s| (s.system_id.clone(), s.tithe_status)).collect();
+        let own = systems.iter().filter(|s| s.own_risk);
+        self.system_supply_overrides = own.map(|s| (s.system_id.clone(), s.supply_risk)).collect();
+        let own = systems.iter().filter(|s| s.own_priority);
+        self.system_priority_overrides = own
+            .map(|s| (s.system_id.clone(), s.strategic_priority))
+            .collect();
+    }
+
+    /// For a sector from a file, which does not name the events that the user has
+    /// deleted: they are what its sector gives and its chronicle lacks. Nobody can
+    /// tell when it has events that the sector does not give.
+    pub(crate) fn find_deleted_events(&mut self) {
+        if self.sector.chronicle.is_empty() {
+            return;
+        }
+        let ids = |c: &sectorforge::history::SectorChronicle| -> BTreeSet<String> {
+            c.events.iter().map(|e| e.id.clone()).collect()
+        };
+        let stored = ids(&self.sector.chronicle);
+        let all = ids(&self.compute_chronicle(true));
+        if stored.is_subset(&all) {
+            self.sector.chronicle.deleted = &all - &stored;
+        }
+    }
+
     /// §H6 helper: derive a fresh chronicle from the live sector + history
-    /// catalog while preserving every `manual = true` event. Pure — installs
+    /// catalog while preserving every `manual = true` event. Events that the user
+    /// has deleted stay away, unless `with_deleted`. Pure — installs
     /// nothing — so the passive ([`Self::recompute_chronicle`]) and undoable
     /// ([`Self::recompute_chronicle_undoable`]) paths share one body.
-    fn compute_chronicle(&self) -> sectorforge::history::SectorChronicle {
+    fn compute_chronicle(&self, with_deleted: bool) -> sectorforge::history::SectorChronicle {
         let cfg = self.data_catalogs.history.clone().unwrap_or_default();
-        let manual: Vec<sectorforge::history::HistoryEvent> = self
-            .sector
-            .chronicle
-            .events
-            .iter()
-            .filter(|e| e.manual)
-            .cloned()
-            .collect();
-        let mut report = sectorforge::history::derive_with(&self.sector, &cfg);
-        report.events.extend(manual);
+        let old = &self.sector.chronicle;
+        let manual: Vec<sectorforge::history::HistoryEvent> =
+            old.events.iter().filter(|e| e.manual).cloned().collect();
+        let derive = sectorforge::history::derive_with_progress_reroll;
+        let mut report = derive(&self.sector, &cfg, &old.reroll, |_| {});
+        if !with_deleted {
+            report.deleted.clone_from(&old.deleted);
+        }
         report
             .events
-            .sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
+            .retain(|e| !report.deleted.contains(&e.id) && manual.iter().all(|m| m.id != e.id));
+        report.events.extend(manual);
+        // Stable: on the same day the generated ones keep the order of the generator.
+        report.events.sort_by(|a, b| a.date.cmp(&b.date));
         report
     }
 
@@ -427,14 +538,13 @@ impl BuilderState {
     /// events are always preserved, so it loses no user-authored history.
     ///
     /// D2 / D11 precedence: the user-initiated "Regenerate chronicle" button
-    /// and the `history_auto_recompute` catalog-edit trigger go through
-    /// [`Self::recompute_chronicle_undoable`] instead, so those recomputes land
-    /// on the undo stack and cannot silently diverge from a prior
+    /// goes through [`Self::recompute_chronicle_undoable`] instead, so that
+    /// recompute lands on the undo stack and cannot silently diverge from a prior
     /// `EditChronicle` snapshot. This passive refresh is the only off-bus
     /// chronicle writer left; it preserves manual events and self-heals on the
     /// next pump, so it carries no data-loss risk.
     pub fn recompute_chronicle(&mut self) {
-        self.sector.chronicle = self.compute_chronicle();
+        self.sector.chronicle = self.compute_chronicle(false);
         self.dirty = true;
         self.mark_validation_dirty();
         self.trigger_auto_save();
@@ -443,15 +553,16 @@ impl BuilderState {
 
     /// §H6 / D2 / D11: user-initiated chronicle regenerate, routed through the
     /// command bus as an `EditChronicle` so the recompute is undoable. Used by
-    /// the "Regenerate chronicle" button and the `history_auto_recompute`
-    /// catalog-edit trigger. Manual events are preserved (via
-    /// [`Self::compute_chronicle`]); `run` captures the prior chronicle as the
-    /// undo `before`, and the overlay is re-marked fresh afterwards.
+    /// the "Regenerate chronicle" button. Manual events are preserved (via
+    /// [`Self::compute_chronicle`], which knows `with_deleted`); `run` captures
+    /// the prior chronicle as the undo `before`, and the overlay is re-marked
+    /// fresh afterwards.
     pub fn recompute_chronicle_undoable(
         &mut self,
+        with_deleted: bool,
     ) -> Result<(), crate::builder::errors::BuilderError> {
         use crate::builder::command::BuilderCommand;
-        let after = self.compute_chronicle();
+        let after = self.compute_chronicle(with_deleted);
         self.run(BuilderCommand::EditChronicle {
             before: None,
             after: Box::new(after),
@@ -488,6 +599,7 @@ impl BuilderState {
     /// appended by `derive_with` itself, so the recompute path automatically
     /// preserves them across regenerates.
     pub fn recompute_hooks(&mut self) {
+        self.ensure_fresh(DerivationKind::Economy); // they tell of its stranded worlds
         let mut cfg = self.data_catalogs.hooks.clone().unwrap_or_default();
         cfg.hide_hidden_hooks = self.hooks_panel.player_edition;
         let report = sectorforge::hooks::derive_with(&self.sector, &cfg);
@@ -732,9 +844,15 @@ impl BuilderState {
         if inv_count > 0 {
             parts.push(format!("{inv_count} invariant violation(s)"));
         }
+        // Strict mode is about warnings only.
+        let or = if val_errors == 0 && inv_count == 0 {
+            " (or turn off strict mode)"
+        } else {
+            ""
+        };
         Some(format!(
             "Export refused — {}. Resolve them in the VALIDATION / INVARIANTS \
-             tabs (or turn off strict mode), then export again.",
+             tabs{or}, then export again.",
             parts.join(" + ")
         ))
     }
@@ -755,6 +873,7 @@ impl BuilderState {
         }
         let cmd = BuilderCommand::AdvanceConflictTicks {
             ticks,
+            relations: None,
             before_world: Vec::new(),
             before_system: Vec::new(),
             before_dominant: Vec::new(),

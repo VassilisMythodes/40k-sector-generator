@@ -19,7 +19,6 @@
 //! bytes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::{BufWriter, Write as _};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -27,13 +26,14 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::errors::SectorError;
+use crate::fs;
 use crate::rng;
 use crate::sector_model::{GeneratedSector, RouteStability, RouteType};
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
 /// On-disk `segmentum.toml` schema.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SegmentumFile {
     pub segmentum: SegmentumConfig,
     #[serde(default)]
@@ -42,7 +42,7 @@ pub struct SegmentumFile {
     pub children: Vec<ChildEntry>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SegmentumConfig {
     pub id: String,
     pub title: String,
@@ -77,7 +77,7 @@ enum_slug!(FactionMode {
     Independent => "independent",
 }, display);
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct StitchConfig {
     /// Maximum inter-sector warp links emitted for each adjacent child pair.
     #[serde(default = "default_max_links")]
@@ -122,7 +122,7 @@ fn default_link_stability() -> RouteStability {
     RouteStability::Unstable
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ChildEntry {
     /// Identifier used in the super-manifest, output dir name, and stitch
     /// discriminator. Must be unique across children. `[a-zA-Z0-9_-]+`.
@@ -180,7 +180,7 @@ pub struct SegmentumChild {
     pub route_count: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InterSectorLink {
     pub id: String,
     pub from_child_id: String,
@@ -278,6 +278,12 @@ pub enum SegmentumProgress {
         id: String,
         output_dir: String,
     },
+    ChildExportProgress {
+        index: usize,
+        total: usize,
+        id: String,
+        event: super::ExportProgress,
+    },
     ChildComplete {
         index: usize,
         total: usize,
@@ -310,7 +316,19 @@ pub fn load_segmentum_file(path: &Utf8Path) -> Result<SegmentumFile, SectorError
     let text = fs::read_to_string(path).map_err(|e| SectorError::io(path.as_str(), e))?;
     let parsed: SegmentumFile = toml::from_str(&text)
         .map_err(|e| SectorError::config_parse(path.as_str(), e.to_string()))?;
+    check_grid(path, parsed.segmentum.columns, parsed.segmentum.rows)?;
     Ok(parsed)
+}
+
+/// Refuses a grid with too many places, because the programs draw each of them. A side of 0 is
+/// drawn as 1.
+pub(crate) fn check_grid(file: &Utf8Path, columns: u32, rows: u32) -> Result<(), SectorError> {
+    const MOST: u64 = 10_000;
+    if u64::from(columns.max(1)) * u64::from(rows.max(1)) <= MOST {
+        return Ok(());
+    }
+    let message = format!("{columns} columns x {rows} rows; at most {MOST} places are possible");
+    Err(SectorError::config_parse(file.as_str(), message))
 }
 
 // ── Compose ──────────────────────────────────────────────────────────────────
@@ -333,7 +351,7 @@ pub fn compose(
     base_dir: &Utf8Path,
     output_dir: &Utf8Path,
 ) -> Result<Segmentum, SectorError> {
-    compose_with_progress(file, base_dir, output_dir, |_| {})
+    compose_with_progress(file, base_dir, output_dir, |_| {}, &|| false)
 }
 
 /// Compose a segmentum with progress callbacks.
@@ -345,12 +363,14 @@ pub fn compose(
 ///
 /// # Errors
 ///
-/// Same as [`compose`].
+/// Same as [`compose`], plus [`SectorError::GenerationCancelled`] when `should_cancel` returns
+/// `true`. The files that are written by then stay.
 pub fn compose_with_progress<F>(
     file: &SegmentumFile,
     base_dir: &Utf8Path,
     output_dir: &Utf8Path,
     mut progress: F,
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<Segmentum, SectorError>
 where
     F: FnMut(SegmentumProgress),
@@ -414,14 +434,19 @@ where
             id: child.id.clone(),
         });
         let child_id = child.id.clone();
-        let sector = crate::generation::generate_with_progress(input, |event| {
+        let on_progress = |event| {
             progress(SegmentumProgress::ChildSectorProgress {
                 index,
                 total: total_children,
                 id: child_id.clone(),
                 event,
             });
-        })?;
+        };
+        let sector = crate::generation::generate_with_progress_and_cancel(
+            input,
+            on_progress,
+            should_cancel,
+        )?;
         let inv = crate::validate_sector(&sector);
         if !inv.ok {
             return Err(SectorError::InvalidConfig(format!(
@@ -443,7 +468,21 @@ where
             id: child.id.clone(),
             output_dir: child_out.to_string(),
         });
-        crate::export_sector(&sector, &output_cfg, &child_out)?;
+        let on_progress = &mut |event| {
+            progress(SegmentumProgress::ChildExportProgress {
+                index,
+                total: total_children,
+                id: child_id.clone(),
+                event,
+            });
+        };
+        super::export_all_with_progress(
+            &sector,
+            &output_cfg,
+            &child_out,
+            on_progress,
+            should_cancel,
+        )?;
 
         let digest = digest_sector(&sector)?;
         let sector_systems = sector.manifest.system_count;
@@ -545,6 +584,7 @@ fn validate_config(file: &SegmentumFile) -> Result<(), SectorError> {
     let mut ids: BTreeSet<&str> = BTreeSet::new();
     let mut slots: BTreeSet<(u32, u32)> = BTreeSet::new();
     for child in &file.children {
+        crate::input::check_inside("segmentum.toml", &child.id)?;
         if !ids.insert(child.id.as_str()) {
             return Err(SectorError::InvalidConfig(format!(
                 "duplicate child id '{}' in segmentum config",
@@ -600,11 +640,7 @@ fn stitch_children(
         by_slot.insert((c.column, c.row), c);
     }
 
-    let cap = children
-        .len()
-        .saturating_mul(2)
-        .saturating_mul(file.stitch.max_links_per_pair as usize);
-    let mut links: Vec<InterSectorLink> = Vec::with_capacity(cap);
+    let mut links: Vec<InterSectorLink> = Vec::new();
     let mut link_idx: u32 = 1;
 
     // Walk slots in (col, row) order. Emit only east + south neighbours so
@@ -656,7 +692,7 @@ fn stitch_pair(
         None => return vec![],
     };
 
-    let depth = stitch.border_depth.max(1);
+    let depth = stitch.border_depth.clamp(1, i32::MAX as u32);
 
     // Border donors: systems closest to the shared edge, in id order.
     let donors_a: Vec<(&str, u32)> = sec_a
@@ -728,7 +764,7 @@ fn stitch_pair(
     let mut rng = rng::stage_rng(stitch_seed, "stitch", &format!("{}:{}", a.id, b.id));
 
     let cap = stitch.max_links_per_pair as usize;
-    let mut chosen: Vec<InterSectorLink> = Vec::with_capacity(cap);
+    let mut chosen: Vec<InterSectorLink> = Vec::new();
     let mut used_a: BTreeSet<usize> = BTreeSet::new();
     let mut used_b: BTreeSet<usize> = BTreeSet::new();
     if cap == 0 {
@@ -1071,6 +1107,19 @@ mod tests {
         assert_eq!(links[0].to_child_id, "beta");
         assert_eq!(links[0].from_system_id, "sys-0001"); // (q=3, r=1)
         assert_eq!(links[0].to_system_id, "sys-0001"); // (q=0, r=1)
+    }
+
+    #[test]
+    fn a_huge_number_of_links_is_only_a_wish() {
+        let text = "[segmentum]\nid = 's'\ntitle = 'S'\nstitch_seed = 's'\ncolumns = 2\nrows = 1\n\
+                    [stitch]\nmax_links_per_pair = 4294967295";
+        let sectors = BTreeMap::from([
+            ("alpha".into(), mk_sector("a", 4, 4, &[(3, 1)])),
+            ("beta".into(), mk_sector("b", 4, 4, &[(0, 1)])),
+        ]);
+        let children = [mk_child("alpha", 0, 0), mk_child("beta", 1, 0)];
+        let links = stitch_children(&toml::from_str(text).unwrap(), &children, &sectors);
+        assert_eq!(links.len(), 1);
     }
 
     #[test]

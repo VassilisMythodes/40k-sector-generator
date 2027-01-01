@@ -2,13 +2,13 @@
 
 use egui::{RichText, Ui};
 
-use sectorforge::sector_model::empty_world;
+use sectorforge::ids::WorldId;
 
 use crate::palette;
 
 use super::enums::{star_colour_name, STAR_COLOUR_CODES};
 use super::state::{EditorState, Selection};
-use super::ui_helpers::{combo_str, dim, label, section, text_field};
+use super::ui_helpers::{combo_str, dim, label, number_field, section, text_field};
 
 pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     let Selection::System(id) = state.selection.clone() else {
@@ -17,6 +17,7 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     let Some(sector) = state.sector.as_mut() else {
         return;
     };
+    let last_hex = sector.width.saturating_sub(1) as i32;
     let Some(sys) = sector.systems.iter_mut().find(|s| s.id == id) else {
         state.selection = Selection::None;
         return;
@@ -26,7 +27,7 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     let mut delete_system = false;
     let mut add_world = false;
     let mut select_world: Option<usize> = None;
-    let mut delete_world: Option<usize> = None;
+    let mut delete_world: Option<WorldId> = None;
 
     ui.label(
         RichText::new(format!("SYSTEM {}", sys.id.to_uppercase())).color(palette::chrome_text()),
@@ -39,21 +40,13 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
         dirty = true;
     }
 
+    let mut coord = sys.coord;
+    let mut moved = false;
     ui.horizontal(|ui| {
         label(ui, "COORD Q");
-        if ui
-            .add(egui::DragValue::new(&mut sys.coord.q).range(0..=63))
-            .changed()
-        {
-            dirty = true;
-        }
+        moved |= number_field(ui, &mut coord.q, 0..=last_hex);
         label(ui, "R");
-        if ui
-            .add(egui::DragValue::new(&mut sys.coord.r).range(0..=63))
-            .changed()
-        {
-            dirty = true;
-        }
+        moved |= number_field(ui, &mut coord.r, 0..=last_hex);
     });
 
     ui.add_space(6.0);
@@ -62,9 +55,9 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     if ui.checkbox(&mut has_star, "HAS STAR").changed() {
         if has_star {
             sys.star = Some(sectorforge::sector_model::GeneratedStar {
-                colour_code: "W".into(),
+                colour_code: "A".into(),
                 colour_name: "white".into(),
-                spectral_type: Some("W".into()),
+                spectral_type: Some("A".into()),
                 source_row_index: None,
             });
             sys.kind = sectorforge::sector_model::SystemKind::Star;
@@ -115,7 +108,7 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
                 select_world = Some(w.index);
             }
             if ui.small_button(RichText::new("x")).clicked() {
-                delete_world = Some(w.index);
+                delete_world = Some(w.id.clone());
             }
         });
     }
@@ -130,33 +123,22 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     }
 
     // Mutations after the borrow ends.
-    let sys_index = sys.index;
     let sys_id = sys.id.clone();
-    if let Some(w_idx) = delete_world {
-        sys.worlds.retain(|w| w.index != w_idx);
-        dirty = true;
-        if matches!(&state.selection, Selection::World { world_index, .. } if *world_index == w_idx)
-        {
-            state.selection = Selection::System(sys_id.clone());
-        }
-    }
     if add_world {
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
-        let mut w = empty_world(sys_index, next, format!("World {next}"));
-        if let Some(star) = &sys.star {
-            w.world.star_colour = star
-                .colour_code
-                .parse()
-                .unwrap_or(sectorforge::worlds::StarColour::White);
-        } else {
-            w.world.star_colour = sectorforge::worlds::StarColour::White;
-        }
-        sys.worlds.push(w);
+        let _ = sector.add_world_to_system(&sys_id, &format!("World {next}")); // just found
         dirty = true;
         state.selection = Selection::World {
             system_id: sys_id.clone(),
             world_index: next,
         };
+    }
+    if moved {
+        // Refuses a hex that another system is on. So does the map.
+        dirty |= sector.move_system(&sys_id, coord).is_ok();
+    }
+    if let Some(world_id) = delete_world {
+        state.delete_world(&world_id);
     }
     if let Some(idx) = select_world {
         state.selection = Selection::World {
@@ -165,14 +147,7 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
         };
     }
     if delete_system {
-        // F11: route the delete through the shared `remove_system`, which also
-        // scrubs the system + its worlds from every faction's
-        // system_presence/world_presence (this hand-rolled path previously pruned
-        // only system_presence — the same orphaned-presence bug as the map panel).
-        let _ = sector.remove_system(&sys_id);
-        state.selection = Selection::None;
-        state.mark_dirty();
-        return;
+        state.delete_system(&sys_id);
     }
     if dirty {
         state.mark_dirty();
@@ -186,5 +161,113 @@ fn truncate(s: &str, max: usize) -> String {
         let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
         out.push('.');
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ui_helpers::{feed, key, press};
+    use super::*;
+    use egui::Key;
+    use sectorforge::sector_model::{empty_faction, empty_sector, HexCoord, SystemKind};
+    use sectorforge::sector_model::{RouteStability, RouteType};
+
+    #[test]
+    fn a_typed_coordinate_moves_the_ends_of_the_routes() {
+        let mut sector = empty_sector("s", "S", "s", 8, 8);
+        let mut add = |q| sector.add_system(HexCoord { q, r: 0 }, "S").unwrap();
+        let (system, other, _) = (add(0), add(1), add(3));
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        sector.add_route(&system, &other, kind, stability).unwrap();
+        // Q is the second field. Another system is on 3.
+        for (typed, distance) in [("5", 4), ("3", 1)] {
+            let mut state = EditorState::default();
+            state.set_sector(sector.clone(), None);
+            state.selection = Selection::System(system.clone());
+            let keys = [
+                key(Key::Tab),
+                key(Key::Tab),
+                egui::Event::Text(typed.into()),
+            ];
+            feed(&keys, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_system_inspector(ui, &mut state));
+            });
+            let sector = state.sector.unwrap();
+            assert_eq!(sector.routes[0].distance, distance, "{typed}");
+            assert!(sectorforge::validate_sector(&sector).ok);
+        }
+    }
+
+    #[test]
+    fn a_new_world_has_the_colour_of_its_star_also_as_a_tag() {
+        let mut sector = empty_sector("s", "S", "s", 8, 8);
+        let system = sector.add_system(HexCoord { q: 0, r: 0 }, "S").unwrap();
+        sector.systems[0].star = Some(sectorforge::sector_model::GeneratedStar {
+            colour_code: "M".into(),
+            colour_name: "red".into(),
+            spectral_type: None,
+            source_row_index: None,
+        });
+        sector.add_world_to_system(&system, "Old").unwrap();
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        state.selection = Selection::System(system);
+        // The name, two coordinates, two fields of the star and two of the old world come before
+        // "+ ADD WORLD".
+        press(8, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show_system_inspector(ui, &mut state));
+        });
+        let world = &state.sector.as_ref().unwrap().systems[0].worlds[1];
+        assert_eq!(world.orbit, 2);
+        let tags = world.tags.iter().filter(|t| t.starts_with("star:"));
+        assert_eq!(tags.map(|t| &**t).collect::<Vec<_>>(), ["star:red_dwarf"]);
+    }
+
+    #[test]
+    fn a_deleted_world_leaves_the_factions() {
+        let mut sector = empty_sector("s", "S", "s", 8, 8);
+        let coord = HexCoord { q: 0, r: 0 };
+        let system = sector.add_system_full(coord, "One", SystemKind::Star, None);
+        let system = system.unwrap();
+        let world = sector.add_world_to_system(&system, "World").unwrap();
+        let mut faction = empty_faction(&"f".into());
+        faction.world_presence.push(world);
+        sector.factions.push(faction);
+
+        let still_named = (1..20).find_map(|n| {
+            let mut state = EditorState::default();
+            state.set_sector(sector.clone(), None);
+            state.selection = Selection::System(system.clone());
+            press(n, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_system_inspector(ui, &mut state));
+            });
+            let sector = state.sector.unwrap();
+            let deleted = sector.systems.first()?.worlds.is_empty();
+            deleted.then(|| sector.factions[0].world_presence.len())
+        });
+
+        assert_eq!(still_named, Some(0));
+    }
+
+    #[test]
+    fn nothing_is_deleted_without_a_yes() {
+        let mut sector = empty_sector("s", "S", "s", 8, 8);
+        let system = sector.add_system(HexCoord { q: 0, r: 0 }, "One").unwrap();
+        sector.add_world_to_system(&system, "World").unwrap();
+        let deletes = |confirm| {
+            (1..20).any(|n| {
+                let mut state = EditorState::default();
+                state.set_sector(sector.clone(), None);
+                state.selection = Selection::System(system.clone());
+                state.confirm = confirm;
+                press(n, |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| show_system_inspector(ui, &mut state));
+                });
+                state.sector.unwrap().all_worlds().next().is_none()
+            })
+        };
+        assert!(deletes(|_| true));
+        assert!(!deletes(|_| false));
     }
 }

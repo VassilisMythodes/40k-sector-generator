@@ -29,9 +29,9 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
-use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
+use sectorforge::ids::{FactionId, MissionId, RouteId, SystemId, WorldId};
 use sectorforge::missions::{
     MissionKind, MissionScale, MissionSeed, MissionVisibility, MissionsConfig,
 };
@@ -77,7 +77,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Missions");
     ui.label(
         RichText::new("Jobs the players can take on — auto-suggested from the sector, plus any you write by hand.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.separator();
 
@@ -98,9 +98,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         .show_inside(ui, |ui| {
             show_filter_row(ui, state);
             ui.separator();
-            egui::ScrollArea::vertical()
-                .auto_shrink([false; 2])
-                .show(ui, |ui| show_mission_list(ui, state));
+            show_mission_list(ui, state);
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -124,13 +122,14 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     ],
                     |ui, path| {
                         if path.is_none() {
-                            ui.colored_label(Color32::DARK_GRAY, "not saved yet")
+                            ui.colored_label(palette::chrome_text_dim(), "not saved yet")
                                 .on_hover_text(format!(
                                     "Will be written to {DEFAULT_MISSIONS_PATH}."
                                 ));
                         }
                     },
                 );
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -191,7 +190,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Cap on suggested missions for any one world, system, or route (schema: max_per_anchor). Higher means more variety per place.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_per_anchor).range(0..=32))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_per_anchor)
+                        .range(0..=32)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -201,7 +204,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "How many top missions appear in the exported Markdown digest (schema: top_n_digest). Does not change the list here.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.top_n_digest).range(0..=200))
+                .add(
+                    egui::DragValue::new(&mut cfg.top_n_digest)
+                        .range(0..=200)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -238,7 +245,7 @@ fn show_filter_row(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_mission_list(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Missions").strong());
-    let Some(report) = state.missions_report.clone() else {
+    let Some(report) = &state.missions_report else {
         ui_kit::placeholder(
             ui,
             "No missions yet — click \"Auto-derive missions\" above to suggest some.",
@@ -258,12 +265,13 @@ fn show_mission_list(ui: &mut Ui, state: &mut BuilderState) {
         );
         return;
     }
-    let selected = state.selection.mission_id.clone();
     let show_hidden = !state.missions_panel.player_edition;
+    let mut picked: Option<(MissionSeed, bool)> = None;
     // §COLUMNS — compact rail rows: a selectable title line per mission with
     // kind / scale subline; full fields live in the detail card on the right.
-    for m in &rows {
-        let is_selected = selected.as_deref() == Some(m.id.as_str());
+    super::roster::long_list(ui, rows.len(), |ui, i| {
+        let m = rows[i];
+        let is_selected = state.selection.mission_id.as_deref() == Some(m.id.as_str());
         let title = if m.title.is_empty() {
             kind_label(m.kind)
         } else {
@@ -274,30 +282,43 @@ fn show_mission_list(ui: &mut Ui, state: &mut BuilderState) {
         // selectable_label; the trailing 📍 highlights the mission's location.
         let (resp, focus_clicked) =
             card::selectable_plate(ui, ("mission_row", &m.id), is_selected, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(title).strong());
-                    ui.label(
-                        RichText::new(format!("{} · {}", kind_label(m.kind), scale_label(m.scale)))
-                            .color(palette::chrome_text_dim())
-                            .small(),
-                    );
-                });
-                if show_hidden && m.gm_only {
-                    ui.colored_label(palette::warning(), "GM")
-                        .on_hover_text("GM-only — hidden under Player edition.");
-                }
-                let rem = ui.available_width();
-                ui.add_space((rem - 22.0).max(0.0));
-                ui.small_button("📍")
-                    .on_hover_text("Select this mission and show its location on the map.")
-                    .clicked()
+                card::text_and_end(
+                    ui,
+                    |ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(title).strong());
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {}",
+                                    kind_label(m.kind),
+                                    scale_label(m.scale)
+                                ))
+                                .color(palette::chrome_text_dim())
+                                .small(),
+                            );
+                        });
+                    },
+                    |ui| {
+                        let focus = ui
+                            .small_button("📍")
+                            .on_hover_text("Select this mission and show its location on the map.")
+                            .clicked();
+                        if show_hidden && m.gm_only {
+                            ui.colored_label(palette::warning(), "GM")
+                                .on_hover_text("GM-only — hidden under Player edition.");
+                        }
+                        focus
+                    },
+                )
             });
-        if focus_clicked {
-            select_mission(state, m);
-            focus_primary_location(state, &m.primary_location, &m.route_ids);
+        if focus_clicked || resp.clicked() {
+            picked = Some((m.clone(), focus_clicked));
         }
-        if resp.clicked() {
-            select_mission(state, m);
+    });
+    if let Some((m, focus)) = picked {
+        select_mission(state, &m);
+        if focus {
+            focus_primary_location(state, &m.primary_location, &m.route_ids);
         }
     }
 }
@@ -358,7 +379,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                     state.focus_entity(EntityRef::Faction(f.clone()));
                 }
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             }
         },
     );
@@ -372,7 +393,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                     state.focus_entity(EntityRef::Faction(f.clone()));
                 }
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             }
         },
     );
@@ -401,7 +422,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                     focus_primary_location(state, &sec_clone, &route_ids);
                 }
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             }
         },
     );
@@ -411,7 +432,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
         "Travel routes this mission touches (schema: route_ids). Click one to jump to it.",
         |ui| {
             if mission.route_ids.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, "—");
+                ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
                 ui.horizontal_wrapped(|ui| {
                     for rid in &mission.route_ids {
@@ -440,7 +461,7 @@ fn show_detail_card(ui: &mut Ui, state: &mut BuilderState) {
                 if let Some(c) = &mission.hidden_complication {
                     ui.label(RichText::new(c.clone()).color(palette::warning()));
                 } else {
-                    ui.colored_label(Color32::DARK_GRAY, "—");
+                    ui.colored_label(palette::chrome_text_dim(), "—");
                 }
             },
         );
@@ -520,11 +541,14 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             .on_hover_text("Write a new mission by hand. It survives every Auto-derive.")
             .clicked()
         {
-            cfg.manual.push(blank_manual_mission(cfg.manual.len()));
+            let id = super::roster::free_id("mission-manual-", |id| {
+                cfg.manual.iter().any(|m| m.id == id)
+            });
+            cfg.manual.push(blank_manual_mission(id));
             changed = true;
         }
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Hand-written missions are added on top of the suggestions and are never overwritten.",
         );
     });
@@ -535,6 +559,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
         );
     } else {
         let last_idx = cfg.manual.len().saturating_sub(1);
+        let ids: Vec<_> = cfg.manual.iter().map(|m| m.id.clone()).collect();
         for (idx, m) in cfg.manual.iter_mut().enumerate() {
             let title = format!(
                 "[{idx}] {} — {}",
@@ -546,10 +571,13 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
                 kind_label(m.kind),
             );
             ui_kit::collapsing_section(ui, ("mis_manual", idx), &title, idx == last_idx, |ui| {
-                changed |= manual_mission_editor(ui, idx, m, &existing);
+                changed |= manual_mission_editor(ui, idx, m, &ids, &existing);
+                let target = &mut state.missions_panel.edit_target;
+                super::roster::follow_id(target, &ids[idx], &m.id);
+                super::roster::follow_id(&mut state.selection.mission_id, &ids[idx], &m.id);
                 if ui
                     .button(RichText::new("🗑  Delete mission").color(palette::danger()))
-                    .on_hover_text("Remove this hand-written mission. This cannot be undone.")
+                    .on_hover_text("Remove this hand-written mission")
                     .clicked()
                 {
                     remove_idx = Some(idx);
@@ -557,9 +585,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             });
         }
     }
-    // §FRIENDLY_PANEL_PASS transform #7: a hand-written mission bypasses the undo
-    // bus, so confirm the delete the in-card 🗑 requested (label read while `cfg`
-    // is still borrowed; dispatch happens after it is released).
+    // §FRIENDLY_PANEL_PASS transform #7: the 🗑 only asks, with a label from `cfg`.
     let pending_delete = remove_idx.and_then(|idx| {
         cfg.manual.get(idx).map(|m| {
             let label = if m.title.is_empty() {
@@ -585,7 +611,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
 
 /// §FRIENDLY_PANEL_PASS transform #7: delete the manual mission at `idx`
 /// (confirmed payload of [`ModalKind::ConfirmDestructive`]) and run the
-/// catalogue-edited bookkeeping. Manual missions bypass the undo bus.
+/// catalogue-edited bookkeeping.
 pub(crate) fn delete_manual(state: &mut BuilderState, idx: usize) {
     // Audit finding #8: dispatched from the confirm modal (out of session), so
     // commit immediately via `edit_catalogs` for one undoable entry.
@@ -615,6 +641,7 @@ fn manual_mission_editor(
     ui: &mut Ui,
     idx: usize,
     m: &mut MissionSeed,
+    ids: &[MissionId],
     existing: &ExistingRefs,
 ) -> bool {
     let mut changed = false;
@@ -623,7 +650,9 @@ fn manual_mission_editor(
         "ID",
         "Stable identifier — keep it unique (schema: id).",
         |ui| {
-            if super::roster::id_edit_field(ui, &mut m.id) {
+            let taken = |new: &str| ids.iter().any(|id| id == new);
+            if let Some(id) = super::roster::id_field(ui, m.id.as_str(), taken) {
+                m.id = id.into();
                 changed = true;
             }
         },
@@ -646,7 +675,7 @@ fn manual_mission_editor(
         "Title",
         "Headline shown to players (schema: title).",
         |ui| {
-            changed |= ui.text_edit_singleline(&mut m.title).changed();
+            changed |= super::edit_text(ui, &mut m.title, |t| egui::TextEdit::singleline(t));
         },
     );
     labeled(
@@ -685,12 +714,7 @@ fn manual_mission_editor(
         |ui| {
             let mut sec = m.secondary_location.clone().unwrap_or_default();
             if location_field(ui, format!("m_secondary_{idx}"), &mut sec, existing) {
-                let trimmed = sec.trim();
-                m.secondary_location = if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                };
+                m.secondary_location = (!sec.is_empty()).then_some(sec);
                 changed = true;
             }
         },
@@ -708,7 +732,9 @@ fn manual_mission_editor(
         "Objective",
         "What the players are openly asked to do (schema: public_objective).",
         |ui| {
-            changed |= ui.text_edit_multiline(&mut m.public_objective).changed();
+            changed |= super::edit_text(ui, &mut m.public_objective, |t| {
+                egui::TextEdit::multiline(t)
+            });
         },
     );
     labeled(
@@ -716,16 +742,9 @@ fn manual_mission_editor(
         "Hidden complication",
         "GM-only twist behind the job (schema: hidden_complication). Leave blank for none.",
         |ui| {
-            let mut hidden = m.hidden_complication.clone().unwrap_or_default();
-            if ui.text_edit_multiline(&mut hidden).changed() {
-                let trimmed = hidden.trim();
-                m.hidden_complication = if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(hidden.clone())
-                };
-                changed = true;
-            }
+            changed |= super::edit_optional_text(ui, &mut m.hidden_complication, |t| {
+                egui::TextEdit::multiline(t)
+            });
         },
     );
     labeled(
@@ -733,7 +752,7 @@ fn manual_mission_editor(
         "Reward",
         "What the patron offers on success (schema: reward).",
         |ui| {
-            changed |= ui.text_edit_singleline(&mut m.reward).changed();
+            changed |= super::edit_text(ui, &mut m.reward, |t| egui::TextEdit::singleline(t));
         },
     );
     labeled(
@@ -741,7 +760,7 @@ fn manual_mission_editor(
         "If ignored",
         "What happens if the players walk away (schema: if_ignored).",
         |ui| {
-            changed |= ui.text_edit_multiline(&mut m.if_ignored).changed();
+            changed |= super::edit_text(ui, &mut m.if_ignored, |t| egui::TextEdit::multiline(t));
         },
     );
     labeled(
@@ -793,7 +812,11 @@ fn manual_mission_editor(
         "Ranking priority — higher sorts nearer the top (schema: weight).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut m.weight).range(0..=1000))
+                .add(
+                    egui::DragValue::new(&mut m.weight)
+                        .range(0..=1000)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -808,9 +831,9 @@ fn manual_mission_editor(
     changed
 }
 
-fn blank_manual_mission(seq: usize) -> MissionSeed {
+fn blank_manual_mission(id: String) -> MissionSeed {
     MissionSeed {
-        id: format!("mission-manual-{seq:04}").into(),
+        id: id.into(),
         kind: MissionKind::Investigate,
         title: String::new(),
         patron: None,
@@ -834,7 +857,7 @@ fn blank_manual_mission(seq: usize) -> MissionSeed {
 /// Sorted, deterministic snapshots of the sector's system / `system/world` /
 /// faction ids, used to seed the manual-editor pickers. Built from
 /// `state.sector`, which is plain `Vec`s — no `FxMap`/`FxSet` iteration.
-struct ExistingRefs {
+pub(super) struct ExistingRefs {
     /// `"sys"` system anchors and `"sys/world"` per-world anchors, sorted.
     locations: Vec<String>,
     /// Faction ids present in the generated sector, sorted.
@@ -842,7 +865,7 @@ struct ExistingRefs {
 }
 
 impl ExistingRefs {
-    fn from_state(state: &BuilderState) -> Self {
+    pub(super) fn from_state(state: &BuilderState) -> Self {
         let mut locations: BTreeSet<String> = BTreeSet::new();
         for sys in &state.sector.systems {
             locations.insert(sys.id.to_string());
@@ -865,7 +888,7 @@ impl ExistingRefs {
 /// available for ids that don't exist yet; the dropdown turns a known id into a
 /// single click instead of remembering and retyping it. Returns `true` when the
 /// value changed, preserving the caller's existing `changed` bookkeeping.
-fn location_field(
+pub(super) fn location_field(
     ui: &mut Ui,
     salt: impl std::hash::Hash,
     value: &mut String,
@@ -873,9 +896,15 @@ fn location_field(
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        changed |= ui
-            .add(egui::TextEdit::singleline(value).hint_text("sys or sys/world"))
-            .changed();
+        // Leaves room for the list.
+        let room = (ui.available_width() - 210.0).min(280.0);
+        if super::edit_text(ui, value, |t| {
+            let field = egui::TextEdit::singleline(t).desired_width(room);
+            field.hint_text("sys or sys/world")
+        }) {
+            *value = value.trim().to_owned();
+            changed = true;
+        }
         ui_kit::combo(salt, "pick…").show_ui(ui, |ui| {
             if refs.locations.is_empty() {
                 ui_kit::placeholder(ui, "no systems in the sector yet");
@@ -900,20 +929,18 @@ fn faction_field(
     slot: &mut Option<FactionId>,
     refs: &ExistingRefs,
 ) -> bool {
-    let mut changed = false;
-    let mut buf = slot.as_ref().map(|f| f.to_string()).unwrap_or_default();
+    let before = slot.clone();
     ui.horizontal(|ui| {
-        if ui
-            .add(egui::TextEdit::singleline(&mut buf).hint_text("faction id"))
-            .changed()
-        {
-            let trimmed = buf.trim();
-            *slot = if trimmed.is_empty() {
-                None
-            } else {
-                Some(FactionId::new(trimmed))
-            };
-            changed = true;
+        // Leaves room for the list and the button.
+        let room = (ui.available_width() - 240.0).min(280.0);
+        let id = slot.as_ref().map(|f| f.to_string()).unwrap_or_default();
+        let field = super::text_field(ui, &id, |text| {
+            let field = egui::TextEdit::singleline(text).desired_width(room);
+            field.hint_text("faction id")
+        });
+        if let Some(text) = field.inner {
+            let id = text.trim();
+            *slot = (!id.is_empty()).then(|| FactionId::new(id));
         }
         ui_kit::combo(salt, "pick…").show_ui(ui, |ui| {
             if refs.factions.is_empty() {
@@ -923,16 +950,14 @@ fn faction_field(
                 let selected = slot.as_ref().map(|f| f.as_str()) == Some(opt.as_str());
                 if ui.selectable_label(selected, opt.as_str()).clicked() {
                     *slot = Some(FactionId::new(opt.as_str()));
-                    changed = true;
                 }
             }
         });
         if slot.is_some() && ui.small_button("×").on_hover_text("clear").clicked() {
             *slot = None;
-            changed = true;
         }
     });
-    changed
+    *slot != before
 }
 
 // ── shared helpers ─────────────────────────────────────────────────────────
@@ -953,7 +978,7 @@ fn ensure_missions_catalog(state: &mut BuilderState) {
 /// the coalescing session via `note_catalog_edit`, audit finding #8) and the
 /// out-of-session `delete_manual` (which commits via `edit_catalogs`).
 fn after_catalog_commit(state: &mut BuilderState) {
-    state.mark_catalog_dirty(state.config.inputs.missions.clone(), DEFAULT_MISSIONS_PATH);
+    state.mark_catalog_dirty(|i| &mut i.missions, DEFAULT_MISSIONS_PATH);
     state.mark_validation_dirty();
     if state.missions_panel.auto_recompute {
         state.recompute_missions();
@@ -1034,7 +1059,7 @@ mod tests {
     fn manual_mission_survives_recompute() {
         let mut state = BuilderState::new_blank("t", "T", "s", 4, 4);
         let mut cfg = MissionsConfig::default();
-        let mut m = blank_manual_mission(0);
+        let mut m = blank_manual_mission("mission-manual-0000".into());
         m.title = "Test Op".into();
         m.primary_location = "sys-0001".into();
         cfg.manual.push(m);

@@ -11,9 +11,10 @@
 //! [`crate::builder::session::SessionFile::into_state`]) previously used.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use camino::Utf8PathBuf;
+use web_time::Instant;
 
 use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::sector_model::{HexCoord, RouteStability, RouteType};
@@ -296,14 +297,12 @@ impl Default for MissionsPanelState {
 /// §PER2..§PER3 PERSONAE-tab runtime knobs.
 pub(crate) struct PersonaePanelState {
     pub(crate) auto_recompute: bool,
-    pub(crate) edit_target: Option<String>,
 }
 
 impl Default for PersonaePanelState {
     fn default() -> Self {
         Self {
             auto_recompute: true,
-            edit_target: None,
         }
     }
 }

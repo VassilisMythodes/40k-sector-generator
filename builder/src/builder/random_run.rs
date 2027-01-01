@@ -3,7 +3,7 @@
 //! [`super::search_run`] / [`super::segmentum_run`].
 //!
 //! The worker runs [`sectorforge::random_sector::generate_random_sector_from_with_progress`],
-//! forwarding every [`RandomProgress`] snapshot into the shared cell, then
+//! posting every [`RandomProgress`] event as the job's progress and status, then
 //! persists the generated sector to `out/sector.json` (so the project can be
 //! reopened fully wired). It posts a [`RandomJobResult`] back over the channel;
 //! the §7.3 wizard panel pumps the channel each frame and — on success —
@@ -11,20 +11,22 @@
 //! session boundary, like the new-project / new-from-preset wizards).
 //!
 //! Cancellation detaches the in-flight job (the worker runs to completion in the
-//! background and its result is dropped on revision mismatch); generation has no
-//! early-out hook.
+//! background, its result is dropped on revision mismatch and it removes its
+//! folder again); generation has no early-out hook.
 
 use std::sync::mpsc::TryRecvError;
-use std::sync::{Arc, Mutex};
 
 use camino::Utf8PathBuf;
+use serde::{Deserialize, Serialize};
+
 use sectorforge::config::OutputFormat;
 use sectorforge::random_sector::{
     generate_random_sector_from_with_progress, RandomPhase, RandomProgress, SectorSize,
 };
-use sectorforge_gui_core::jobs::{spawn_job, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
 
 /// Result the random-generation worker posts back over the channel.
+#[derive(Serialize, Deserialize)]
 pub enum RandomJobResult {
     /// Generation + export succeeded; `dest` is the project root the host
     /// reopens to install the fully-wired sector.
@@ -35,9 +37,61 @@ pub enum RandomJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for RandomJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!(
-            "Random generation panicked: {message}"
-        )))
+        Some(Self::Failed(stopped("Creating the sector", &message)))
+    }
+}
+
+/// Synthesises, generates, derives and exports a random sector into `dest`.
+#[derive(Serialize, Deserialize)]
+pub struct RandomJob {
+    pub size: SectorSize,
+    pub baseline: String,
+    pub seed: String,
+    pub dest: Utf8PathBuf,
+}
+
+impl Job for RandomJob {
+    const NAME: &'static str = "builder-random";
+    type Output = RandomJobResult;
+
+    fn run(self, job_ctx: &JobContext) -> RandomJobResult {
+        let mut show = |p: RandomProgress| {
+            job_ctx.set_progress(p.fraction);
+            job_ctx.set_status(p.label());
+        };
+        let result = generate_random_sector_from_with_progress(
+            self.size,
+            Some(self.seed),
+            &self.baseline,
+            &sectorforge::presets::default_presets_dir(),
+            &self.dest,
+            &mut show,
+        );
+        let report = match result {
+            Ok(report) => report,
+            Err(e) => return RandomJobResult::Failed(format!("Random generation failed: {e}")),
+        };
+
+        // Persist the generated sector to out/sector.json so the host can
+        // reopen `dest` as a fully-wired project (the synthesised config
+        // turns on every format; here we only need JSON to reopen).
+        let mut out_cfg = report.input.config.outputs.clone();
+        out_cfg.formats = vec![OutputFormat::Json];
+        let out_dir = self.dest.join(&out_cfg.directory);
+        show(RandomProgress {
+            phase: RandomPhase::Prose,
+            fraction: 0.98,
+            detail: Some("Writing sector.json".to_string()),
+        });
+        let written = sectorforge::export_sector(&report.sector, &out_cfg, &out_dir);
+        if job_ctx.is_cancelled() {
+            let _ = sectorforge::fs::remove_dir_all(&self.dest); // it was made here
+        }
+        if let Err(e) = written {
+            return RandomJobResult::Failed(format!("Writing sector.json failed: {e}"));
+        }
+        job_ctx.set_progress(1.0);
+        RandomJobResult::Done { dest: self.dest }
     }
 }
 
@@ -46,8 +100,6 @@ impl sectorforge_gui_core::jobs::FromJobPanic for RandomJobResult {
 pub struct RandomGenState {
     /// In-flight job. `Some` between dispatch and result drain.
     pub job: Option<JobHandle<RandomJobResult>>,
-    /// Live progress snapshot, written by the worker, read by the popup.
-    pub progress: Arc<Mutex<Option<RandomProgress>>>,
     /// Bumped on every dispatch / cancel; stale worker results are dropped.
     pub revision: u64,
 }
@@ -63,14 +115,13 @@ impl RandomGenState {
         self.job.as_ref().map_or(0.0, JobHandle::progress)
     }
 
-    /// Latest progress snapshot (cloned out of the shared cell).
-    pub fn progress_snapshot(&self) -> Option<RandomProgress> {
-        self.progress.lock().unwrap().clone()
+    /// What the worker is doing now, or `None` before its first report.
+    pub fn status_text(&self) -> Option<String> {
+        self.job.as_ref().and_then(JobHandle::status)
     }
 
-    /// Dispatch a generation. Cancels any prior job, resets progress, then
-    /// spawns the synthesise→generate→derive→export pipeline on a worker thread,
-    /// forwarding every [`RandomProgress`] snapshot into [`Self::progress`].
+    /// Dispatch a generation. Cancels any prior job, then runs the
+    /// synthesise→generate→derive→export pipeline ([`RandomJob`]) off-thread.
     pub fn spawn(
         &mut self,
         ctx: &egui::Context,
@@ -83,54 +134,16 @@ impl RandomGenState {
         if let Some(job) = self.job.take() {
             job.cancel();
         }
-        *self.progress.lock().unwrap() = None;
-
-        let revision = self.revision;
-        let progress_cell = Arc::clone(&self.progress);
-        self.job = Some(spawn_job(
-            "builder-random",
-            revision,
+        self.job = Some(start_job(
+            RandomJob::NAME,
+            self.revision,
             "Generating random sector…",
-            ctx.clone(),
-            move |job_ctx| {
-                let presets_dir = sectorforge::presets::default_presets_dir();
-                let result = generate_random_sector_from_with_progress(
-                    size,
-                    Some(seed.clone()),
-                    &baseline,
-                    &presets_dir,
-                    &dest,
-                    &mut |p| {
-                        let frac = p.fraction;
-                        *progress_cell.lock().unwrap() = Some(p);
-                        job_ctx.set_progress(frac);
-                    },
-                );
-                let report = match result {
-                    Ok(report) => report,
-                    Err(e) => {
-                        return RandomJobResult::Failed(format!("Random generation failed: {e}"))
-                    }
-                };
-
-                // Persist the generated sector to out/sector.json so the host can
-                // reopen `dest` as a fully-wired project (the synthesised config
-                // turns on every format; here we only need JSON to reopen).
-                let mut out_cfg = report.input.config.outputs.clone();
-                out_cfg.formats = vec![OutputFormat::Json];
-                let out_dir = dest.join(&out_cfg.directory);
-                *progress_cell.lock().unwrap() = Some(RandomProgress {
-                    phase: RandomPhase::Prose,
-                    fraction: 0.98,
-                    detail: Some("Writing sector.json".to_string()),
-                });
-                job_ctx.set_progress(0.98);
-                if let Err(e) = sectorforge::export_sector(&report.sector, &out_cfg, &out_dir) {
-                    return RandomJobResult::Failed(format!("Writing sector.json failed: {e}"));
-                }
-                job_ctx.set_progress(1.0);
-
-                RandomJobResult::Done { dest: dest.clone() }
+            ctx,
+            RandomJob {
+                size,
+                baseline,
+                seed,
+                dest,
             },
         ));
     }
@@ -142,7 +155,6 @@ impl RandomGenState {
             job.cancel();
         }
         self.revision = self.revision.wrapping_add(1);
-        *self.progress.lock().unwrap() = None;
     }
 
     /// Per-frame drain. Returns a fresh, current-revision result when one landed
@@ -156,20 +168,19 @@ impl RandomGenState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    RandomJobResult::Failed("random worker disconnected".to_string()),
+                    RandomJobResult::Failed(stopped("Creating the sector", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             });
 
         let (revision, result) = drained?;
         self.job = None;
-        *self.progress.lock().unwrap() = None;
         if revision != self.revision {
             // A newer dispatch / cancel superseded this job; drop the result.
             return None;
         }
-        // RND-1: failures are surfaced by the caller (it routes
-        // `RandomJobResult::Failed` to a `ModalKind::Message`), so there is no
+        // RND-1: failures are surfaced by the caller (it puts
+        // `RandomJobResult::Failed` into the form), so there is no
         // separate `error` field to populate here.
         Some(result)
     }

@@ -1,6 +1,6 @@
 //! Smoke test for the SVG exporter against the bundled m42 fixture.
 
-use crate::shared::{assert_blake3_golden, fixture_sector, tempdir_utf8};
+use crate::shared::{assert_blake3_golden, fixture_input, fixture_sector, tempdir_utf8};
 
 #[test]
 fn renders_m42_sector_as_well_formed_svg() {
@@ -31,6 +31,31 @@ fn writes_svg_file_to_disk() {
     sectorforge::svg_export::write_sector_svg_to(sector, &path, None).unwrap();
     let body = std::fs::read_to_string(&path).unwrap();
     assert!(body.len() > 4096, "expected non-trivial SVG output");
+}
+
+#[test]
+fn the_svg_of_an_export_follows_theme_and_heatmap() {
+    use sectorforge::bitmap::RenderOptions;
+    let sector = fixture_sector();
+    let (_tmp, dir) = tempdir_utf8();
+    let mut config = fixture_input().config.outputs;
+    config.formats = vec![sectorforge::config::OutputFormat::Svg];
+    config.bitmap = Default::default();
+    let exported = |config: &_| {
+        sectorforge::export_sector(sector, config, &dir).unwrap();
+        std::fs::read_to_string(dir.join("sector.svg")).unwrap()
+    };
+    let drawn = |opts: &_| sectorforge::svg_export::render_sector_svg(sector, None, opts);
+    assert!(exported(&config) == drawn(&RenderOptions::default()));
+
+    config.bitmap.theme.name = Some("print_mono".into());
+    config.bitmap.heatmap = sectorforge::heatmap::HeatmapMode::Control;
+    let opts = RenderOptions {
+        heatmap: config.bitmap.heatmap,
+        theme: sectorforge::map_theme::resolve_map_theme(&config.bitmap.theme).unwrap(),
+        ..Default::default()
+    };
+    assert!(exported(&config) == drawn(&opts));
 }
 
 // G10: pin the SVG bytes with a committed blake3 golden, mirroring

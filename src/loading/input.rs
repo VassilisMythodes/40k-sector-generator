@@ -1,14 +1,15 @@
 //! Loads a project directory from disk: sectorforge.toml + all referenced inputs.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use serde::{Deserialize, Serialize};
 
 use crate::config::AppConfig;
 use crate::errors::SectorError;
 use crate::factions::{FactionDef, FactionsFile};
+use crate::fs;
 use crate::names::NameTables;
 use crate::rng;
 use crate::routes::{RouteRules, RouteRulesFile};
@@ -16,7 +17,7 @@ use crate::routes::{RouteRules, RouteRulesFile};
 /// §TF-P-1: immutable catalog data shared across project inputs. Held behind
 /// `Arc` so that `clone_project_with_seed` in the seed-search loop can reuse a
 /// single allocation per candidate instead of deep-cloning 14 fields.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectCatalogs {
     pub world_rows: Vec<crate::worlds::GenerationRow>,
     /// §45 WD3: structured feature pool authored in `worlds.toml`, when
@@ -49,7 +50,7 @@ pub struct ProjectCatalogs {
     pub prose: crate::prose::ProseConfig,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectInput {
     pub root_dir: Utf8PathBuf,
     pub config: AppConfig,
@@ -61,23 +62,15 @@ pub struct ProjectInput {
 }
 
 pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError> {
-    load_project_with(project_dir, &|p| fs::read_to_string(p))
-}
-
-/// [`load_project`] over any file source, e.g. files embedded in the binary.
-pub fn load_project_with(
-    project_dir: &Utf8Path,
-    read: &dyn Fn(&Utf8Path) -> std::io::Result<String>,
-) -> Result<ProjectInput, SectorError> {
-    let read_relative = |root: &Utf8Path, rel: &str, digests: &mut BTreeMap<String, String>| {
-        read_relative(read, root, rel, digests)
-    };
     let root_dir = project_dir.to_path_buf();
     let config_path = root_dir.join("sectorforge.toml");
 
-    let config_text = read(&config_path).map_err(|e| SectorError::io(config_path.as_str(), e))?;
+    let config_text =
+        fs::read_to_string(&config_path).map_err(|e| SectorError::io(config_path.as_str(), e))?;
     let mut config: AppConfig = toml::from_str(&config_text)
         .map_err(|e| SectorError::config_parse(config_path.as_str(), e.to_string()))?;
+
+    check_paths(&config)?;
 
     let mut digests: BTreeMap<String, String> = BTreeMap::new();
     digests.insert("sectorforge.toml".to_string(), blake3_of(&config_text));
@@ -97,7 +90,8 @@ pub fn load_project_with(
     let trimmed_rel = data_dir_rel.trim_end_matches('/');
     let toml_rel = format!("{}/{}", trimmed_rel, crate::worlds_toml::DEFAULT_FILENAME);
     let toml_path = data_dir.join(crate::worlds_toml::DEFAULT_FILENAME);
-    let worlds_text = read(&toml_path).map_err(|e| SectorError::io(toml_path.as_str(), e))?;
+    let worlds_text =
+        fs::read_to_string(&toml_path).map_err(|e| SectorError::io(toml_path.as_str(), e))?;
     digests.insert(toml_rel, blake3_of(&worlds_text));
 
     let worlds_load = crate::worlds_toml::parse_worlds_data(&worlds_text).map_err(|source| {
@@ -186,6 +180,8 @@ pub fn load_project_with(
     } else {
         config.history.clone()
     };
+    let file = config.inputs.history.as_deref();
+    check_events(file.unwrap_or("sectorforge.toml"), &history, &config)?;
 
     let personae = if let Some(rel) = &config.inputs.personae {
         let text = read_relative(&root_dir, rel, &mut digests)?;
@@ -245,25 +241,73 @@ pub fn load_project_with(
     })
 }
 
+/// Refuses settings with a path that leaves the folder of the project.
+pub fn check_paths(config: &AppConfig) -> Result<(), SectorError> {
+    let inputs = toml::Table::try_from(&config.inputs)
+        .map_err(|e| SectorError::config_parse("sectorforge.toml", e.to_string()))?;
+    let files = inputs.iter().filter(|(key, _)| *key != "world_data_dir");
+    let files = files.filter_map(|(_, path)| path.as_str());
+    for rel in files.chain(config.outputs.bitmap.theme_file.as_deref()) {
+        check_inside("sectorforge.toml", rel)?;
+    }
+    // On a web page all projects lie side by side, and some come from strangers.
+    if cfg!(target_arch = "wasm32") {
+        check_inside("sectorforge.toml", &config.inputs.world_data_dir)?;
+        check_inside("sectorforge.toml", &config.outputs.directory)?;
+    }
+    Ok(())
+}
+
+/// Refuses a path in `file` that leaves the folder of its project.
+pub fn check_inside(file: &str, rel: &str) -> Result<(), SectorError> {
+    use camino::Utf8Component::{CurDir, Normal};
+    // Not `is_absolute`: it is false for `/x` on Windows and in a browser.
+    let inside = |c| matches!(c, Normal(_) | CurDir);
+    // A web page takes `\` for `/`, but `components` there does not.
+    if Utf8Path::new(&rel.replace('\\', "/"))
+        .components()
+        .all(inside)
+    {
+        return Ok(());
+    }
+    Err(SectorError::config_parse(
+        file,
+        format!("path escapes project root: {rel}"),
+    ))
+}
+
+/// Refuses event rules in `file` that would stop a web page for minutes: half a million events
+/// take it about 10 seconds. The largest example has 34 000.
+pub fn check_events(
+    file: &str,
+    history: &crate::history::HistoryConfig,
+    config: &AppConfig,
+) -> Result<(), SectorError> {
+    const MOST: u64 = 500_000;
+    let g = &config.generation;
+    let cells = u64::from(g.sector_width) * u64::from(g.sector_height);
+    let systems = cells.min(g.system_count as u64);
+    let rules = history.event_rules.iter();
+    let events: u64 = rules.map(|rule| u64::from(rule.minimum_events)).sum();
+    if events.saturating_mul(systems) <= MOST {
+        return Ok(());
+    }
+    let message = format!(
+        "the event rules ask for {events} events in a system (minimum_events); \
+         with {systems} systems at most {} are possible",
+        MOST / systems
+    );
+    Err(SectorError::config_parse(file, message))
+}
+
 fn read_relative(
-    read: &dyn Fn(&Utf8Path) -> std::io::Result<String>,
     root: &Utf8Path,
     rel: &str,
     digests: &mut BTreeMap<String, String>,
 ) -> Result<String, SectorError> {
-    let rel_path = Utf8Path::new(rel);
-    if rel_path.is_absolute()
-        || rel_path
-            .components()
-            .any(|c| matches!(c, camino::Utf8Component::ParentDir))
-    {
-        return Err(SectorError::config_parse(
-            "input.rel",
-            format!("path escapes project root: {rel}"),
-        ));
-    }
-    let abs = root.join(rel_path);
-    let text = read(&abs).map_err(|e| SectorError::io(abs.as_str(), e))?;
+    check_inside("sectorforge.toml", rel)?;
+    let abs = root.join(rel);
+    let text = fs::read_to_string(&abs).map_err(|e| SectorError::io(abs.as_str(), e))?;
     digests.insert(rel.to_string(), blake3_of(&text));
     Ok(text)
 }

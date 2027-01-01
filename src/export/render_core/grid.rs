@@ -7,6 +7,7 @@ use image::Rgba;
 
 use super::canvas::Canvas;
 use super::colors::{blend_heat, rgba};
+use super::geom::length;
 use super::RenderOptions;
 use crate::heatmap::{HeatCellRgb, HeatmapMode};
 use crate::map_theme::MapTheme;
@@ -90,7 +91,7 @@ pub(crate) fn draw_subsector_borders<C: Canvas>(
                 }
                 let a = v[i];
                 let b = v[(i + 1) % 6];
-                let edge_len = (b.0 - a.0).hypot(b.1 - a.1);
+                let edge_len = length(b.0 - a.0, b.1 - a.1);
                 let segments = (edge_len / spacing).ceil().max(1.0) as usize;
                 for j in 0..=segments {
                     let t = j as f32 / segments as f32;

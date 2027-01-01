@@ -4,6 +4,8 @@ use std::process::ExitCode;
 
 use camino::Utf8PathBuf;
 
+use sectorforge::{fs, SectorError};
+
 use super::generate::run_generate;
 
 /// Flags for `generate-all`.
@@ -23,23 +25,20 @@ pub(super) struct GenerateAllArgs {
 /// contains a `sectorforge.toml`. Subdirectories are processed in sorted order
 /// (filesystem listing order is not relied upon); one project's failure is
 /// reported but does not abort the rest. Exits non-zero if any project failed.
-pub(crate) fn run_generate_all(
-    args: GenerateAllArgs,
-) -> Result<ExitCode, sectorforge::SectorError> {
+pub(crate) fn run_generate_all(args: GenerateAllArgs) -> Result<ExitCode, SectorError> {
     let GenerateAllArgs {
         dir,
         allow_warnings,
     } = args;
 
     // Collect immediate subdirectories that look like sector projects.
-    let read = dir
-        .read_dir_utf8()
-        .map_err(|e| sectorforge::SectorError::io(dir.as_str(), e))?;
+    let read = fs::read_dir(&dir).map_err(|e| SectorError::io(dir.as_str(), e))?;
     let mut projects: Vec<Utf8PathBuf> = Vec::new();
     for entry in read {
-        let entry = entry.map_err(|e| sectorforge::SectorError::io(dir.as_str(), e))?;
-        let path = entry.path().to_owned();
-        if path.is_dir() && path.join("sectorforge.toml").is_file() {
+        let entry = entry.map_err(|e| SectorError::io(dir.as_str(), e))?;
+        let path = Utf8PathBuf::try_from(entry.path())
+            .map_err(|e| SectorError::io(dir.as_str(), e.into_io_error()))?;
+        if fs::is_file(path.join("sectorforge.toml")) {
             projects.push(path);
         }
     }

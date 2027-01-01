@@ -18,9 +18,9 @@ sg = "run --profile quick --bin sectorforge -- generate --project"
 # `build-all` compiles literally everything in the workspace: every lib, every
 # bin (incl. the `dhat-profile` bin, which is gated behind `required-features =
 # ["dhat-heap"]` — `--all-features` is what pulls it in), every integration/unit
-# test binary, every bench, every example, across all five members (root
-# sectorforge + viewer + gui-core + builder + web). Use it to prove the whole tree
-# compiles before a push.
+# test binary, every bench, every example, across all four members (root
+# sectorforge + viewer + gui-core + builder). Use it to prove the whole tree
+# compiles before a push. The web page has its own build: `node web/build.mjs`.
 #
 # Deliberately the OPPOSITE trade-off from `sba`: `--all-targets` drags in
 # dev-deps (proptest, criterion, tempfile) and so will NOT share a build cache

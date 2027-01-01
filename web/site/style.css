@@ -1,0 +1,42 @@
+:root { color-scheme: light dark; font: 16px system-ui; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; }
+header { display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: center; padding: .25rem 1rem; }
+header small { margin-left: auto; }
+nav h1 { display: inline; font-size: 1em; }
+main { flex: 1; min-height: 0; overflow: auto; }
+
+/* The programs with a window need the whole page and a dark frame. */
+.program { color-scheme: dark; background: #111; color: #ddd; font-size: .85rem; overflow: hidden; }
+canvas { display: block; width: 100%; height: 100%; min-width: 1100px; min-height: 480px; touch-action: none; }
+
+dialog { max-width: min(60rem, 90vw); max-height: 85vh; }
+dialog ul { padding: 0; }
+dialog li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; padding: .35rem 0; border-top: 1px solid #8884; }
+dialog li b { overflow-wrap: anywhere; }
+
+form, fieldset, #result { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding: .25rem 1rem; }
+fieldset { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; }
+#result[hidden], iframe[hidden] { display: none; }
+progress { width: 6rem; }
+#typed { flex: 1 1 20rem; min-width: 0; display: flex; gap: .5rem; align-items: center; font-family: ui-monospace, monospace; }
+#typed input { flex: 1; min-width: 0; font: inherit; }
+iframe { display: block; width: 100%; height: 100%; border: 0; }
+article { padding: 1px 1rem 2rem; line-height: 1.5; }
+article h1 { font-size: 1.6rem; }
+article h2 { font-size: 1.3rem; }
+article h3 { font-size: 1.1rem; }
+article p, article li { max-width: 80ch; }
+article pre { overflow-x: auto; white-space: pre-wrap; }
+article img { max-width: 100%; }
+article iframe { height: 80vh; }
+/* A report can have a million elements. The browser works out only those near the window. */
+article > div > div > * { content-visibility: auto; contain-intrinsic-size: auto 3rem; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { padding: .2rem .6rem; border: 1px solid #8886; text-align: left; vertical-align: top; }
+.number { text-align: right; }
+
+/* In a small window the controls scroll away. */
+@media (max-height: 500px), (max-width: 500px) {
+  body:not(.program) { height: auto; }
+  main > iframe { height: 80dvh; }
+}

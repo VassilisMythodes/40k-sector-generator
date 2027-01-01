@@ -11,7 +11,7 @@ use crate::palette;
 
 use super::enums::STAR_COLOUR_CODES;
 use super::state::{EditorState, Selection};
-use super::ui_helpers::{combo_str, dim, label, section, text_field_id};
+use super::ui_helpers::{combo_str, dim, label, number_field, section, text_field_id};
 
 pub(crate) fn show_world_inspector(ui: &mut Ui, state: &mut EditorState) {
     let Selection::World {
@@ -32,6 +32,7 @@ pub(crate) fn show_world_inspector(ui: &mut Ui, state: &mut EditorState) {
     };
 
     let mut dirty = false;
+    let old = w.world.clone();
 
     ui.label(RichText::new(format!("WORLD {}", w.id.to_uppercase())).color(palette::chrome_text()));
 
@@ -42,14 +43,7 @@ pub(crate) fn show_world_inspector(ui: &mut Ui, state: &mut EditorState) {
 
     ui.horizontal(|ui| {
         label(ui, "ORBIT");
-        let mut orbit_i = i32::from(w.orbit);
-        if ui
-            .add(egui::DragValue::new(&mut orbit_i).range(1..=99))
-            .changed()
-        {
-            w.orbit = orbit_i.clamp(1, 99) as u8;
-            dirty = true;
-        }
+        dirty |= number_field(ui, &mut w.orbit, 1..=99);
     });
 
     ui.add_space(6.0);
@@ -204,6 +198,7 @@ pub(crate) fn show_world_inspector(ui: &mut Ui, state: &mut EditorState) {
     }
 
     if dirty {
+        sectorforge::generation::renew_tags(w, &old);
         state.mark_dirty();
     }
 }
@@ -250,6 +245,30 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tags_follow_the_profile() {
+        let mut sector = sectorforge::sector_model::empty_sector("s", "S", "s", 8, 8);
+        let coord = sectorforge::sector_model::HexCoord { q: 0, r: 0 };
+        let system_id = sector.add_system(coord, "S").unwrap();
+        sector.add_world_to_system(&system_id, "W").unwrap();
+        sector.systems[0].worlds[0].tags.push("mine".into());
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        state.selection = Selection::World {
+            system_id,
+            world_index: 1,
+        };
+        // Ten fields come before "+ ADD FEATURE".
+        super::super::press(11, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show_world_inspector(ui, &mut state));
+        });
+        let world = &state.sector.as_ref().unwrap().systems[0].worlds[0];
+        assert_eq!(world.world.notable_features.len(), 1);
+        for tag in ["feature:prosperous", "mine"] {
+            assert!(world.tags.iter().any(|t| **t == *tag), "{:?}", world.tags);
+        }
+    }
 
     // #33: the inspector dropdowns now label variants with the canonical
     // `display_name()` (the form the `worlds.toml` data editor already shows),

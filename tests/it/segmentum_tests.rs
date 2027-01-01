@@ -134,6 +134,57 @@ fn segmentum_example_parses_and_children_fit_grid() {
     }
 }
 
+/// A composed `segmentum.json` with one child.
+fn segmentum_json(columns: u32, rows: u32, child: &str) -> String {
+    serde_json::json!({
+        "id": "seg", "title": "Seg", "stitch_seed": "s", "columns": columns, "rows": rows,
+        "faction_mode": "shared", "generator_name": "", "generator_version": "",
+        "children": [{
+            "id": child, "project": "p", "column": 0, "row": 0, "title": "A", "sector_id": "a",
+            "seed": "s", "sector_digest": "", "width": 8, "height": 8,
+            "system_count": 0, "world_count": 0, "route_count": 0,
+        }],
+        "inter_sector_links": [],
+        "manifest": {
+            "segmentum_id": "seg", "generator_name": "", "generator_version": "",
+            "stitch_seed": "s", "stitch_seed_hash": "", "settings_digest": "",
+            "faction_mode": "shared", "child_digests": {}, "system_count": 0,
+            "world_count": 0, "route_count": 0, "inter_sector_link_count": 0,
+        },
+    })
+    .to_string()
+}
+
+#[test]
+fn a_grid_too_large_to_draw_is_refused() {
+    let (_tmp, dir) = tempdir_utf8();
+    let (made, composed) = (dir.join("segmentum.toml"), dir.join("segmentum.json"));
+    for (columns, rows, opens) in [
+        (100, 100, true),
+        (500, 500, false),
+        (0, !0, false),
+        (!0, !0, false),
+    ] {
+        let mut file = base_file("seg", "Seg", "s");
+        (file.segmentum.columns, file.segmentum.rows) = (columns, rows);
+        std::fs::write(&made, toml::to_string(&file).unwrap()).unwrap();
+        std::fs::write(&composed, segmentum_json(columns, rows, "a")).unwrap();
+        let read = sectorforge::segmentum::load_segmentum_file(&made);
+        assert_eq!(read.is_ok(), opens, "{columns} x {rows}");
+        let read = sectorforge::load_segmentum_json(&composed);
+        assert_eq!(read.is_ok(), opens, "{columns} x {rows}");
+    }
+}
+
+#[test]
+fn a_composed_child_id_cannot_leave_the_folder() {
+    let (_tmp, dir) = tempdir_utf8();
+    let file = dir.join("segmentum.json");
+    std::fs::write(&file, segmentum_json(1, 1, "../../x")).unwrap();
+    let error = sectorforge::load_segmentum_json(&file).unwrap_err();
+    assert!(error.to_string().contains("escapes"), "{error}");
+}
+
 #[test]
 fn duplicate_child_slot_is_rejected() {
     let mut file = base_file("seg-test", "Test Segmentum", "stitch-test");
@@ -143,6 +194,17 @@ fn duplicate_child_slot_is_rejected() {
         .expect_err("expected error");
     let msg = format!("{err}");
     assert!(msg.contains("super-grid"), "{msg}");
+}
+
+#[test]
+fn a_child_id_cannot_leave_the_folder() {
+    for id in ["../../other/out", "/other/out", "..\\..\\other\\out"] {
+        let mut file = base_file("seg-test", "Test Segmentum", "stitch-test");
+        file.children[0].id = id.into();
+        let (_tmp, out) = tempdir_utf8();
+        let err = sectorforge::compose_segmentum(&file, &Utf8PathBuf::from("."), &out).unwrap_err();
+        assert!(err.to_string().contains("escapes"), "{id}: {err}");
+    }
 }
 
 #[test]

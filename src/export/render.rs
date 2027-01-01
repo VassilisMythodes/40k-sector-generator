@@ -189,7 +189,7 @@ fn format_route_controls(sector: &GeneratedSector) -> String {
     }
     let mut s = String::new();
     s.push_str("### Route control\n\n");
-    s.push_str("Per-faction projection along each route (§3). Patrol / Toll / Interdiction / Piracy / Secrecy / Confidence, all 0..=100.\n\n");
+    s.push_str("Per-faction projection along each route. Patrol / Toll / Interdiction / Piracy / Secrecy / Confidence, all 0..=100.\n\n");
     s.push_str("| Route | Faction | Patrol | Toll | Interdict | Piracy | Secrecy | Conf |\n");
     s.push_str("|---|---|---:|---:|---:|---:|---:|---:|\n");
     for r in &sector.routes {
@@ -278,7 +278,7 @@ fn format_faction_display_buckets(sector: &GeneratedSector) -> String {
     }
     let mut s = String::new();
     s.push_str("## Faction display buckets\n\n");
-    s.push_str("Ranked by [`display_importance`](src/importance.rs) (total projected power × √presence breadth). Low-importance factions are rolled up by kind group.\n\n");
+    s.push_str("Ranked by total projected power × √presence breadth. Low-importance factions are rolled up by kind group.\n\n");
     s.push_str("| Rank | Bucket | Kind / Group | Systems | Worlds | Importance | Members |\n");
     s.push_str("|---:|---|---|---:|---:|---:|---|\n");
     for (i, b) in buckets.iter().enumerate() {
@@ -342,7 +342,7 @@ fn format_sector_map(sector: &GeneratedSector) -> String {
     // §5 NEW.md: warp region glyphs for empty hexes inside a region footprint.
     let mut region_at: FxMap<(i32, i32), char> = FxMap::default();
     for reg in sector.regions.iter() {
-        let g = region_glyph(reg.kind);
+        let g = reg.kind.glyph();
         for h in &reg.hexes {
             region_at.insert((h.q, h.r), g);
         }
@@ -372,7 +372,11 @@ fn format_sector_map(sector: &GeneratedSector) -> String {
     }
     out.push_str("```\n");
     if !sector.regions.is_empty() {
-        out.push_str("\n_Region glyphs:_ `~` warp storm · `^` turbulence · `=` calm corridor · `#` blackout · `*` anomaly\n\n");
+        let signs: Vec<String> = crate::regions::RegionConditionKind::ALL
+            .iter()
+            .map(|k| format!("`{}` {}", k.glyph(), k.label().to_lowercase()))
+            .collect();
+        out.push_str(&format!("\n_Region glyphs:_ {}\n\n", signs.join(" · ")));
     }
     out
 }
@@ -519,20 +523,6 @@ fn format_economy_section(sector: &GeneratedSector) -> String {
         s.push('\n');
     }
     s
-}
-
-fn region_glyph(kind: crate::regions::RegionConditionKind) -> char {
-    use crate::regions::RegionConditionKind as K;
-    match kind {
-        K::WarpStorm => '~',
-        K::Turbulence => '^',
-        K::CalmCorridor => '=',
-        K::Blackout => '#',
-        K::Anomaly => '*',
-        K::NecropolisDrift => '+',
-        K::BeaconChain => 'I',
-        K::EmpyricBleed => '%',
-    }
 }
 
 fn format_system_section(
@@ -1031,6 +1021,19 @@ mod tests {
             !md.contains("&vert;"),
             "pipe must not be HTML-entity encoded"
         );
+    }
+
+    #[test]
+    fn the_map_explains_the_sign_of_every_region() {
+        use crate::regions::RegionConditionKind;
+        for &kind in RegionConditionKind::ALL {
+            let mut sector = crate::sector_model::empty_sector("t", "T", "s", 4, 4);
+            sector.add_region("reg-0001", "R", kind, HexCoord { q: 2, r: 0 });
+            let map = format_sector_map(&sector);
+            assert!(map.contains(&format!(". . {} .", kind.glyph())), "{map}");
+            let sign = format!("`{}` {}", kind.glyph(), kind.label().to_lowercase());
+            assert!(map.contains(&sign), "{sign} is missing in {map}");
+        }
     }
 
     // GAP 147: empty-collection literals + the starless ASCII glyph.

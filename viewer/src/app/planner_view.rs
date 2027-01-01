@@ -27,31 +27,35 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                         .strong(),
                 );
                 ui.label(
-                    RichText::new("§3 NEXT — optimal warp routing")
+                    RichText::new("best warp route between two systems")
                         .color(palette::chrome_text_dim()),
                 );
                 ui.add_space(8.0);
 
                 draw_planner_panel(ui, app, &sector);
+                crate::ui_kit::follow_focus(ui);
             });
         });
 
     egui::CentralPanel::default()
         .frame(egui::Frame::none().fill(palette::chrome_bg()))
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
-                ui.add(egui::Slider::new(&mut app.planner_hex_size, 5.0..=250.0).show_value(false));
-                ui.separator();
-                if ui.button(RichText::new("RESET VIEW")).clicked() {
-                    app.planner_hex_size = 40.0;
-                    app.planner_pan = egui::Vec2::ZERO;
-                }
-                ui.separator();
-                if ui.button(RichText::new("CLEAR PLAN")).clicked() {
-                    app.planner.clear();
-                    recompute_plan(app);
-                }
+            egui::Frame::none().inner_margin(6.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
+                    let sizes = super::MIN_HEX_SIZE..=super::MAX_HEX_SIZE;
+                    ui.add(egui::Slider::new(&mut app.planner_hex_size, sizes).show_value(false));
+                    ui.separator();
+                    if ui.button(RichText::new("RESET VIEW")).clicked() {
+                        app.planner_hex_size = 40.0;
+                        app.planner_pan = egui::Vec2::ZERO;
+                    }
+                    ui.separator();
+                    if ui.button(RichText::new("CLEAR PLAN")).clicked() {
+                        app.planner.clear();
+                        recompute_plan(app);
+                    }
+                });
             });
 
             let path_routes = app.planner.highlighted_route_ids();
@@ -159,7 +163,7 @@ fn draw_planner_panel(ui: &mut egui::Ui, app: &mut App, sector: &GeneratedSector
             PickTarget::None => "",
         };
         ui.label(
-            RichText::new(format!("◉ click a hex to set {}", target)).color(palette::PATH_WAYPOINT),
+            RichText::new(format!("◉ click a hex to set {}", target)).color(palette::warning()),
         );
     }
 
@@ -269,11 +273,7 @@ fn draw_planner_panel(ui: &mut egui::Ui, app: &mut App, sector: &GeneratedSector
 
         ui.add_space(8.0);
         if plan.hazards.is_empty() {
-            ui.label(
-                RichText::new("no hazards along path").color(palette::stability_color(
-                    sectorforge::sector_model::RouteStability::Stable,
-                )),
-            );
+            ui.label(RichText::new("no hazards along path").color(palette::success()));
         } else {
             ui.label(RichText::new("HAZARDS").color(palette::chrome_text_dim()));
             for h in &plan.hazards {
@@ -305,10 +305,13 @@ fn draw_planner_panel(ui: &mut egui::Ui, app: &mut App, sector: &GeneratedSector
     }
 }
 
-fn recompute_plan(app: &mut App) {
+pub(super) fn recompute_plan(app: &mut App) {
     app.planner.status.clear();
     app.planner.plan = None;
     let Some(sector) = &app.sector else { return };
+    for end in [&mut app.planner.from, &mut app.planner.to] {
+        end.take_if(|id| sector.get_system(id).is_none()); // deleted since
+    }
     let (Some(from), Some(to)) = (app.planner.from.clone(), app.planner.to.clone()) else {
         return;
     };

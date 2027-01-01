@@ -40,12 +40,19 @@ pub(super) fn generate_worlds_for_system(
     reroll_suffix: &str,
 ) -> Result<Vec<GeneratedWorld>, SectorError> {
     let min_w = config.generation.min_worlds_per_system;
-    let max_w = config.generation.max_worlds_per_system;
+    let max_w = config.generation.max_worlds_per_system.max(min_w);
     let world_count = if min_w == max_w {
         min_w
     } else {
         sys_rng.gen_range(min_w as u64..=max_w as u64) as usize
     };
+    let most = u8::MAX; // because of `orbit`
+    if world_count > most.into() {
+        return Err(SectorError::InvalidConfig(format!(
+            "sectorforge.toml: min_worlds_per_system and max_worlds_per_system give a system \
+             {world_count} worlds; at most {most} are possible"
+        )));
+    }
 
     let mut used_world_types: BTreeSet<crate::worlds::WorldType> = BTreeSet::new();
     let mut worlds: Vec<GeneratedWorld> = Vec::with_capacity(world_count);
@@ -80,7 +87,7 @@ pub(super) fn generate_worlds_for_system(
         );
         let world = cand.to_world(features.clone());
         let world_dto = WorldDto::from(&world);
-        let tags = tags_for_world(&world);
+        let tags = tags_for_world(&world_dto);
 
         let name = pick_world_name(names, system_name, w_idx, &mut w_rng);
 
@@ -179,7 +186,7 @@ fn pick_features(
     star_colour: StarColour,
     rng: &mut ChaCha8Rng,
 ) -> Vec<NotableFeature> {
-    let mut chosen: Vec<NotableFeature> = Vec::with_capacity(target_count);
+    let mut chosen: Vec<NotableFeature> = Vec::new();
     let mut seen: BTreeSet<NotableFeature> = BTreeSet::new();
 
     if let Some(f) = &cand.primary_feature {
@@ -272,7 +279,7 @@ fn pick_world_name(
     }
 }
 
-fn tags_for_world(world: &crate::worlds::World) -> Vec<Arc<str>> {
+pub(crate) fn tags_for_world(world: &WorldDto) -> Vec<Arc<str>> {
     let snake = |s: &str| taxonomy::to_snake_case(s);
     let mut tags: Vec<Arc<str>> = vec![
         format!("world_type:{}", snake(&world.world_type.to_string())).into(),
@@ -289,6 +296,23 @@ fn tags_for_world(world: &crate::worlds::World) -> Vec<Arc<str>> {
     }
     tags.sort();
     tags
+}
+
+/// Brings the tags of `world` in line with its profile, which was `old` before. Tags that do not
+/// come from a profile stay.
+pub fn renew_tags(world: &mut GeneratedWorld, old: &WorldDto) {
+    /// A world has one tag of each kind, but any number of features: archetypes add some too.
+    fn single(tag: &str) -> Option<&str> {
+        let (kind, _) = tag.split_once(':')?;
+        (kind != "feature").then_some(kind)
+    }
+    let (old, new) = (tags_for_world(old), tags_for_world(&world.world));
+    let kinds: BTreeSet<&str> = new.iter().filter_map(|t| single(t)).collect();
+    let renewed = |t: &Arc<str>| old.contains(t) || single(t).is_some_and(|k| kinds.contains(k));
+    world.tags.retain(|t| !renewed(t));
+    world.tags.extend(new.iter().cloned());
+    world.tags.sort();
+    world.tags.dedup();
 }
 
 /// §W4: Re-roll a single world's payload (`WorldDto`, source row index, tags)
@@ -323,7 +347,7 @@ pub fn regenerate_world_payload(
     );
     let world = cand.to_world(features);
     let dto = WorldDto::from(&world);
-    let tags = tags_for_world(&world);
+    let tags = tags_for_world(&dto);
     Ok((dto, cand.row_index, tags))
 }
 
@@ -334,13 +358,13 @@ mod tests {
     // GAP 173: `tags_for_world` emits one namespaced tag per the 8 component
     // prefixes plus one `feature:<snake>` per notable feature, sorted. Every
     // component enum's Display is `{self:?}` (the variant name), then
-    // `taxonomy::to_snake_case` converts CamelCase → snake_case. World has no
+    // `taxonomy::to_snake_case` converts CamelCase → snake_case. WorldDto has no
     // Default, so each field is constructed by name (in-crate, so the enums'
     // `#[non_exhaustive]` does not block construction here).
     #[test]
     fn tags_for_world_sorted_namespaced() {
         use crate::worlds::*;
-        let world = World {
+        let world = WorldDto {
             star_colour: StarColour::White,
             world_type: WorldType::HiveWorld,
             atmosphere: Atmosphere::Breathable,
@@ -396,5 +420,25 @@ mod tests {
                 "missing/dup namespace {ns}"
             );
         }
+    }
+
+    #[test]
+    fn renewed_tags_follow_the_profile_and_keep_all_others() {
+        use crate::worlds::Population;
+        let mut world = GeneratedWorld::new("sys-0001-w01".into(), 1, "W");
+        world.world.notable_features = vec![NotableFeature::WarZone];
+        let old = world.world.clone();
+        let others = ["feature:shadow_of_the_warp", "mine", "star"];
+        world.tags = others.map(Arc::from).to_vec();
+        world.tags.push("population:of_an_older_version".into());
+        renew_tags(&mut world, &old);
+
+        world.world.population = Population::DenselyPopulated;
+        world.world.notable_features = vec![NotableFeature::Quarantined];
+        renew_tags(&mut world, &old);
+        let mut expected = tags_for_world(&world.world);
+        expected.extend(others.map(Arc::from));
+        expected.sort();
+        assert_eq!(world.tags, expected);
     }
 }

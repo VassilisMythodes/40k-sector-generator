@@ -94,7 +94,8 @@ pub(super) fn place_systems_reroll(
             // Couldn't satisfy minimum distance — relax constraint by progressively
             // shrinking it, still consuming the shuffled leftover pool so fill stays
             // spatially scattered rather than packed in grid order.
-            let mut relaxed = min_dist;
+            // No two hexes of the map are farther apart.
+            let mut relaxed = min_dist.min(g.sector_width.saturating_add(g.sector_height));
             while placed.len() < target && relaxed > 1 {
                 relaxed -= 1;
                 let mut still_blocked: Vec<HexCoord> = Vec::with_capacity(leftover.len());
@@ -184,6 +185,16 @@ mod tests {
         // No duplicate coordinates.
         let set: std::collections::BTreeSet<_> = placed.iter().copied().collect();
         assert_eq!(set.len(), 12);
+    }
+
+    #[test]
+    fn a_distance_larger_than_the_map_ends_soon() {
+        let place = |distance| {
+            let mut cfg = config_4x4("far", 12, distance);
+            cfg.generation.placement.cluster_bias = 0.0;
+            place_systems(&cfg).unwrap()
+        };
+        assert_eq!(place(u32::MAX), place(8));
     }
 
     // GAP 168: count==0 returns Vec::new(); count==1 returns exactly one

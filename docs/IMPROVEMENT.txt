@@ -21,6 +21,10 @@ Tag appended to each finding header below:
   [NO ACTION]   — explicitly deferred or "leave as-is" per the report's own
                   recommendation; tracked here so it does not resurface.
 
+"File", "Current", "Problem" and "Recommendation" of a finding, the executive
+summary, the roadmap and Appendix A describe the code on the day of the audit.
+How it is today stands under "Status".
+
 Roll-up:
 
   P0-1 [DONE]          P1-1 [DONE]          P2-1 [DONE]          P3-1 [DONE]
@@ -121,8 +125,8 @@ Validation:
 
 Status:
   Fixed. digest_input now returns Option<String> (None on serialize failure);
-  the three digest-keyed caches — §39 DerivationLedger, MapViewCache,
-  feature_weights — gated to neither-read-nor-write on None (recompute fresh,
+  the two digest-keyed caches — §39 DerivationLedger and feature_weights —
+  gated to neither-read-nor-write on None (recompute fresh,
   un-memoized). Happy-path digest bytes unchanged. Verified: cargo clippy
   --workspace --all-targets -D warnings clean, 423 builder tests pass, golden
   suite clean (no output drift).
@@ -177,7 +181,7 @@ Status:
   Done via broaden-in-place (per user decision — NOT the full
   settings_digest_v2/deprecation route). settings_digest now hashes the serde
   representation of config.generation + config.outputs wholesale
-  (src/gen/generation/mod.rs:981) — deterministic (no HashMap), and can't
+  (src/gen/generation/mod.rs) — deterministic (no HashMap), and can't
   silently drift as knobs are added — replacing the old 7-field format! that
   missed placement/world_selection/routes/relations knobs and output toggles.
   Kept the field name: no parallel settings_digest_v2 field and no 'keep old
@@ -246,10 +250,10 @@ Status:
   STALE — already resolved, no change needed. (subsectors) src/subsectors/mod.rs
   moved to src/export/subsectors/mod.rs and the clustering pass was rewritten
   for perf (commits 1ac83ea/0038337); the bare unwraps are now non-panicking
-  .unwrap_or(0) (lines ~564/635/640) so there is nothing to convert to
+  .unwrap_or(0) so there is nothing to convert to
   .expect(). (economy) src/economy.rs moved to src/analysis/economy/derive.rs
   (commit cea8a49); the is_none()+unwrap block is already the requested
-  let-else at derive.rs:175.
+  let-else there.
 
 ────────────────────────────────────────────────────────────────────────────────
 P1-1  No PNG/SVG pixel-hash golden tests for the public writers  [DONE]
@@ -287,9 +291,9 @@ Recommendation:
 
 Status:
   Already landed and verified. Public-writer pixel/text-hash goldens live at
-  tests/it/golden_png.rs:81 (png_export_matches_pinned_blake3_hash),
-  tests/it/svg_export_tests.rs:44 (svg_export_matches_pinned_blake3_hash),
-  tests/it/export_byte_goldens.rs:82 (system_map_png_matches_pinned_blake3_hash),
+  tests/it/golden_png.rs (png_export_matches_pinned_blake3_hash),
+  tests/it/svg_export_tests.rs (svg_export_matches_pinned_blake3_hash),
+  tests/it/export_byte_goldens.rs (system_map_png_matches_pinned_blake3_hash),
   each blake3-pinned with committed tests/goldens/*.blake3; verified green
   2026-06-18.
 
@@ -334,13 +338,11 @@ Recommendation:
   immutable across iterations and use `iter` instead.
 
 Status:
-  Mostly pre-done. benches/generation.rs already had 10 groups across 5 bench
-  files (generate, validate x2, validate_500, invariants_500,
-  derive_cold/warm_500, render_sector_image, encode_png_bytes) plus
-  influence_field.rs + render_png.rs — covering the raster/encode/
-  influence_field/derive phases. Added the 3 genuinely-missing output-phase
-  groups: render_sector_svg, serialize_json, render_sector_markdown (following
-  the existing fixture_for-once-per-scale pattern). Skipped blake3 — no public
+  benches/generation.rs times generate, validate, invariants, derive_cold and
+  each output phase alone (render_sector_image, encode_png_bytes,
+  render_sector_png, render_sector_svg, serialize_json,
+  render_sector_markdown); benches/influence_field.rs times the influence
+  field. Skipped blake3 — no public
   API and timing a hash call isn't a meaningful phase (exposing a fn just to
   bench it would be over-engineering). The finding's 'reuse a OnceLock pre-gen
   sector' + 'drop unneeded BatchSize::SmallInput clones' sub-items were stale:
@@ -383,7 +385,7 @@ Status:
   STALE — no action needed; the job-model split was already consolidated. The
   'builder JobHandle stub' this finding targets does NOT exist: the builder
   already uses the generic sectorforge_gui_core::jobs::JobHandle<T> directly in
-  every runner (derivation_jobs / export_run / preview / random_run /
+  every runner (export_run / preview / random_run /
   search_run / segmentum_run / iterative_gen), with no parallel
   {id, description} stub and no re-export. The 'pending_jobs' field was already
   removed by the a6cecd6 ponytail audit ('delete dead code'). The requested
@@ -394,7 +396,8 @@ Status:
   worker_panic_on_non_representable_type_disconnects). The stale-revision
   DISCARD logic lives in the builder consumer (the gui-core handle only carries
   the revision field, which is asserted) and is tested by
-  background_drain_discards_result_when_fingerprint_changed. Verified by grep:
+  apply_result_drops_stale_revision (builder/src/builder/preview.rs).
+  Verified by grep:
   the only `struct JobHandle` in the workspace is the gui-core generic; zero
   hits for pending_jobs / JobSummary / JobStatus.
 
@@ -491,8 +494,8 @@ Recommendation:
 Status:
   scan_once refactored to a read-only scan then write-back (no per-tick
   full-key clone; the common no-change tick now allocates nothing); the
-  1000ms `tick` hoisted to module consts POLL_INTERVAL + POLL_SLICES
-  (coupled loop-count/divisor). The "dead shutdown_check" sub-item was
+  1000ms `tick` is the module const POLL_INTERVAL. The watcher has no thread:
+  the UI asks it in every frame. The "dead shutdown_check" sub-item was
   already absent from the current code (stale). file_watcher tests green.
 
 ────────────────────────────────────────────────────────────────────────────────
@@ -526,17 +529,17 @@ Status:
   from SeqCst to Release/Acquire (a standalone cancel signal needs no
   stronger ordering). request_repaint is throttled in set_progress, but as a
   VALUE-based throttle (repaint only when the rounded whole-percent advances,
-  via one AtomicU32 swap) rather than the finding's literal ~30 Hz timer:
+  via one AtomicU32 fetch_max) rather than the finding's literal ~30 Hz timer:
   JobContext is shared by &reference across threads in parallel search
   (builder/src/builder/search_run.rs), so the throttle state must be Sync — a
   value-based throttle is lock-free + Sync-safe + needs no clock, caps to
   ~101 repaints/job, and the terminal request_repaint() in spawn_job always
-  flushes the final 100%. The one direct JobHandle construction (viewer
-  preview_job test fixture, viewer/src/editor/state.rs:281) was updated to the
-  new field type; all other callers use the .progress() method and are
-  unaffected. Added a set_progress_round_trips_through_atomic_bits test.
+  flushes the final 100%. The one direct JobHandle construction outside
+  gui-core is in a test of viewer/src/app/lifecycle.rs; all other callers use
+  the .progress() method.
+  Added a set_progress_round_trips_through_atomic_bits test.
   Verified: cargo clippy --workspace --all-targets -D warnings clean; gui-core
-  (incl. new test) + viewer (stale_preview_revision_is_discarded) + builder
+  (incl. new test) + viewer + builder
   (423) green; gui-core map-snapshots unaffected.
 
 ────────────────────────────────────────────────────────────────────────────────
@@ -644,16 +647,16 @@ Recommendation:
 
 Status:
   STALE — already done. The CLI was already split in a prior refactor.
-  src/main.rs is now 40 LOC (thin parse+dispatch), and src/cli/ holds 22
+  src/main.rs only parses, dispatches and sets up the log, and src/cli/ holds 22
   per-command modules (analyze, briefing, common, compose, diff, economy,
   exit_code, generate, generate_all, history, hooks, interestingness,
   missions, personae, presets, prose, random, regions, relations, search,
   sites, validate) with the clap Command enum + dispatch match in
-  src/cli/mod.rs:43 / :489. The 300-line log_sector_progress is extracted to
-  src/cli/common.rs:339 (the finding suggested a dedicated src/cli/progress.rs,
+  src/cli/mod.rs. The 300-line log_sector_progress is extracted to
+  src/cli/common.rs (the finding suggested a dedicated src/cli/progress.rs,
   but it lives cohesively in common.rs alongside the other shared CLI helpers
   — the intent of getting it out of main.rs is met; not worth a cosmetic
-  move). Verified: wc -l src/main.rs == 40; ls src/cli/.
+  move).
 
 ────────────────────────────────────────────────────────────────────────────────
 P3-3  No MSRV pinned  [DONE]
@@ -666,14 +669,10 @@ Recommendation:
   the contract for anyone depending on `sectorforge` as a library.
 
 Status:
-  STALE — already done. rust-version = "1.87" is pinned in the workspace root
-  Cargo.toml:17 and inherited by all four members via rust-version.workspace =
-  true (builder/viewer/gui-core Cargo.toml:5). Note: 1.87 is a conservative
-  policy pin, higher than the true feature floor (~1.65, set by let-else
-  usage) — left as-is (declaring support for a newer baseline is a valid
-  choice). The finding's remaining 'CI job building with that toolchain' is
-  deferred to PR 10's .github/workflows/ci.yml, where the CI workflow is
-  created.
+  STALE — already done. rust-version = "1.94" is pinned in the workspace root
+  Cargo.toml and inherited by all four members via rust-version.workspace =
+  true. It is a policy pin, higher than the lowest version that would build.
+  .github/workflows/ci.yml builds with that toolchain.
 
 ────────────────────────────────────────────────────────────────────────────────
 P3-4  No cargo-deny / cargo-audit, no CI workflow file visible  [DONE]
@@ -697,10 +696,10 @@ Status:
   DONE (CI present; cargo-deny deliberately skipped per user decision). The CI
   workflow already exists at .github/workflows/ci.yml: cargo fmt --all --check,
   cargo clippy --workspace --all-targets --locked -D warnings, cargo test
-  --workspace + golden tests, all on the MSRV 1.87 toolchain
-  (dtolnay/rust-toolchain@1.87), plus an integration-ignored job (cargo test
-  --include-ignored: segmentum + export-byte goldens) and a rustsec/audit-check
-  advisory job (cargo-audit equivalent). This also satisfies PR 1/§P2-1's
+  --workspace, all on the MSRV 1.94 toolchain
+  (dtolnay/rust-toolchain@1.94), plus an integration-ignored job (cargo test
+  --test it -- --ignored: segmentum + export-byte goldens) and a cargo-audit
+  job for the RUSTSEC advisories. This also satisfies PR 1/§P2-1's
   deferred 'cargo fmt --check CI step' and PR 8/§P3-3's deferred 'MSRV CI job'.
   cargo-deny + deny.toml were NOT added (user decision): advisories are already
   covered by the audit job, and cargo-deny's unique license/duplicate-version

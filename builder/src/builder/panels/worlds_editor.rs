@@ -9,7 +9,7 @@
 //! is caught before it reaches disk, and **Save worlds.toml** writes the file
 //! atomically (§PF6) on its own.
 
-use egui::{Color32, RichText, ScrollArea};
+use egui::{RichText, ScrollArea};
 
 use sectorforge::worlds::{
     Atmosphere, Biosphere, GenerationRow, Government, NotableFeature, Population, StarColour,
@@ -80,13 +80,14 @@ fn worlds_rel(state: &BuilderState) -> String {
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
+    state.begin_catalog_session();
     ui.heading("World data");
     ui.label(
         RichText::new(
             "The pool of world recipes the generator draws from — one row per \
              possible combination, weighted by how often it appears.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
 
@@ -127,12 +128,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     let validation = validate(state.data_catalogs.worlds.as_ref().unwrap());
     match &validation {
         Ok(()) => {
-            ui.colored_label(palette::success(), "✓ valid world data");
+            ui.colored_label(palette::success(), "✔ valid world data");
         }
         Err(msg) => {
             ui.colored_label(
                 palette::danger(),
-                RichText::new(format!("✗ {msg}")).monospace(),
+                RichText::new(format!("✖ {msg}")).monospace(),
             );
         }
     }
@@ -160,11 +161,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     );
 
     if any_change {
-        state.dirty = true;
-        state.dirty_files.insert(rel.clone());
+        state.note_catalog_edit();
+        state.mark_file_dirty(&rel);
     }
-    // §FRIENDLY_PANEL_PASS transform #7: a worlds.toml row delete bypasses the undo
-    // bus — confirm before dropping a recipe (the in-grid 🗑 only requests it).
+    // §FRIENDLY_PANEL_PASS transform #7: confirm before dropping a recipe (the
+    // in-grid 🗑 only requests it).
     if let Some(idx) = delete_request {
         state.feedback.modal = Some(ModalKind::ConfirmDestructive {
             title: "Delete world recipe?".into(),
@@ -287,7 +288,8 @@ fn edit_rows(
                             .add(
                                 egui::DragValue::new(&mut weight)
                                     .speed(0.1)
-                                    .range(0.0..=1e6),
+                                    .range(0.0..=1e6)
+                                    .clamp_existing_to_range(false),
                             )
                             .changed()
                         {
@@ -296,14 +298,14 @@ fn edit_rows(
                         }
 
                         if ui
-                            .small_button("＋")
+                            .small_button("➕")
                             .on_hover_text("Insert a new blank row above this one")
                             .clicked()
                         {
                             insert_above = Some(idx);
                         }
                         if ui
-                            .small_button("✕")
+                            .small_button("✖")
                             .on_hover_text("Delete this row")
                             .clicked()
                         {
@@ -322,6 +324,7 @@ fn edit_rows(
                 cfg.generation.push(GenerationRow::default());
                 *any_change = true;
             }
+            ui_kit::follow_focus(ui);
         });
 
     if let Some(idx) = insert_above {
@@ -335,7 +338,7 @@ fn edit_rows(
 
 /// §FRIENDLY_PANEL_PASS transform #7: delete the worlds.toml generation row at
 /// `idx` (confirmed payload of [`ModalKind::ConfirmDestructive`]) and reproduce the
-/// panel's dirty bookkeeping. The worlds catalogue bypasses the undo bus.
+/// panel's dirty bookkeeping.
 pub(crate) fn delete_gen_row(state: &mut BuilderState, idx: usize) {
     // Audit finding #8: dispatched from the confirm modal (out of any catalog
     // session), so commit immediately via `edit_catalogs` for one undoable
@@ -403,29 +406,21 @@ fn validate(cfg: &WorldsConfig) -> Result<(), String> {
 }
 
 /// §PF5 / §PF6: write just the worlds catalog to disk atomically and clear its
-/// dirty flag. Keeps any open §PF2 raw-editor tab for the same file in sync.
+/// dirty flag. Keeps any open §PF2 raw-editor tab for the same file in sync,
+/// unless it has unsaved lines.
 fn save(state: &mut BuilderState, rel: &str) -> Result<(), String> {
     let root = state
         .project_path
         .clone()
         .ok_or_else(|| "no project open".to_string())?;
-    let text = state
-        .data_catalogs
-        .worlds
-        .as_ref()
-        .ok_or_else(|| "no worlds catalog".to_string())?
-        .to_toml_string()
+    project_io::refuse_unseen_changes(state, &root).map_err(|e| e.to_string())?;
+    let worlds = state.data_catalogs.worlds.as_ref();
+    let worlds = worlds.ok_or_else(|| "no worlds catalog".to_string())?;
+    project_io::save_worlds(&root, rel, worlds, &mut Default::default())
         .map_err(|e| e.to_string())?;
-    let abs = root.join(rel);
-    project_io::atomic_write(&abs, text.as_bytes()).map_err(|e| e.to_string())?;
     state.dirty_files.remove(rel);
-    // Mirror the bytes into a raw-editor tab if one is open for this file.
-    if let Some(buf) = state.toml_editor.open.get_mut(rel) {
-        buf.buffer = text.clone();
-        buf.mark_saved();
-        buf.revalidate();
-    }
-    project_io::refresh_watcher_baseline(state);
+    project_io::refresh_open_texts(state);
+    project_io::refresh_watcher_baseline(state, rel);
     Ok(())
 }
 
@@ -436,6 +431,39 @@ mod tests {
     #[test]
     fn validate_round_trips_default_config() {
         assert!(validate(&WorldsConfig::default()).is_ok());
+    }
+
+    #[test]
+    fn a_save_keeps_the_comments_and_the_unsaved_lines_of_an_open_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+        let mut state = BuilderState::new_blank("t", "T", "s", 4, 4);
+        state.data_catalogs.worlds = Some(WorldsConfig::default());
+        project_io::save_project_as(&mut state, root).unwrap();
+        let rel = worlds_rel(&state);
+        let text = format!(
+            "# by hand\n{}",
+            std::fs::read_to_string(root.join(&rel)).unwrap()
+        );
+        std::fs::write(root.join(&rel), &text).unwrap();
+        let mut open = crate::builder::state::OpenTomlBuffer::new(text.clone());
+        open.buffer.push_str("# mine");
+        state.toml_editor.open.insert(rel.clone(), open);
+
+        save(&mut state, &rel).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(&rel)).unwrap(), text);
+        assert!(state.toml_editor.open[&rel].buffer.ends_with("# mine"));
+        assert!(state.has_unsaved_changes());
+
+        // What another program has saved in the meantime is not overwritten.
+        let theirs = "[features]\nglobal = [\"Theirs\"]\n";
+        std::fs::write(root.join(&rel), theirs).unwrap();
+        let file = std::fs::File::options().append(true).open(root.join(&rel));
+        // The clock of the files is too coarse for a test.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(9);
+        file.unwrap().set_modified(later).unwrap();
+        assert!(save(&mut state, &rel).is_err());
+        assert_eq!(std::fs::read_to_string(root.join(&rel)).unwrap(), theirs);
     }
 
     #[test]

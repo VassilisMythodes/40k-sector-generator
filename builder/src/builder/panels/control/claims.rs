@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::{FactionId, WorldId};
 use sectorforge::sector_model::{ClaimType, FactionClaim};
@@ -12,7 +12,7 @@ use sectorforge::sector_model::{ClaimType, FactionClaim};
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit;
 
-use crate::builder::panels::presence_widgets::claim_chip_colours;
+use crate::builder::panels::presence_widgets::{claim_chip_colours, NO_FACTIONS};
 use crate::builder::state::{EntityRef, ModalKind};
 use crate::builder::BuilderState;
 
@@ -100,9 +100,13 @@ pub(super) fn show_world_list(ui: &mut Ui, state: &mut BuilderState) {
                         return;
                     }
                     for (si, wi) in rows {
-                        show_world_row(ui, state, si, wi, &factions);
-                        ui.add_space(2.0);
+                        let id = state.sector.systems[si].worlds[wi].id.clone();
+                        ui_kit::list_entry(ui, id, |ui| {
+                            show_world_row(ui, state, si, wi, &factions);
+                            ui.add_space(2.0);
+                        });
                     }
+                    ui_kit::follow_focus(ui);
                 });
         },
     );
@@ -129,7 +133,7 @@ fn show_world_row(
     };
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(name).strong());
             if contested {
                 ui.label(
@@ -140,7 +144,7 @@ fn show_world_row(
             }
             ui.label(
                 RichText::new(format!("{} claim(s)", claims_snapshot.len()))
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             if ui
                 .small_button("🌐 Open world")
@@ -155,7 +159,7 @@ fn show_world_row(
         });
 
         let mut remove: Option<usize> = None;
-        ui.horizontal_wrapped(|ui| {
+        ui.vertical(|ui| {
             for (i, c) in claims_snapshot.iter().enumerate() {
                 let (bg, fg) = claim_chip_colours(c.claim_type);
                 egui::Frame::none()
@@ -218,10 +222,7 @@ fn show_add_claim_row(
     factions: &[(FactionId, String)],
 ) {
     if factions.is_empty() {
-        ui_kit::placeholder(
-            ui,
-            "No factions in this sector yet. Add some in the FACTIONS tab to record claims.",
-        );
+        ui_kit::placeholder(ui, NO_FACTIONS);
         return;
     }
     let row_id = egui::Id::new(("cl_add_claim", wid.as_str()));
@@ -236,16 +237,20 @@ fn show_add_claim_row(
         claim_type: ClaimType::LegalSovereignty,
         strength: 50,
     };
-    let mut buf: AddBuf = ui.data_mut(|d| d.get_temp::<AddBuf>(row_id).unwrap_or(default));
+    let mut buf: AddBuf = ui
+        .data(|d| d.get_temp::<AddBuf>(row_id))
+        .filter(|b| factions.iter().any(|(id, _)| *id == b.faction))
+        .unwrap_or(default);
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Add claim:");
         let label = factions
             .iter()
             .find(|(fid, _)| fid == &buf.faction)
             .map(|(_, n)| n.clone())
             .unwrap_or_else(|| "(none)".into());
-        ui_kit::combo(("cl_add_fac", wid.as_str()), label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(("cl_add_fac", wid.as_str()), label);
+        list.truncate().show_ui(ui, |ui| {
             for (fid, n) in factions {
                 if ui
                     .selectable_label(&buf.faction == fid, n)
@@ -256,6 +261,8 @@ fn show_add_claim_row(
                 }
             }
         });
+        // A list does not go to the next line by itself.
+        ui.end_row();
         ui_kit::combo(("cl_add_kind", wid.as_str()), claim_label(buf.claim_type)).show_ui(
             ui,
             |ui| {

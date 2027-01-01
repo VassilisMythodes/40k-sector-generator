@@ -88,7 +88,7 @@ pub mod undo;
 #[cfg(test)]
 mod tests;
 
-pub use iterative_gen::{GenStep, IterativeGenSession, IterativeJobResult};
+pub use iterative_gen::{GenStep, IterativeGenSession, IterativeJobResult, PrefixJob};
 pub use nav::EntityRef;
 pub(crate) use panel_state::{
     BriefingPanelState, ConflictPanelState, DragPendingState, EconomyPanelState, FeedbackState,
@@ -168,6 +168,9 @@ pub struct BuilderState {
     /// Position of the cursor inside `command_log`. Used for redo: commands
     /// past `cursor` are redo candidates; commands before are undoable.
     pub(crate) command_cursor: usize,
+    /// While a mouse button is held or a field has the cursor: the undo step that this
+    /// drag or visit has made, or `usize::MAX` before the first one.
+    pub(crate) drag_step: Option<usize>,
     pub(crate) snapshots: Vec<Snapshot>,
     /// §U2: bounded ring-buffer cap for `command_log`. When the log exceeds
     /// this size after a new mutation, the oldest commands are dropped and
@@ -195,14 +198,14 @@ pub struct BuilderState {
     /// used to throttle blocking `fs::write` to at most once per
     /// [`Self::AUTO_SAVE_MIN_INTERVAL`]. `None` until the first write.
     /// Transient view state.
-    pub(crate) last_auto_save: Option<std::time::Instant>,
+    pub(crate) last_auto_save: Option<web_time::Instant>,
     /// Audit finding #22/#30: while set, [`BuilderState::trigger_auto_save`]
     /// only marks a write pending and never writes immediately, even when the
-    /// debounce interval has elapsed. `undo`/`redo` set it across their
-    /// derived-state re-establishment so the several internal `recompute_*`
-    /// writes collapse into a single trailing write of the fully self-consistent
-    /// sector, never persisting a half-recomputed intermediate. Transient view
-    /// state.
+    /// debounce interval has elapsed. [`BuilderState::refresh_for_save`] sets it
+    /// across its derived-state re-establishment so the several internal
+    /// `recompute_*` writes collapse into a single trailing write of the fully
+    /// self-consistent sector, never persisting a half-recomputed intermediate.
+    /// Transient view state.
     pub(crate) suspend_auto_save_writes: bool,
     /// Status-bar / modal feedback channel grouped on [`FeedbackState`]: the
     /// last error of each kind, the active modal, the last menu action trail,
@@ -263,23 +266,23 @@ pub struct BuilderState {
     /// §R6: explicit hidden-route builder controls grouped on
     /// [`HiddenRoutesState`].
     pub(crate) hidden_routes: HiddenRoutesState,
-    /// §C3: per-(world, faction) dominance lock. When the pair is present the
+    /// §C3: per-(world, faction, sub-faction) dominance lock. When it is present the
     /// CONTROL panel leaves `WorldFactionPresence::dominance` alone; otherwise
-    /// it is recomputed from the presence's local-control score every time the
-    /// panel is rendered.
-    pub(crate) dominance_locked: BTreeSet<(WorldId, FactionId)>,
+    /// it is recomputed from the presence's local-control score when the user
+    /// changes that.
+    pub(crate) dominance_locked: BTreeSet<(WorldId, FactionId, Option<FactionId>)>,
     /// §C5: per-system `primary_factions` override lock. When the system is in
-    /// the set the CONTROL panel preserves whatever is in
-    /// `GeneratedSystem::primary_factions`; otherwise it auto-derives the
-    /// top-3 from `derive_system_control`.
+    /// the set [`Self::edit_world`] preserves whatever is in
+    /// `GeneratedSystem::primary_factions`; otherwise it takes over the top-3
+    /// from `derive_system_control` when an edit changes them.
     pub(crate) primary_factions_locked: BTreeSet<SystemId>,
     /// §REG3: scratch state for the "Grow seeded region" form on the REGIONS
     /// tab. Grouped on [`RegionGrowState`].
     pub(crate) region_grow: RegionGrowState,
     /// §SUB2: live `target_systems_per_subsector` for the recluster button.
     /// Defaults to [`sectorforge::subsectors::DEFAULT_TARGET_SYSTEMS_PER_SUBSECTOR`].
-    /// Folded into the [`MapViewCache`] digest so changes invalidate the cache
-    /// and the renderer rebuilds with the new clustering.
+    /// Feeds the [`MapViewCache`], like the two override tables below: whoever
+    /// changes one of them clears that cache.
     pub(crate) subsector_target_systems: u32,
     /// §SUB3: per-system manual reassignment table. After the lib runs
     /// `build_subsectors`, the panel reapplies these overrides so manual moves
@@ -323,11 +326,6 @@ pub struct BuilderState {
     /// `BuilderCommand::EditCatalog` when the burst settles. `None` between
     /// bursts. Transient — never serialized.
     pub(crate) catalog_session_baseline: Option<Box<super::data_catalogs::CatalogSnapshot>>,
-    /// Audit finding #8 — set by [`Self::note_catalog_edit`] each frame a
-    /// catalog widget reported a change, and read+reset at the top of the next
-    /// catalog-panel frame so a burst is committed only once it has *settled*
-    /// (a frame with a live baseline but no edit). Transient.
-    pub(crate) catalog_edited_this_frame: bool,
     /// Audit finding #8 — true while a `catalog_session_baseline` holds an
     /// uncommitted diff. Lets [`Self::flush_catalog_session`] decide whether a
     /// settle / tab-switch needs to push an `EditCatalog`. Transient.
@@ -352,8 +350,8 @@ pub struct BuilderState {
     pub(crate) archetype_flags: super::command::ArchetypeApplyFlags,
     /// §CF2: per-system "override aggregate" toggle. When the system id is in
     /// the set the SYSTEM-level conflict editor pins
-    /// `GeneratedSystem::conflict` to whatever the panel saved; otherwise the
-    /// section re-derives via `conflict::derive_system_conflict` each frame.
+    /// `GeneratedSystem::conflict` to whatever the panel saved; otherwise it
+    /// follows the worlds in [`Self::edit_world`].
     /// Never serialised — purely an editor mode flag.
     pub(crate) system_conflict_override: BTreeSet<SystemId>,
     /// §CF4 / §CF5: CONFLICT-section runtime (ticks-to-advance scratch + tick
@@ -481,6 +479,7 @@ impl BuilderState {
             index,
             command_log: Vec::new(),
             command_cursor: 0,
+            drag_step: None,
             snapshots: Vec::new(),
             command_log_capacity: DEFAULT_COMMAND_LOG_CAPACITY,
             pinned_systems: BTreeSet::new(),
@@ -523,7 +522,6 @@ impl BuilderState {
             system_supply_overrides: BTreeMap::new(),
             system_priority_overrides: BTreeMap::new(),
             catalog_session_baseline: None,
-            catalog_edited_this_frame: false,
             catalog_edit_uncommitted: false,
             system_bitmap_preview: None,
             economy_panel: EconomyPanelState::default(),

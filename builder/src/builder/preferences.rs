@@ -4,15 +4,19 @@
 //! tolerant — a missing or unparseable file collapses to defaults rather
 //! than erroring, so a fresh user install never blocks on this.
 
-use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use camino::Utf8PathBuf;
+use sectorforge::fs;
 use serde::{Deserialize, Serialize};
 
 const MAX_RECENT: usize = 10;
 const REL_DIR: &str = ".config/sectorforge";
 const FILE_NAME: &str = "preferences.toml";
+
+/// Set by a run that must leave the user's own list alone.
+pub static OFF: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Preferences {
@@ -21,12 +25,17 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    /// Resolve the default preferences path under the user's HOME. Returns
-    /// `None` on platforms where `HOME` is not set (the GUI just keeps its
-    /// in-memory defaults in that case).
+    /// Resolve the default preferences path under the user's home folder.
+    /// Returns `None` where there is none (the GUI just keeps its in-memory
+    /// defaults in that case), when [`OFF`] is set, and in unit tests, which
+    /// must leave the user's own list alone.
     pub fn default_path() -> Option<Utf8PathBuf> {
-        let home_os = std::env::var_os("HOME")?;
-        let home = Utf8PathBuf::from_path_buf(home_os.into()).ok()?;
+        if cfg!(test) || OFF.load(Ordering::Relaxed) {
+            return None;
+        }
+        // A web page has no home folder, but it does keep its files.
+        let web = cfg!(target_arch = "wasm32").then(|| "/".into());
+        let home = Utf8PathBuf::from_path_buf(web.or_else(std::env::home_dir)?).ok()?;
         Some(home.join(REL_DIR).join(FILE_NAME))
     }
 

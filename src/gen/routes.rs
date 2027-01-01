@@ -118,6 +118,10 @@ pub fn ensure_connected_routes(
     let mut candidates = Vec::new();
     for i in 0..n {
         for j in (i + 1)..n {
+            // A large network has millions of pairs, and nearly all are connected already.
+            if find_root(&mut parent, i) == find_root(&mut parent, j) {
+                continue;
+            }
             let a = &systems[i];
             let b = &systems[j];
             let dist = hex_distance(a.coord, b.coord);

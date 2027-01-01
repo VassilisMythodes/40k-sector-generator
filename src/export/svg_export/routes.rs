@@ -4,6 +4,7 @@
 use image::Rgba;
 
 use crate::export::render_core::canvas::Canvas;
+use crate::export::render_core::geom::length;
 use crate::export::render_core::routes::top_route_control;
 pub(super) use crate::export::render_core::routes::ControlKind;
 use crate::sector_model::RoutePattern;
@@ -106,7 +107,7 @@ fn draw_route_control_glyph(
         ControlKind::Interdiction => {
             let dx = b.0 - a.0;
             let dy = b.1 - a.1;
-            let len = dx.hypot(dy).max(1.0);
+            let len = length(dx, dy).max(1.0);
             let px = -dy / len;
             let py = dx / len;
             let half = size;

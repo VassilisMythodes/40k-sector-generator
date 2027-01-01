@@ -1,9 +1,8 @@
 //! Invariants panel (§V2). Renders the post-generation
 //! [`sectorforge::InvariantReport`] as a tree grouped by entity stratum
 //! (systems / worlds / routes / factions / regions / manifest / other).
-//! Each leaf is a button that focuses the offending entity by writing into
-//! the [`crate::builder::BuilderState`] selection mailbox so the inspector
-//! tabs can jump to it.
+//! Each leaf is a button that selects the offending entity, and the detail has
+//! a button that opens it in its tab.
 //!
 //! §COLUMNS — master-detail: the stratum-grouped violation list lives in a
 //! persistent left rail (`SidePanel::left("invariants_list")`, keeping the
@@ -20,15 +19,15 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Color32, RichText};
+use egui::RichText;
 
-use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::invariants::{InvariantReport, InvariantViolation};
 use sectorforge_gui_core::{
     card, palette,
     ui_kit::{self, labeled},
 };
 
+use crate::builder::state::EntityRef;
 use crate::builder::BuilderState;
 
 /// Humanize a stratum key for display. The raw key stays the section id-salt so
@@ -61,15 +60,14 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Invariants");
     ui.label(
         RichText::new("Automatic structural checks on the generated sector — anything broken shows up here, with a one-click jump to the culprit.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.separator();
 
     let Some(report) = state.invariant_report.clone() else {
-        ui_kit::placeholder(
-            ui,
-            "No checks have run yet. Generate the sector, then re-run the checks.",
-        );
+        ui_kit::placeholder(ui, "No checks have run yet.");
+        ui.add_space(8.0);
+        run_checks_button(ui, state, "🔄  Run checks");
         return;
     };
 
@@ -115,11 +113,11 @@ fn set_selected_key(ui: &egui::Ui, key: String) {
 fn render_summary(ui: &mut egui::Ui, report: &InvariantReport) {
     ui.horizontal(|ui| {
         if report.ok {
-            ui.colored_label(palette::success(), "✓ Sector is sound");
+            ui.colored_label(palette::success(), "✔ Sector is sound");
         } else {
             ui.colored_label(
                 palette::danger(),
-                format!("✗ {} problem(s) found", report.violations.len()),
+                format!("✖ {} problem(s) found", report.violations.len()),
             );
         }
     });
@@ -155,6 +153,7 @@ fn show_violation_list(ui: &mut egui::Ui, state: &mut BuilderState, report: &Inv
                     },
                 );
             }
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -174,29 +173,33 @@ fn violation_row(
     let (resp, _) = card::selectable_plate(ui, ("inv_row", &key, idx), is_selected, |ui| {
         ui.label(RichText::new("●").color(palette::danger()));
         // Lead with the human-readable message; selecting a row pins the
-        // violation into the right detail pane and also focuses the offending
-        // entity via the selection mailbox (existing jump).
+        // violation into the right detail pane and also selects the offending
+        // entity for the other tabs.
         ui.label(RichText::new(&vio.message))
             .on_hover_text(format!("check: {}", vio.code));
     });
     if resp.clicked() {
         set_selected_key(ui, key.clone());
-        jump_to(state, vio);
+        if let Some(entity) = vio.path.as_deref().and_then(entity_of) {
+            state.select(&entity);
+        }
     }
 }
 
 // ── violation detail + catalogue (right pane) ───────────────────────────────
 
+fn run_checks_button(ui: &mut egui::Ui, state: &mut BuilderState, label: &str) {
+    if ui
+        .button(label)
+        .on_hover_text("Run every structural check against the current sector")
+        .clicked()
+    {
+        state.invariant_report = Some(sectorforge::invariants::check_sector(&state.sector));
+    }
+}
+
 fn show_violation_detail(ui: &mut egui::Ui, state: &mut BuilderState, report: &InvariantReport) {
-    ui.horizontal(|ui| {
-        if ui
-            .button("🔄  Re-run checks")
-            .on_hover_text("Re-run every structural check against the current sector")
-            .clicked()
-        {
-            state.invariant_report = Some(sectorforge::invariants::check_sector(&state.sector));
-        }
-    });
+    run_checks_button(ui, state, "🔄  Re-run checks");
     ui.separator();
 
     let selected = selected_key(ui);
@@ -223,6 +226,7 @@ fn show_violation_detail(ui: &mut egui::Ui, state: &mut BuilderState, report: &I
 
             ui.separator();
             render_catalogue(ui);
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -256,15 +260,14 @@ fn render_detail_card(ui: &mut egui::Ui, state: &mut BuilderState, vio: &Invaria
                     },
                 );
 
-                // Focus deep-link: jump the relevant inspector tab to the entity.
-                if focusable(path) {
+                if let Some(entity) = entity_of(path) {
                     ui.add_space(8.0);
                     if ui
                         .button("▸  Jump to entity")
-                        .on_hover_text("Select this entity in the relevant inspector tab")
+                        .on_hover_text("Open this entity in its tab")
                         .clicked()
                     {
-                        jump_to(state, vio);
+                        state.focus_entity(entity);
                     }
                 }
             }
@@ -272,39 +275,19 @@ fn render_detail_card(ui: &mut egui::Ui, state: &mut BuilderState, vio: &Invaria
     });
 }
 
-/// Whether a violation `path` resolves to an entity the §V2 jump can focus.
-fn focusable(path: &str) -> bool {
-    parse_system_world(path).is_some()
-        || parse_path(path, "systems.").is_some()
-        || parse_path(path, "routes.").is_some()
-        || parse_path(path, "factions.").is_some()
-        || parse_path(path, "regions.").is_some()
-}
-
-fn jump_to(state: &mut BuilderState, vio: &InvariantViolation) {
-    let Some(path) = vio.path.as_deref() else {
-        return;
-    };
+/// The entity that a violation `path` names.
+fn entity_of(path: &str) -> Option<EntityRef> {
     if let Some((system, world)) = parse_system_world(path) {
-        state.selection.system_id = Some(SystemId::new(system.as_str()));
-        state.selection.world_id = Some(WorldId::new(world.as_str()));
-        return;
+        return Some(EntityRef::World {
+            system: system.into(),
+            world: world.into(),
+        });
     }
-    if let Some(system) = parse_path(path, "systems.") {
-        state.selection.system_id = Some(SystemId::new(system.as_str()));
-        return;
-    }
-    if let Some(route) = parse_path(path, "routes.") {
-        state.selection.route_id = Some(RouteId::new(route.as_str()));
-        return;
-    }
-    if let Some(faction) = parse_path(path, "factions.") {
-        state.selection.faction_id = Some(FactionId::new(faction.as_str()));
-        return;
-    }
-    if let Some(region) = parse_path(path, "regions.") {
-        state.selection.region_id = Some(region);
-    }
+    let id = |prefix| parse_path(path, prefix);
+    (id("systems.").map(|id| EntityRef::System(id.into())))
+        .or_else(|| id("routes.").map(|id| EntityRef::Route(id.into())))
+        .or_else(|| id("factions.").map(|id| EntityRef::Faction(id.into())))
+        .or_else(|| id("regions.").map(EntityRef::Region))
 }
 
 /// Extract `systems.<sys>.worlds.<world>` if `path` matches.
@@ -383,7 +366,7 @@ fn render_catalogue(ui: &mut egui::Ui) {
                     .color(palette::chrome_text_dim()),
             );
             for (code, desc) in INVARIANT_CODES {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.monospace(*code);
                     ui.colored_label(palette::chrome_text_dim(), *desc);
                 });
@@ -442,12 +425,13 @@ mod tests {
     }
 
     #[test]
-    fn focusable_matches_known_strata() {
-        assert!(focusable("systems.sys-0001"));
-        assert!(focusable("systems.sys-0001.worlds.sys-0001-w01"));
-        assert!(focusable("routes.route-a-b"));
-        assert!(focusable("factions.imperial"));
-        assert!(focusable("regions.reg-1"));
-        assert!(!focusable("manifest.checksum"));
+    fn entity_of_matches_known_strata() {
+        let tab = |path| entity_of(path).map(|e| e.target_tab().label());
+        assert_eq!(tab("systems.sys-0001"), Some("SYSTEM"));
+        assert_eq!(tab("systems.sys-0001.worlds.sys-0001-w01"), Some("WORLD"));
+        assert_eq!(tab("routes.route-a-b"), Some("ROUTES"));
+        assert_eq!(tab("factions.imperial"), Some("FACTIONS"));
+        assert_eq!(tab("regions.reg-1"), Some("REGIONS"));
+        assert_eq!(tab("manifest.checksum"), None);
     }
 }

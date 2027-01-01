@@ -6,8 +6,7 @@
 //! job, a revision counter that discards stale results, and a per-frame
 //! [`SearchState::pump`]. The enumeration itself runs in
 //! [`sectorforge::search::run_search_with_progress`] (rayon), so this module
-//! only owns the result channel + the shared progress cell the worker writes
-//! and the panel reads.
+//! only owns the result channel.
 //!
 //! Cancellation note: `sectorforge::search` has no early-out hook, so
 //! [`SearchState::cancel`] only *detaches* the in-flight job — the worker runs
@@ -15,16 +14,20 @@
 //! mismatch.
 
 use std::sync::mpsc::TryRecvError;
-use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
 
 use sectorforge::input::ProjectInput;
 use sectorforge::search::{
     run_search_with_progress, Constraint, RegionKindName, SearchOutcome, SearchProgress,
     StanceName, SystemStateName, WishesFile,
 };
-use sectorforge_gui_core::jobs::{spawn_job, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
+
+use super::preview::PreviewJobResult;
 
 /// Result the search worker posts back over the channel.
+#[derive(Serialize, Deserialize)]
 pub enum SearchJobResult {
     Done(Box<SearchOutcome>),
     Failed(String),
@@ -32,8 +35,43 @@ pub enum SearchJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for SearchJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!("search panicked: {message}")))
+        Some(Self::Failed(stopped("The search", &message)))
     }
+}
+
+/// Tries seeds for `input` until one satisfies `wishes`.
+#[derive(Serialize, Deserialize)]
+pub struct SearchJob {
+    pub input: ProjectInput,
+    pub wishes: WishesFile,
+}
+
+impl Job for SearchJob {
+    const NAME: &'static str = "builder-search";
+    type Output = SearchJobResult;
+
+    fn run(self, job_ctx: &JobContext) -> SearchJobResult {
+        let result = run_search_with_progress(&self.input, &self.wishes, |p| {
+            job_ctx.set_progress(p.tried as f32 / p.budget.max(1) as f32);
+            job_ctx.set_status(progress_label(p));
+        });
+        match result {
+            Ok(outcome) => SearchJobResult::Done(Box::new(outcome)),
+            Err(err) => SearchJobResult::Failed(format!("search failed: {err}")),
+        }
+    }
+}
+
+/// §SR2: the line under the progress bar.
+#[must_use]
+pub fn progress_label(p: SearchProgress) -> String {
+    let best = p
+        .best_miss
+        .map_or_else(|| "—".to_string(), |miss| format!("{miss:.3}"));
+    format!(
+        "tried {}/{} · passed {} · best near-miss {best}",
+        p.tried, p.budget, p.passed
+    )
 }
 
 /// Per-frame SEARCH state owned by [`crate::builder::BuilderState`].
@@ -45,8 +83,12 @@ pub struct SearchState {
     pub outcome: Option<SearchOutcome>,
     /// In-flight job. `Some` between dispatch and result drain.
     pub job: Option<JobHandle<SearchJobResult>>,
-    /// §SR2 live progress snapshot, written by the worker, read by the panel.
-    pub progress: Arc<Mutex<Option<SearchProgress>>>,
+    /// §SR3 the sector of a found seed being generated, see
+    /// [`BuilderState::start_search_seed`](crate::builder::BuilderState::start_search_seed).
+    pub applying: Option<JobHandle<PreviewJobResult>>,
+    /// Whether this sector may take the place of the one on the map: the user agreed,
+    /// or that one is a found seed too, and nothing was changed on it.
+    pub may_replace: bool,
     /// Human-readable error from the most recent failed run.
     pub error: Option<String>,
     /// Bumped on every dispatch / cancel; stale worker results are dropped.
@@ -61,9 +103,8 @@ impl SearchState {
         self.job.is_some()
     }
 
-    /// §SR2 dispatch. Cancels any prior job, clears the previous outcome,
-    /// resets progress, then spawns the rayon search on a worker thread,
-    /// forwarding every [`SearchProgress`] snapshot into [`Self::progress`].
+    /// §SR2 dispatch. Cancels any prior job, clears the previous outcome, then
+    /// runs the rayon search ([`SearchJob`]) off-thread.
     pub fn spawn(&mut self, ctx: &egui::Context, input: ProjectInput, wishes: WishesFile) {
         self.revision = self.revision.wrapping_add(1);
         self.error = None;
@@ -71,30 +112,12 @@ impl SearchState {
         if let Some(job) = self.job.take() {
             job.cancel();
         }
-        *self.progress.lock().unwrap() = None;
-
-        let revision = self.revision;
-        let progress_cell = Arc::clone(&self.progress);
-        self.job = Some(spawn_job(
-            "builder-search",
-            revision,
+        self.job = Some(start_job(
+            SearchJob::NAME,
+            self.revision,
             "Searching seeds…",
-            ctx.clone(),
-            move |job_ctx| {
-                let result = run_search_with_progress(&input, &wishes, |p| {
-                    *progress_cell.lock().unwrap() = Some(p);
-                    let frac = if p.budget == 0 {
-                        0.0
-                    } else {
-                        p.tried as f32 / p.budget as f32
-                    };
-                    job_ctx.set_progress(frac);
-                });
-                match result {
-                    Ok(outcome) => SearchJobResult::Done(Box::new(outcome)),
-                    Err(err) => SearchJobResult::Failed(format!("search failed: {err}")),
-                }
-            },
+            ctx,
+            SearchJob { input, wishes },
         ));
     }
 
@@ -104,7 +127,6 @@ impl SearchState {
             job.cancel();
         }
         self.revision = self.revision.wrapping_add(1);
-        *self.progress.lock().unwrap() = None;
     }
 
     /// Per-frame drain. Returns `true` when a fresh, current-revision result
@@ -117,7 +139,7 @@ impl SearchState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    SearchJobResult::Failed("search worker disconnected".to_string()),
+                    SearchJobResult::Failed(stopped("The search", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             });
@@ -136,15 +158,9 @@ impl SearchState {
                     self.error = Some(message);
                 }
             }
-            *self.progress.lock().unwrap() = None;
             return true;
         }
         false
-    }
-
-    /// Read the latest progress snapshot (cloned out of the shared cell).
-    pub fn progress_snapshot(&self) -> Option<SearchProgress> {
-        *self.progress.lock().unwrap()
     }
 }
 

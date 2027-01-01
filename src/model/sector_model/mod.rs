@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::ids::{FactionId, RouteId, SystemId, WorldId};
+use crate::validation::MAX_SECTOR_DIM;
 use crate::worlds::{
     Atmosphere, Biosphere, Government, NotableFeature, Population, StarColour, TechLevel,
     Temperature, WorldType,
@@ -44,7 +45,9 @@ pub struct GeneratedSector {
     pub seed: Arc<str>,
     pub generator_name: Arc<str>,
     pub generator_version: Arc<str>,
+    #[serde(deserialize_with = "side_length")]
     pub width: u32,
+    #[serde(deserialize_with = "side_length")]
     pub height: u32,
     pub systems: Vec<GeneratedSystem>,
     pub routes: Vec<GeneratedRoute>,
@@ -78,6 +81,29 @@ pub struct GeneratedSector {
     /// §15.2: Mapping of old IDs to new IDs (tombstone table for "compat" mode).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub id_history: BTreeMap<String, String>,
+}
+
+/// Refuses the size in a damaged file, because the programs go through every hex of the map.
+fn side_length<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
+    let side = u32::deserialize(input)?;
+    if side > MAX_SECTOR_DIM {
+        let message = format!("a sector side of {side} exceeds the maximum of {MAX_SECTOR_DIM}");
+        return Err(serde::de::Error::custom(message));
+    }
+    Ok(side)
+}
+
+/// Refuses a place far outside every map, because an export draws the whole way there.
+fn place_near_map<'de, D: serde::Deserializer<'de>>(input: D) -> Result<HexCoord, D::Error> {
+    const FARTHEST: u32 = 100_000;
+    let place @ HexCoord { q, r } = HexCoord::deserialize(input)?;
+    if q.unsigned_abs().max(r.unsigned_abs()) > FARTHEST {
+        let message = format!(
+            "a system at ({q}, {r}) is too far away; a coordinate can be at most {FARTHEST}"
+        );
+        return Err(serde::de::Error::custom(message));
+    }
+    Ok(place)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -152,6 +178,7 @@ pub struct GeneratedSystem {
     pub id: SystemId,
     pub index: usize,
     pub name: Arc<str>,
+    #[serde(deserialize_with = "place_near_map")]
     pub coord: HexCoord,
     #[serde(default)]
     pub kind: SystemKind,
@@ -482,25 +509,26 @@ impl GeneratedWorld {
     /// index within that system. Default `orbit` is `1`.
     #[must_use]
     pub fn new(id: WorldId, index: usize, name: &str) -> Self {
+        let world = WorldDto {
+            star_colour: StarColour::Yellow,
+            world_type: WorldType::DeadWorld,
+            atmosphere: Atmosphere::Airless,
+            temperature: Temperature::Temperate,
+            biosphere: Biosphere::Nonexistent,
+            population: Population::Uninhabited,
+            tech_level: TechLevel::Standard,
+            government: Government::None,
+            notable_features: Vec::new(),
+        };
         Self {
             id,
             index,
             name: name.into(),
             orbit: 1,
             source_row_index: 0,
-            world: WorldDto {
-                star_colour: StarColour::Yellow,
-                world_type: WorldType::DeadWorld,
-                atmosphere: Atmosphere::Airless,
-                temperature: Temperature::Temperate,
-                biosphere: Biosphere::Nonexistent,
-                population: Population::Uninhabited,
-                tech_level: TechLevel::Standard,
-                government: Government::None,
-                notable_features: Vec::new(),
-            },
+            tags: crate::generation::tags_for_world(&world),
+            world,
             factions: Vec::new(),
-            tags: Vec::new(),
             notes: Vec::new(),
             claims: Vec::new(),
             control: WorldControlSummary::default(),
@@ -1358,6 +1386,32 @@ mod tests {
             conflict: Default::default(),
             intel: Default::default(),
             archetype: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_file_with_an_impossible_size_is_refused() {
+        let read = |side| {
+            let sector = GeneratedSector::empty("a", "a", "a", side, side);
+            serde_json::from_str::<GeneratedSector>(&serde_json::to_string(&sector).unwrap())
+        };
+        assert!(read(MAX_SECTOR_DIM).is_ok());
+        assert!(read(MAX_SECTOR_DIM + 1).is_err());
+    }
+
+    #[test]
+    fn a_place_far_outside_the_map_is_refused() {
+        let read = |q| {
+            let mut sector = GeneratedSector::empty("a", "a", "a", 4, 4);
+            let coord = HexCoord { q, r: 0 };
+            let system = GeneratedSystem::new_at(SystemId::new("sys-0001"), 1, coord, "A");
+            sector.systems.push(system);
+            serde_json::from_str::<GeneratedSector>(&serde_json::to_string(&sector).unwrap())
+        };
+        // A place beside the map opens, so that it can be seen and repaired.
+        assert!(read(-100_000).is_ok());
+        for q in [100_001, i32::MAX, i32::MIN] {
+            assert!(read(q).is_err());
         }
     }
 

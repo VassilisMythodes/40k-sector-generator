@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Sectorforge Builder</title>
+<link rel="icon" href="dist/icon.png">
+<link rel="stylesheet" href="style.css">
+<body class="program">
+<header>
+  <nav><a href="./">Generator</a> <h1>Builder</h1> <a href="viewer.html">Viewer</a></nav>
+  <button type="button" id="open-files" disabled>Files</button>
+  <output id="note">Loading the builder…</output>
+  <small>Unofficial fan project, not affiliated with or endorsed by Games Workshop. <a href="dist/licences.txt">Licences</a></small>
+</header>
+<main><canvas aria-label="The builder. Screen readers cannot read it. The Generator page has the same reports as text."></canvas></main>
+<noscript>This page needs JavaScript.</noscript>
+<script type="module">
+  // Browsers keep a script for ten minutes. An old one may not fit to the others after an update.
+  try {
+    await (await fetch('app.js', { cache: 'no-cache' })).blob();
+    (await import('./app.js')).startApp('builder');
+  } catch (e) {
+    document.getElementById('note').textContent = 'A part of this page could not be loaded. Check your connection, then reload the page.';
+    throw e;
+  }
+</script>
+</body>
+</html>

@@ -16,18 +16,19 @@
 //!   egui frame) call [`super::BuilderState::note_catalog_edit`] each frame a
 //!   widget reports `.changed()`. A *session baseline* is captured on the first
 //!   edit of the burst and the coalesced diff is committed as **one** undo entry
-//!   when the burst settles — detected at the top of the next catalog-panel
-//!   frame ([`super::BuilderState::begin_catalog_session`]) by a frame with a
-//!   live baseline but no edit, or eagerly on tab-switch
-//!   ([`super::BuilderState::flush_catalog_session`]).
+//!   at the end of the drag or of the visit of the field
+//!   ([`super::BuilderState::flush_catalog_session`]), or else with the next
+//!   frame ([`super::BuilderState::begin_catalog_session`]).
 //!
 //! The `EditCatalog::{apply,revert}` are no-ops on the sector; the actual
 //! catalog/override swap happens in `BuilderState::{run,undo,redo}` (see
 //! `state/undo.rs`) immediately after the sector apply/revert, because the
 //! borrow checker forbids touching the sector and the catalogs at once.
 
+use std::collections::BTreeSet;
+
 use super::super::command::BuilderCommand;
-use super::super::data_catalogs::CatalogSnapshot;
+use super::super::data_catalogs::{CatalogSnapshot, DataCatalogs};
 use super::super::errors::BuilderError;
 use super::BuilderState;
 
@@ -60,6 +61,75 @@ impl BuilderState {
         self.system_priority_overrides = snap.system_priority_overrides;
     }
 
+    /// Puts the list that was read again from disk since `old` into every undo step
+    /// and snapshot: going back must not bring the old one back, because the next
+    /// save would write it over the file.
+    pub(crate) fn keep_reload(&mut self, old: &DataCatalogs) {
+        let snapshots = self.snapshots.iter_mut().map(|s| &mut s.catalogs.catalogs);
+        let mut all: Vec<&mut DataCatalogs> = snapshots.collect();
+        let steps = self.command_log.iter_mut().flat_map(|step| match step {
+            BuilderCommand::Several(commands) => &mut commands[..],
+            step => std::slice::from_mut(step),
+        });
+        for cmd in steps {
+            if let BuilderCommand::EditCatalog { before, after } = cmd {
+                all.extend([&mut before.catalogs, &mut after.catalogs]);
+            }
+        }
+        macro_rules! keep {
+            ($($list:ident),+) => {
+                // Without `..`, so that a new list cannot be forgotten here.
+                let DataCatalogs { $($list),+ } = &self.data_catalogs;
+                $(if !same_json(&old.$list, $list) {
+                    all.iter_mut().for_each(|lists| lists.$list.clone_from($list));
+                })+
+            };
+        }
+        keep! {
+            worlds, names, factions, relations, route_rules, regions, economy, history, personae,
+            hooks, sites, missions, prose
+        }
+    }
+
+    /// What the user has set by hand for a world or a system that is gone must not go to
+    /// one of `new` that got its number. Returns the part of the step that an undo needs.
+    pub(super) fn forget_own_values(&mut self, new: &BTreeSet<&str>) -> Option<BuilderCommand> {
+        if new.is_empty() {
+            return None;
+        }
+        let index = &self.index;
+        let there = |id: &str| index.systems.contains_key(id) || index.worlds.contains_key(id);
+        // These are no part of the document: they go only when nothing had the number.
+        let keep = |id: &str| !new.contains(id) || there(id);
+        self.pinned_systems.retain(|id| keep(id));
+        self.pinned_worlds.retain(|id| keep(id));
+        self.dominance_locked.retain(|(id, ..)| keep(id));
+        self.primary_factions_locked.retain(|id| keep(id));
+        self.system_conflict_override.retain(|id| keep(id));
+        self.subsector_system_overrides.retain(|id, _| keep(id));
+        self.subsector_capital_overrides.retain(|_, id| keep(id));
+
+        let keep = |id: &str| !new.contains(id);
+        let before = self.snapshot_catalogs();
+        let mut after = before.clone();
+        after.world_economy_overrides.retain(|id, _| keep(id));
+        after.world_strategic_overrides.retain(|id, _| keep(id));
+        after.system_tithe_overrides.retain(|id, _| keep(id));
+        after.system_supply_overrides.retain(|id, _| keep(id));
+        after.system_priority_overrides.retain(|id, _| keep(id));
+        if let Some(prose) = &mut after.catalogs.prose {
+            prose.overrides.systems.retain(|id, _| keep(id));
+        }
+        if same_json(&before, &after) {
+            return None;
+        }
+        self.restore_catalogs(after.clone());
+        Some(BuilderCommand::EditCatalog {
+            before: Box::new(before),
+            after: Box::new(after),
+        })
+    }
+
     /// Discrete one-shot catalog edit: snapshot the slice, run `f` against a
     /// working copy of the live state, and commit a single
     /// `BuilderCommand::EditCatalog` capturing `before → after`. Used by the
@@ -82,7 +152,7 @@ impl BuilderState {
         f(&mut after);
         // No-diff guard: a closure that changed nothing (e.g. an `ensure_*` that
         // found the catalog already present) must not push an empty undo entry.
-        if catalog_snapshots_eq(&before, &after) {
+        if same_json(&before, &after) {
             return Ok(());
         }
         self.run(BuilderCommand::EditCatalog {
@@ -94,22 +164,20 @@ impl BuilderState {
     /// Open a coalescing session at the top of a catalog panel's `show`.
     ///
     /// Two jobs, in order:
-    /// 1. **Settle detection.** If a baseline holds an uncommitted diff and the
-    ///    *previous* frame recorded no edit (`!catalog_edited_this_frame`, still
-    ///    holding last frame's value here because we reset it below), the burst
+    /// 1. **Settle detection.** If a baseline holds an uncommitted diff and no
+    ///    drag and no visit of a field goes on ([`Self::drag_step`]), the burst
     ///    has settled — commit it now as one `EditCatalog`.
-    /// 2. **Baseline capture.** Reset the per-frame edit flag, then snapshot the
+    /// 2. **Baseline capture.** Snapshot the
     ///    current slice as the baseline if none is live, so the *first*
     ///    `note_catalog_edit` of a new burst has a `before` to diff against.
     ///
     /// Call this unconditionally at the top of every catalog panel `show`.
     pub fn begin_catalog_session(&mut self) {
-        if self.catalog_edit_uncommitted && !self.catalog_edited_this_frame {
+        if self.catalog_edit_uncommitted && self.drag_step.is_none() {
             // Best-effort: a failed commit (validation soft-fail does not error
             // here) leaves the baseline so the next frame retries.
             let _ = self.commit_catalog_session();
         }
-        self.catalog_edited_this_frame = false;
         if self.catalog_session_baseline.is_none() {
             self.catalog_session_baseline = Some(Box::new(self.snapshot_catalogs()));
         }
@@ -125,7 +193,6 @@ impl BuilderState {
         if self.catalog_session_baseline.is_none() {
             self.catalog_session_baseline = Some(Box::new(self.snapshot_catalogs()));
         }
-        self.catalog_edited_this_frame = true;
         self.catalog_edit_uncommitted = true;
     }
 
@@ -141,7 +208,7 @@ impl BuilderState {
         };
         self.catalog_edit_uncommitted = false;
         let after = self.snapshot_catalogs();
-        if catalog_snapshots_eq(&baseline, &after) {
+        if same_json(&*baseline, &after) {
             return Ok(());
         }
         self.run(BuilderCommand::EditCatalog {
@@ -165,11 +232,11 @@ impl BuilderState {
     }
 }
 
-/// Equality over the serialized form of two snapshots. `CatalogSnapshot` (and
+/// Equality over the serialized form. `CatalogSnapshot` (and
 /// the configs it nests) deliberately does not derive `PartialEq`, so the
 /// no-diff guards compare canonical JSON instead — cheap relative to the user
 /// edits that trigger a commit, and exact.
-fn catalog_snapshots_eq(a: &CatalogSnapshot, b: &CatalogSnapshot) -> bool {
+fn same_json<T: serde::Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_vec(a).unwrap_or_default() == serde_json::to_vec(b).unwrap_or_default()
 }
 
@@ -211,6 +278,41 @@ mod tests {
             style_border: None,
             legend_visible: None,
         }
+    }
+
+    /// The next save would write an older list over the file.
+    #[test]
+    fn no_way_back_brings_a_list_from_before_its_reload() {
+        let mut state = blank();
+        state.config.inputs.personae = Some("p.toml".into());
+        let economy = |snap: &mut CatalogSnapshot| snap.catalogs.economy = Some(Default::default());
+        let personae = |snap: &mut CatalogSnapshot| {
+            snap.catalogs.personae = Some(PersonaeConfig::default());
+        };
+        state.edit_catalogs(economy).unwrap();
+        state.edit_catalogs(personae).unwrap();
+        state.snapshot("here");
+        crate::builder::project_io::reload_catalog(&mut state, "p.toml", "max_per_world = 9\n")
+            .unwrap();
+
+        let lists = |state: &BuilderState| {
+            let personae = state.data_catalogs.personae.as_ref();
+            let most = personae.map(|p| p.max_per_world);
+            (state.data_catalogs.economy.is_some(), most)
+        };
+        for economy in [true, false] {
+            state.undo().unwrap();
+            assert_eq!(lists(&state), (economy, Some(9)));
+        }
+        for _ in 0..2 {
+            state.redo().unwrap();
+            assert_eq!(lists(&state), (true, Some(9)));
+        }
+        state
+            .edit_catalogs(|snap| snap.catalogs.economy = None)
+            .unwrap();
+        assert!(state.revert_to_snapshot("here"));
+        assert_eq!(lists(&state), (true, Some(9)));
     }
 
     /// Family 1 — an economy *config* edit (a `data/*.toml` mirror) round-trips:
@@ -405,6 +507,7 @@ mod tests {
         state.note_catalog_edit();
 
         // Frame 2: still dragging — another live edit, no commit yet.
+        state.drag_step = Some(usize::MAX);
         state.begin_catalog_session();
         state.data_catalogs.economy.as_mut().unwrap().feed_stability = true;
         state.note_catalog_edit();
@@ -414,9 +517,8 @@ mod tests {
             "mid-burst frames must not commit"
         );
 
-        // Frame 3: user released last frame (no edit this frame). The frame-edge
-        // is one frame wide, so frame 3 resets the flag; frame 4 settles.
-        state.begin_catalog_session();
+        // Frame 3: the mouse button is up again.
+        state.drag_step = None;
         state.begin_catalog_session();
         assert_eq!(
             state.command_log.len(),
@@ -431,6 +533,51 @@ mod tests {
             !econ.enabled && !econ.feed_stability,
             "one undo reverts every edit in the coalesced burst"
         );
+    }
+
+    /// The first edit after an undo or a redo counts from what that left, so
+    /// one undo takes back this edit and nothing else.
+    #[test]
+    fn an_edit_after_undo_or_redo_starts_from_there() {
+        fn edit(state: &mut BuilderState, change: fn(&mut EconomyConfig)) {
+            state.begin_catalog_session();
+            change(state.data_catalogs.economy.as_mut().unwrap());
+            state.note_catalog_edit();
+        }
+        fn settle(state: &mut BuilderState) {
+            state.begin_catalog_session();
+            state.begin_catalog_session();
+        }
+        fn flags(state: &BuilderState) -> (bool, bool) {
+            let c = state.data_catalogs.economy.as_ref().unwrap();
+            (c.enabled, c.feed_stability)
+        }
+        let mut state = blank();
+        state.data_catalogs.economy = Some(EconomyConfig::default());
+        assert_eq!(flags(&state), (false, false));
+
+        edit(&mut state, |c| c.enabled = true);
+        settle(&mut state);
+        state.undo().unwrap();
+        edit(&mut state, |c| c.feed_stability = true);
+        settle(&mut state);
+        state.undo().unwrap();
+        assert_eq!(flags(&state), (false, false), "edit after an undo");
+
+        edit(&mut state, |c| c.enabled = true);
+        settle(&mut state);
+        state.undo().unwrap();
+        state.begin_catalog_session(); // the panel draws once in between
+        state.redo().unwrap();
+        edit(&mut state, |c| c.feed_stability = true);
+        settle(&mut state);
+        state.undo().unwrap();
+        assert_eq!(flags(&state), (true, false), "edit after a redo");
+
+        // An edit that has not settled yet is the one that undo takes back.
+        edit(&mut state, |c| c.feed_stability = true);
+        state.undo().unwrap();
+        assert_eq!(flags(&state), (true, false), "edit in progress");
     }
 
     /// A no-op edit (closure changes nothing) pushes **no** undo entry, so the

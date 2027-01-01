@@ -147,3 +147,24 @@ fn escaped_svg_is_tag_balanced_and_stable() {
     // Byte-identical on re-render (guards HashMap-iteration nondeterminism).
     assert_eq!(svg, render_sector_svg(&sector, None, &opts));
 }
+
+/// Drawn stroke by stroke, one such route makes a picture of 300 MB.
+#[test]
+fn a_route_far_longer_than_the_map_is_one_line() {
+    let mut sector = sample_sector();
+    let here = sector.systems[0].id.clone();
+    let coord = HexCoord { q: 100_000, r: 0 };
+    sector
+        .systems
+        .push(GeneratedSystem::new_at("far".into(), 2, coord, "Far"));
+    sector
+        .add_route(
+            &here,
+            &"far".into(),
+            RouteType::SecretPassage,
+            RouteStability::Hazardous,
+        )
+        .unwrap();
+    let svg = render_sector_svg(&sector, None, &RenderOptions::default());
+    assert!(svg.len() < 100_000, "{}", svg.len());
+}

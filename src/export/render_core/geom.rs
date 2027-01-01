@@ -17,6 +17,11 @@ pub(crate) fn map_size(sector: &GeneratedSector, hex_size: f32, margin: f32) -> 
     (w, h)
 }
 
+/// The length of a vector. `f32::hypot` rounds differently on each platform.
+pub(crate) fn length(dx: f32, dy: f32) -> f32 {
+    f64::from(dx).hypot(f64::from(dy)) as f32
+}
+
 pub(crate) fn hex_center(q: i32, r: i32, hex_size: f32, margin: f32) -> (f32, f32) {
     let horiz_step = hex_size * 3f32.sqrt();
     let vert_step = hex_size * 1.5;

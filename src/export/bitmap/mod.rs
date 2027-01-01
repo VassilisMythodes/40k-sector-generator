@@ -51,7 +51,7 @@ pub use super::render_core::RenderOptions;
 
 /// Save an RGBA image as PNG using fast (low-CPU) deflate. Lossless.
 pub(crate) fn save_png_fast(img: &RgbaImage, path: &Utf8Path) -> Result<(), SectorError> {
-    let file = std::fs::File::create(path.as_std_path())
+    let file = crate::fs::File::create(path.as_std_path())
         .map_err(|e| SectorError::export(path.as_str(), e.to_string()))?;
     let writer = std::io::BufWriter::new(file);
     let encoder = PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::NoFilter);
@@ -76,8 +76,7 @@ pub fn write_bitmap_with(
     opts: RenderOptions,
 ) -> Result<(), SectorError> {
     let path = output_dir.join("sector.png");
-    let img = render(sector, scale, subsectors, opts);
-    save_png_fast(&img, &path)
+    write_sector_png_to_with(sector, &path, scale, subsectors, opts)
 }
 
 /// Render the sector PNG to an explicit file path (caller chooses the name),
@@ -89,8 +88,18 @@ pub fn write_sector_png_to_with(
     subsectors: Option<&[Subsector]>,
     opts: RenderOptions,
 ) -> Result<(), SectorError> {
-    let img = render(sector, scale, subsectors, opts);
-    save_png_fast(&img, path)
+    let (_, w, h) = image_size(sector, &Geom::new(scale, &opts.theme), &opts);
+    let bytes = 4 * w as u64 * h as u64;
+    // A web page has 4 GB, and packing a picture can take more than five times its size.
+    let page_is_full = cfg!(target_arch = "wasm32") && bytes > 512 << 20;
+    if page_is_full || Vec::<u8>::new().try_reserve_exact(bytes as usize).is_err() {
+        let message = format!(
+            "a map of {w}x{h} pixels does not fit into this program's memory; \
+             use a smaller scale (sector_scale) or SVG"
+        );
+        return Err(SectorError::export(path.as_str(), message));
+    }
+    save_png_fast(&render(sector, scale, subsectors, opts), path)
 }
 
 /// docs/OPTIMIZE.txt G1: pure rasterisation (no PNG encoding, no disk I/O). Returns
@@ -129,6 +138,14 @@ pub fn encode_png_bytes(img: &RgbaImage) -> Result<Vec<u8>, SectorError> {
     Ok(buf)
 }
 
+/// Width of the map, then width and height of the whole image.
+fn image_size(sector: &GeneratedSector, g: &Geom, opts: &RenderOptions) -> (i32, i32, i32) {
+    let MapBounds { w: map_w, h: map_h } = map_bounds(sector, g);
+    let total_w = map_w.saturating_add(g.legend_width);
+    let total_h = map_h.max(legend::legend_height(sector, g, opts));
+    (map_w, total_w.max(0), total_h.max(0))
+}
+
 fn render(
     sector: &GeneratedSector,
     scale: u32,
@@ -136,14 +153,8 @@ fn render(
     opts: RenderOptions,
 ) -> RgbaImage {
     let g = Geom::new(scale, &opts.theme);
-    let MapBounds { w: map_w, h: map_h } = map_bounds(sector, &g);
-
-    let legend_h = legend::legend_height(sector, &g, &opts);
-    let total_w = map_w.saturating_add(g.legend_width);
-    let total_h = map_h.max(legend_h);
-
-    let mut img =
-        RgbaImage::from_pixel(total_w.max(0) as u32, total_h.max(0) as u32, opts.theme.bg);
+    let (map_w, total_w, total_h) = image_size(sector, &g, &opts);
+    let mut img = RgbaImage::from_pixel(total_w as u32, total_h as u32, opts.theme.bg);
 
     let subs = subsectors.unwrap_or(&[]);
     let draw_subsectors = !subs.is_empty() && opts.theme.show_subsector_borders;

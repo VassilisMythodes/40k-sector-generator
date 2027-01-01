@@ -372,8 +372,14 @@ pub struct WorldEconomy {
     pub system_id: crate::ids::SystemId,
     pub world_id: crate::ids::WorldId,
     pub vector: ResourceVector,
+    /// Whether the user has set `vector` by hand in the Builder. It stays when the rest is derived
+    /// again. The same for the other `own_` fields.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_vector: bool,
     #[serde(default)]
     pub strategic_output: StrategicOutput,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_output: bool,
     #[serde(default)]
     pub tithe_status: TitheStatus,
     #[serde(default)]
@@ -398,10 +404,16 @@ pub struct SystemEconomy {
     pub strategic_output: StrategicOutput,
     #[serde(default)]
     pub tithe_status: TitheStatus,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_tithe: bool,
     #[serde(default)]
     pub supply_risk: SupplyRisk,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_risk: bool,
     #[serde(default)]
     pub strategic_priority: StrategicPriority,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_priority: bool,
     /// `surplus_resources`/`shortage_resources` for quick UI.
     #[serde(default)]
     pub surplus_resources: Vec<String>,

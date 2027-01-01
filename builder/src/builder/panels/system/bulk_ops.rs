@@ -1,11 +1,8 @@
 //! SYSTEM tab — §S4 bulk operations over the multi-selection.
 
-use std::collections::BTreeSet;
-
 use egui::Ui;
 
-use sectorforge::ids::SystemId;
-use sectorforge::sector_model::{HexCoord, SystemState};
+use sectorforge::sector_model::{GeneratedSystem, SystemState};
 use sectorforge_gui_core::ui_kit;
 
 use crate::builder::command::BuilderCommand;
@@ -148,29 +145,54 @@ pub(super) fn show_bulk_ops(ui: &mut Ui, state: &mut BuilderState) {
 /// multi-selection menu can dispatch the same bulk-rename helper. Pattern
 /// tokens (`{n}`/`{id}`/`{name}`) match the §S4 bulk-ops dialog.
 pub(crate) fn apply_bulk_rename(state: &mut BuilderState, pattern: &str) {
-    let selection: Vec<SystemId> = state.selection.systems.iter().cloned().collect();
-    for (n, id) in selection.into_iter().enumerate() {
-        let from = match state.sector.systems.iter().find(|s| s.id == id) {
-            Some(s) => s.name.to_string(),
-            None => continue,
+    let mut commands = Vec::new();
+    for (n, id) in state.selection.systems.iter().enumerate() {
+        let Some(from) = state.sector.get_system(id).map(|s| s.name.to_string()) else {
+            continue;
         };
         let to = pattern
             .replace("{n}", &(n + 1).to_string())
             .replace("{id}", id.as_ref())
             .replace("{name}", &from);
-        if to == from {
-            continue;
-        }
-        let cmd = BuilderCommand::RenameSystem {
-            id: id.clone(),
-            from,
-            to,
-        };
-        if let Err(e) = state.run(cmd) {
-            state.feedback.modal = Some(ModalKind::Message(format!("Bulk rename failed: {e}")));
-            return;
+        if to != from {
+            let id = id.clone();
+            commands.push(BuilderCommand::RenameSystem { id, from, to });
         }
     }
+    if let Err(e) = state.run(BuilderCommand::Several(commands)) {
+        state.feedback.modal = Some(ModalKind::Message(format!("Bulk rename failed: {e}")));
+    }
+}
+
+/// §R4: runs `f` on every selected system that it has to change (`is_due`), as one
+/// undo step.
+fn edit_selected(
+    state: &mut BuilderState,
+    is_due: impl Fn(&GeneratedSystem) -> bool,
+    f: impl Fn(&mut GeneratedSystem),
+) {
+    let selected = &state.selection.systems;
+    let systems = state.sector.systems.iter();
+    let due = systems.filter(|s| selected.contains(&s.id) && is_due(s));
+    let edit = |old: &GeneratedSystem| {
+        let mut new = old.clone();
+        f(&mut new);
+        BuilderCommand::EditSystem {
+            system: old.id.clone(),
+            before: None,
+            after: Box::new(new),
+        }
+    };
+    let commands = due.map(edit).collect();
+    if let Err(e) = state.run(BuilderCommand::Several(commands)) {
+        state.feedback.modal = Some(ModalKind::Message(format!("System edit failed: {e}")));
+    }
+}
+
+/// Like the Override box in CONTROL: what follows does not replace the choice.
+fn lock_primary_factions(state: &mut BuilderState) {
+    let selected = state.selection.systems.iter().cloned();
+    state.primary_factions_locked.extend(selected);
 }
 
 /// §CTX1 Phase 3 — promoted to `pub(crate)` so the MAP tab right-click
@@ -179,116 +201,39 @@ pub(crate) fn apply_bulk_primary_faction(
     state: &mut BuilderState,
     fid: sectorforge::ids::FactionId,
 ) {
-    // §R4: each affected system rides its own EditSystem (was an in-place
-    // `primary_factions.push`) so the bulk assignment is undoable. One undo
-    // entry per system mutated; systems already carrying `fid` are skipped so
-    // they don't emit no-op commands.
-    let ids: Vec<SystemId> = state.selection.systems.iter().cloned().collect();
-    for id in ids {
-        let draft = state
-            .sector
-            .systems
-            .iter()
-            .find(|s| s.id == id)
-            .filter(|s| !s.primary_factions.contains(&fid))
-            .cloned();
-        let Some(mut draft) = draft else {
-            continue;
-        };
-        draft.primary_factions.push(fid.clone());
-        let cmd = BuilderCommand::EditSystem {
-            system: id,
-            before: None,
-            after: Box::new(draft),
-        };
-        if let Err(e) = state.run(cmd) {
-            state.feedback.modal = Some(ModalKind::Message(format!("System edit failed: {e}")));
-            return;
-        }
-    }
+    lock_primary_factions(state);
+    edit_selected(
+        state,
+        |s| !s.primary_factions.contains(&fid),
+        |s| s.primary_factions.push(fid.clone()),
+    );
 }
 
 /// §CTX1 Phase 3 — promoted to `pub(crate)` for the MAP tab right-click
 /// multi-selection menu.
 pub(crate) fn apply_bulk_clear_factions(state: &mut BuilderState) {
-    // §R4: clear each affected system's primary factions through EditSystem
-    // (was an in-place `primary_factions.clear()` over `sector_mut()`).
-    // Systems already empty are skipped so they don't emit no-op commands.
-    let ids: BTreeSet<SystemId> = state.selection.systems.clone();
-    let targets: Vec<SystemId> = state
-        .sector
-        .systems
-        .iter()
-        .filter(|s| ids.contains(&s.id) && !s.primary_factions.is_empty())
-        .map(|s| s.id.clone())
-        .collect();
-    for id in targets {
-        let Some(mut draft) = state.sector.systems.iter().find(|s| s.id == id).cloned() else {
-            continue;
-        };
-        draft.primary_factions.clear();
-        let cmd = BuilderCommand::EditSystem {
-            system: id,
-            before: None,
-            after: Box::new(draft),
-        };
-        if let Err(e) = state.run(cmd) {
-            state.feedback.modal = Some(ModalKind::Message(format!("System edit failed: {e}")));
-            return;
-        }
-    }
+    lock_primary_factions(state);
+    edit_selected(
+        state,
+        |s| !s.primary_factions.is_empty(),
+        |s| s.primary_factions.clear(),
+    );
 }
 
 /// §CTX1 Phase 3 — promoted to `pub(crate)` for the MAP tab right-click
 /// multi-selection menu. `value = None` clears the control flag.
 pub(crate) fn apply_bulk_control_state(state: &mut BuilderState, value: Option<SystemState>) {
-    // §R4: flip each selected system's control state through EditSystem (was an
-    // in-place `set_system_control_state` over `sector` that bypassed the bus,
-    // matching the sibling `apply_bulk_clear_factions`). Systems already at
-    // `value` are skipped so they don't emit no-op commands.
-    let ids: Vec<SystemId> = state.selection.systems.iter().cloned().collect();
-    for id in ids {
-        let Some(mut draft) = state
-            .sector
-            .systems
-            .iter()
-            .find(|s| s.id == id && s.control.state != value)
-            .cloned()
-        else {
-            continue;
-        };
-        draft.control.state = value;
-        let cmd = BuilderCommand::EditSystem {
-            system: id,
-            before: None,
-            after: Box::new(draft),
-        };
-        if let Err(e) = state.run(cmd) {
-            state.feedback.modal = Some(ModalKind::Message(format!("Control flip failed: {e}")));
-            return;
-        }
-    }
+    edit_selected(
+        state,
+        |s| s.control.state != value,
+        |s| s.control.state = value,
+    );
 }
 
 /// §CTX1 Phase 3 — promoted to `pub(crate)` for the MAP tab right-click
 /// multi-selection menu. Pinned systems are skipped (§S3).
 pub(crate) fn apply_bulk_reseed(state: &mut BuilderState) {
-    let targets: Vec<(SystemId, HexCoord, usize)> = state
-        .selection
-        .systems
-        .iter()
-        .filter_map(|id| {
-            let sys = state.sector.systems.iter().find(|s| s.id == *id)?;
-            if state.pinned_systems.contains(id) {
-                return None;
-            }
-            Some((id.clone(), sys.coord, sys.index))
-        })
-        .collect();
-    for (_id, coord, index) in targets {
-        if let Err(e) = state.generate_system_here(coord, index, None) {
-            state.feedback.modal = Some(ModalKind::Message(format!("Reseed failed: {e}")));
-            return;
-        }
+    if let Err(e) = state.regenerate_selected() {
+        state.feedback.modal = Some(ModalKind::Message(format!("Reseed failed: {e}")));
     }
 }

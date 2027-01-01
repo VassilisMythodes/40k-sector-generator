@@ -18,13 +18,12 @@
 //! The renderer is intentionally compact and mirrors hex geometry from
 //! `bitmap/mod.rs` (pointy-top, odd-r offset).
 
-use std::fs;
-
 use camino::Utf8Path;
 
 use crate::config::{HtmlConfig, HtmlTheme};
 use crate::errors::SectorError;
 use crate::faction_style::faction_style_rgb_by_id;
+use crate::fs;
 use crate::sector_model::GeneratedSector;
 
 const RENDERER_JS: &str = include_str!("html_export/renderer.js");
@@ -236,9 +235,9 @@ fn theme_payload(theme: HtmlTheme) -> &'static str {
 
 fn redact_for_observer(sector: &GeneratedSector, observer: &str, min_conf: u8) -> GeneratedSector {
     let mut out = sector.clone();
+    crate::briefing::drop_secrets(&mut out, Some(observer));
     for sys in &mut out.systems {
-        // Drop other observers' intel records — keep only the requested one.
-        sys.intel.by_observer.retain(|k, _| k == observer);
+        crate::intel::drop_notes_and_other_intel(sys, Some(observer));
         // Stripping per-world Hidden / low-confidence presences.
         for w in &mut sys.worlds {
             let observer_vis = w
@@ -442,6 +441,23 @@ mod tests {
             "cult presence should be redacted"
         );
         assert!(html.contains("\"faction_id\":\"imp\""));
+    }
+
+    #[test]
+    fn player_edition_drops_notes_and_the_intel_of_others() {
+        let mut s = sample(90.0, 10.0);
+        crate::intel::derive_intel(&mut s, &["cult", "imp"]);
+        s.systems[0].worlds[0].notes = vec!["the governor is a traitor".into()];
+        s.systems[0].worlds[0].control.hidden_master = Some("cult".into());
+        let cfg = HtmlConfig {
+            player_observer: Some("imp".into()),
+            ..Default::default()
+        };
+        let html = render_html(&s, &cfg).unwrap();
+        assert!(!html.contains("traitor"));
+        assert!(!html.contains(r#""hidden_master":"cult""#));
+        assert!(html.contains(r#""by_observer":{"imp":"#));
+        assert!(!html.contains(r#""by_observer":{"cult":"#));
     }
 
     #[test]

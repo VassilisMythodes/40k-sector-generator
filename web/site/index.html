@@ -2,15 +2,18 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Make, edit and explore star sectors for Warhammer 40,000 role-playing games in your browser.">
 <title>Sectorforge</title>
-<link rel="icon" href="data:,">
-<style>
-  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 16px system-ui; }
-  form { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding: .5rem 1rem; }
-  iframe { flex: 1; border: 0; }
-  footer { padding: .25rem 1rem; font-size: .8rem; }
-</style>
-<form>
+<link rel="icon" href="dist/icon.png">
+<link rel="stylesheet" href="style.css">
+<body>
+<header>
+  <nav><h1>Generator</h1> <a href="builder.html">Builder</a> <a href="viewer.html">Viewer</a></nav>
+  <button type="button" id="open-files" disabled>Files</button>
+  <output id="note">Loading the generator…</output>
+  <small>Unofficial fan project, not affiliated with or endorsed by Games Workshop. <a href="dist/licences.txt">Licences</a></small>
+</header>
+<form id="settings">
   <label>Preset <select name="preset">
     <option value="m42-classic">M42 Classic
     <option value="dead-sector">Dead Sector
@@ -23,52 +26,44 @@
     <option value="16">16 x 16
     <option value="32">32 x 32
     <option value="48">48 x 48
+    <option value="64">64 x 64 (slow)
+    <option value="80">80 x 80 (very slow)
   </select></label>
   <label>Seed <input name="seed" required></label>
   <button>Generate</button>
   <button type="button" id="roll">New seed</button>
+  <progress id="busy" aria-label="Working" hidden></progress>
   <output id="status"></output>
-  <span id="files"></span>
 </form>
-<iframe title="Sector map" sandbox="allow-scripts"></iframe>
-<footer>Unofficial fan project, not affiliated with or endorsed by Games Workshop. <a href="dist/licences.txt">Licences</a></footer>
+<div id="result" hidden>
+  <button type="button" id="show-map">Map</button>
+  <button type="button" id="builder">Open in Builder</button>
+  <button type="button" id="viewer">Open in Viewer</button>
+  <button type="button" id="copy">Keep in Files</button>
+  <button type="button" id="all">Download all, with pictures</button>
+</div>
+<form id="commands">
+  <fieldset name="typing" disabled>
+    <label>Report or command <select name="ready"></select></label>
+    <label id="typed">sectorforge <input name="line" placeholder="--help" spellcheck="false" autocapitalize="off"></label>
+    <button>Run</button>
+  </fieldset>
+  <button type="button" id="stop">Stop</button>
+</form>
+<main>
+  <iframe title="Sector map" sandbox="allow-scripts"></iframe>
+  <article hidden></article>
+</main>
+<noscript>This page needs JavaScript.</noscript>
 <script type="module">
-  const form = document.forms[0], status = document.getElementById('status'), files = document.getElementById('files');
-  let worker, engine, frame = document.querySelector('iframe');
-  const roll = () => { form.seed.value = Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(36)).join('-'); };
-  const failed = why => { engine = null; status.textContent = 'Failed: ' + why; };
-  async function run() {
-    const job = Object.fromEntries(new FormData(form));
-    history.replaceState(null, '', '#' + new URLSearchParams(job));
-    worker?.terminate(); // cancels a running job; a fresh worker also recovers from a crash
-    const mine = worker = new Worker('worker.js', { type: 'module' });
-    for (const link of files.children) URL.revokeObjectURL(link.href);
-    files.replaceChildren();
-    status.textContent = 'Generating...';
-    const lost = 'the generator could not be loaded. Check your connection, then press Generate.';
-    mine.onerror = e => failed(e.message || lost);
-    mine.onmessage = ({ data }) => {
-      if (typeof data === 'string') return failed(data);
-      const [html, json, md] = data;
-      files.replaceChildren(...[['sector.html', html, 'text/html'], ['sector.json', json, 'application/json'], ['sector.md', md, 'text/markdown']].map(([name, text, type]) =>
-        Object.assign(document.createElement('a'), { textContent: name, download: name, href: URL.createObjectURL(new Blob([text], { type })), style: 'margin-right:1rem' })));
-      // a new element each time: no extra Back step, and the browser frees the old map
-      frame.replaceWith(frame = Object.assign(frame.cloneNode(), { srcdoc: html }));
-      status.textContent = 'Done.';
-    };
-    try {
-      // Loaded here and not by the worker, so that a second press does not start the download again.
-      // After five minutes it counts as failed, so that the next press can replace a stuck download.
-      engine ??= WebAssembly.compileStreaming(fetch('dist/sectorforge_web_bg.wasm', { signal: AbortSignal.timeout?.(300000) }));
-      mine.postMessage({ ...job, engine: await engine });
-    } catch (e) { if (mine === worker) failed(`${lost} (${e.message})`); } // an old press must not replace a newer result
+  // Browsers keep a script for ten minutes. An old one may not fit to the others after an update.
+  try {
+    await Promise.all(['app.js', 'markdown.js', 'index.js'].map(async file => (await fetch(file, { cache: 'no-cache' })).blob()));
+    await import('./index.js');
+  } catch (e) {
+    document.getElementById('note').textContent = 'A part of this page could not be loaded. Check your connection, then reload the page.';
+    throw e;
   }
-  form.onsubmit = e => { e.preventDefault(); run(); };
-  document.getElementById('roll').onclick = () => { roll(); run(); };
-  window.onhashchange = () => location.reload(); // a sector link opened while the page is already open
-  const link = new URLSearchParams(location.hash.slice(1));
-  for (const name of ['preset', 'size', 'seed']) if (link.has(name)) form[name].value = link.get(name);
-  if (!form.seed.value) roll();
-  run();
 </script>
+</body>
 </html>

@@ -58,16 +58,43 @@ pub fn load_segmentum_bundle(path: &Utf8Path) -> Result<SegmentumBundle, SectorE
         });
     }
 
-    Ok(SegmentumBundle {
+    let mut bundle = SegmentumBundle {
         source_path: path.to_path_buf(),
         root_dir,
         segmentum,
         children,
         by_id,
-    })
+    };
+    bundle.count();
+    Ok(bundle)
 }
 
 impl SegmentumBundle {
+    /// Takes over a child that was saved as `path`.
+    pub(crate) fn child_saved(&mut self, path: &Utf8Path, sector: &GeneratedSector) {
+        if let Some(child) = self.children.iter_mut().find(|c| c.sector_path == path) {
+            child.sector = sector.clone();
+            self.count();
+        }
+    }
+
+    /// What the children say about themselves, which can change after the segmentum was composed.
+    fn count(&mut self) {
+        let total = &mut self.segmentum.manifest;
+        (total.system_count, total.world_count, total.route_count) = (0, 0, 0);
+        for (child, loaded) in self.segmentum.children.iter_mut().zip(&self.children) {
+            child.sector_id = loaded.sector.id.to_string();
+            child.seed = loaded.sector.seed.to_string();
+            (child.width, child.height) = (loaded.sector.width, loaded.sector.height);
+            child.system_count = loaded.sector.systems.len();
+            child.world_count = loaded.sector.all_worlds().count();
+            child.route_count = loaded.sector.routes.len();
+            total.system_count += child.system_count;
+            total.world_count += child.world_count;
+            total.route_count += child.route_count;
+        }
+    }
+
     pub(crate) fn child(&self, id: &str) -> Option<&LoadedSegmentumChild> {
         self.by_id.get(id).and_then(|&idx| self.children.get(idx))
     }
@@ -200,20 +227,17 @@ fn header(ui: &mut Ui, bundle: &SegmentumBundle) {
         .color(palette::chrome_text_dim()),
     );
     ui.add_space(8.0);
-    egui::Grid::new("segmentum_stats")
-        .num_columns(4)
-        .spacing([18.0, 4.0])
-        .show(ui, |ui| {
-            stat(ui, "systems", bundle.segmentum.manifest.system_count);
-            stat(ui, "worlds", bundle.segmentum.manifest.world_count);
-            stat(ui, "routes", bundle.segmentum.manifest.route_count);
-            stat(
-                ui,
-                "stitches",
-                bundle.segmentum.manifest.inter_sector_link_count,
-            );
-            ui.end_row();
-        });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(18.0, 4.0);
+        stat(ui, "systems", bundle.segmentum.manifest.system_count);
+        stat(ui, "worlds", bundle.segmentum.manifest.world_count);
+        stat(ui, "routes", bundle.segmentum.manifest.route_count);
+        stat(
+            ui,
+            "stitches",
+            bundle.segmentum.manifest.inter_sector_link_count,
+        );
+    });
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         chip(
@@ -287,7 +311,7 @@ fn super_map(
         palette::paint_rect_stroke(
             ui,
             rect,
-            child_rect,
+            child_rect.shrink(0.5), // the line needs room inside the picture
             2.0,
             Stroke::new(
                 if active { 2.0 } else { 1.0 },
@@ -360,6 +384,7 @@ fn super_map(
         }
     }
 
+    let mut labels: Vec<Rect> = Vec::new();
     for link in &bundle.segmentum.inter_sector_links {
         let a = centers.get(&(link.from_child_id.clone(), link.from_system_id.clone()));
         let b = centers.get(&(link.to_child_id.clone(), link.to_system_id.clone()));
@@ -387,14 +412,20 @@ fn super_map(
                 mode,
             ),
         );
-        let mid = Pos2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        let font = FontId::monospace(9.5);
+        let size = ui.fonts(|f| {
+            f.layout_no_wrap(link.id.clone(), font.clone(), color)
+                .size()
+        });
+        let place = label_place(a, b, size, &labels);
+        labels.push(place);
         palette::paint_text(
             ui,
             rect,
-            mid,
+            place.center(),
             Align2::CENTER_CENTER,
             &link.id,
-            FontId::monospace(9.5),
+            font,
             if selected {
                 palette::TEXT
             } else {
@@ -422,6 +453,13 @@ fn super_map(
     }
 
     None
+}
+
+/// The place for the label of the line from `a` to `b`: its middle, or where no other label is.
+fn label_place(a: Pos2, b: Pos2, size: Vec2, others: &[Rect]) -> Rect {
+    let places = [0.5, 0.35, 0.65, 0.2, 0.8].map(|t| Rect::from_center_size(a.lerp(b, t), size));
+    let free = |place: &&Rect| !others.iter().any(|other| other.intersects(**place));
+    *places.iter().find(free).unwrap_or(&places[0])
 }
 
 fn scaled_system_pos(meta: &SegmentumChild, q: i32, r: i32, plot: Rect) -> Pos2 {
@@ -452,60 +490,54 @@ fn super_grid(
                     if let Some(child) = bundle.child_at(col, row) {
                         let active = active_child_id == Some(child.id.as_str());
                         let frame = egui::Frame::none()
-                            .fill(if active {
-                                // Segmentum browser: active-card highlight fill, not a status color (AREA_F F5).
-                                Color32::from_rgb(42, 38, 52)
+                            .fill(palette::chrome_panel())
+                            .stroke(if active {
+                                Stroke::new(2.0, on_page(ui, palette::SELECTION))
                             } else {
-                                palette::chrome_panel()
+                                Stroke::new(1.0, palette::HEX_OUTLINE)
                             })
-                            .stroke(Stroke::new(
-                                if active { 2.0 } else { 1.0 },
-                                if active {
-                                    palette::SELECTION
-                                } else {
-                                    palette::HEX_OUTLINE
-                                },
-                            ))
                             .inner_margin(8.0);
                         frame.show(ui, |ui| {
-                            ui.set_min_size(egui::vec2(220.0, 128.0));
-                            ui.label(
-                                RichText::new(child.id.to_uppercase())
-                                    .color(palette::chrome_text())
-                                    .strong(),
-                            );
-                            ui.label(RichText::new(&child.title).color(palette::chrome_text_dim()));
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "slot ({}, {})  {}x{}",
-                                    child.column, child.row, child.width, child.height
-                                ))
-                                .color(palette::chrome_text_dim()),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} sys  {} worlds  {} routes",
-                                    child.system_count, child.world_count, child.route_count
-                                ))
-                                .color(palette::chrome_text_dim()),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} stitch links",
-                                    bundle.link_count_for_child(&child.id)
-                                ))
-                                .color(palette::chrome_text_dim()),
-                            );
-                            ui.add_space(4.0);
-                            if ui.button(RichText::new("OPEN MAP")).clicked() {
-                                action = Some(SegmentumAction::OpenChild(child.id.clone()));
-                            }
+                            ui.vertical(|ui| {
+                                ui.set_min_size(egui::vec2(220.0, 128.0));
+                                ui.label(
+                                    RichText::new(child.id.to_uppercase())
+                                        .color(palette::chrome_text())
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new(&child.title).color(palette::chrome_text_dim()),
+                                );
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "slot ({}, {})  {}x{}",
+                                        child.column, child.row, child.width, child.height
+                                    ))
+                                    .color(palette::chrome_text_dim()),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} sys  {} worlds  {} routes",
+                                        child.system_count, child.world_count, child.route_count
+                                    ))
+                                    .color(palette::chrome_text_dim()),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} stitch links",
+                                        bundle.link_count_for_child(&child.id)
+                                    ))
+                                    .color(palette::chrome_text_dim()),
+                                );
+                                ui.add_space(4.0);
+                                if ui.button(RichText::new("OPEN MAP")).clicked() {
+                                    action = Some(SegmentumAction::OpenChild(child.id.clone()));
+                                }
+                            });
                         });
                     } else {
                         egui::Frame::none()
-                            // Segmentum browser: empty-slot card fill, not a status color (AREA_F F5).
-                            .fill(Color32::from_rgb(18, 16, 24))
                             .stroke(Stroke::new(1.0, palette::HEX_OUTLINE))
                             .inner_margin(8.0)
                             .show(ui, |ui| {
@@ -521,6 +553,15 @@ fn super_grid(
             }
         });
     action
+}
+
+/// `color` of the map as it can be read here, also in a striped table.
+fn on_page(ui: &Ui, color: Color32) -> Color32 {
+    let stripe = ui.visuals().faint_bg_color;
+    palette::readable_on(
+        color,
+        &[palette::chrome_bg(), palette::chrome_panel(), stripe],
+    )
 }
 
 fn child_table(
@@ -549,7 +590,7 @@ fn child_table(
             for c in &bundle.segmentum.children {
                 let active = active_child_id == Some(c.id.as_str());
                 let color = if active {
-                    palette::SELECTION
+                    on_page(ui, palette::SELECTION)
                 } else {
                     palette::chrome_text()
                 };
@@ -601,7 +642,7 @@ fn link_table(
             for l in &bundle.segmentum.inter_sector_links {
                 let selected = selected_link.as_deref() == Some(l.id.as_str());
                 let color = if selected {
-                    palette::SELECTION
+                    on_page(ui, palette::SELECTION)
                 } else {
                     palette::chrome_text()
                 };
@@ -617,9 +658,8 @@ fn link_table(
                     _ => l.route_type.label(),
                 };
                 ui.label(RichText::new(type_label));
-                ui.label(
-                    RichText::new(format!("{}", l.stability)).color(stability_color(l.stability)),
-                );
+                let color = on_page(ui, stability_color(l.stability));
+                ui.label(RichText::new(l.stability.to_string()).color(color));
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new("INFO")).clicked() {
                         *selected_link = Some(Arc::from(l.id.as_str()));
@@ -729,8 +769,12 @@ fn child_detail(ui: &mut Ui, bundle: &SegmentumBundle, child: &SegmentumChild) {
         {
             ui.label(
                 RichText::new(format!(
-                    "{}  {}:{} ↔ {}:{}",
-                    l.id, l.from_child_id, l.from_system_id, l.to_child_id, l.to_system_id
+                    "{}  {}: {} ↔ {}: {}",
+                    l.id,
+                    l.from_child_id,
+                    bundle.system_name(&l.from_child_id, &l.from_system_id),
+                    l.to_child_id,
+                    bundle.system_name(&l.to_child_id, &l.to_system_id)
                 ))
                 .color(palette::chrome_text_dim()),
             );
@@ -785,4 +829,77 @@ fn chip(ui: &mut Ui, text: &str, fill: Color32) {
         .show(ui, |ui| {
             ui.label(RichText::new(text).color(palette::chrome_text_dim()));
         });
+}
+
+/// The children `child` and `other`, the links `l1` and `l2`, and a slot without a child.
+#[cfg(test)]
+pub(crate) fn small_bundle() -> SegmentumBundle {
+    use serde_json::json;
+    let child = |id: &str, column: u32| {
+        json!({
+            "id": id, "project": id, "column": column, "row": 0, "title": id, "sector_id": id,
+            "seed": "s", "sector_digest": "", "width": 8, "height": 8,
+            "system_count": 0, "world_count": 0, "route_count": 0,
+        })
+    };
+    let link = |id: &str, stability: &str| {
+        json!({
+            "id": id, "from_child_id": "child", "to_child_id": "other",
+            "from_system_id": "sys-0001", "to_system_id": "sys-0002",
+            "orientation": "east_west", "distance_units": 1,
+            "route_type": "stable_warp_lane", "stability": stability,
+        })
+    };
+    let segmentum = json!({
+        "id": "seg", "title": "Seg", "stitch_seed": "s", "columns": 3, "rows": 1,
+        "faction_mode": "shared", "generator_name": "", "generator_version": "",
+        "children": [child("child", 0), child("other", 1)],
+        "inter_sector_links": [link("l1", "stable"), link("l2", "unstable")],
+        "manifest": {
+            "segmentum_id": "seg", "generator_name": "", "generator_version": "",
+            "stitch_seed": "s", "stitch_seed_hash": "", "settings_digest": "",
+            "faction_mode": "shared", "child_digests": {}, "system_count": 1,
+            "world_count": 1, "route_count": 1, "inter_sector_link_count": 2,
+        },
+    });
+    SegmentumBundle {
+        source_path: "".into(),
+        root_dir: "".into(),
+        segmentum: serde_json::from_value(segmentum).unwrap(),
+        children: Vec::new(),
+        by_id: BTreeMap::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::{draw, find};
+
+    #[test]
+    fn labels_are_whole_and_cards_are_narrow() {
+        let bundle = small_bundle();
+        let (texts, _) = draw([1100.0, 650.0], |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                show_overview(ui, &bundle, None, &mut None, Default::default());
+            });
+        });
+        for label in ["SYSTEMS", "WORLDS", "ROUTES", "STITCHES"] {
+            assert_eq!(find(&texts, label).galley.rows.len(), 1, "{label}");
+        }
+        // The lines of a card stand below each other.
+        let x = |label| find(&texts, label).pos.x;
+        assert!(x("OPEN MAP") - x("0 sys  0 worlds  0 routes") < 20.0);
+    }
+
+    #[test]
+    fn labels_of_crossing_links_stand_apart() {
+        let mut taken = Vec::new();
+        for (from, to) in [(0.0, 200.0), (200.0, 0.0), (20.0, 180.0)] {
+            let (a, b) = (Pos2::new(from, 0.0), Pos2::new(to, 100.0));
+            let place = label_place(a, b, Vec2::new(40.0, 11.0), &taken);
+            assert!(!taken.iter().any(|other| place.intersects(*other)));
+            taken.push(place);
+        }
+    }
 }

@@ -6,9 +6,13 @@
 //!   sectorforge-viewer --segmentum <path/to/segmentum.json>
 //!   (no args)                                        # launches editor with no sector loaded
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::ExitCode;
 
-use camino::{Utf8Path, Utf8PathBuf};
+#[cfg(target_arch = "wasm32")]
+mod page;
+
+use camino::Utf8PathBuf;
 use clap::Parser;
 
 use sectorforge_viewer::App;
@@ -30,56 +34,23 @@ struct Cli {
     segmentum: Option<Utf8PathBuf>,
 }
 
+/// A page calls [`page::start`] instead.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
     // Install the crash-note panic hook before any other work: under release
     // `panic = "abort"` a panic is an otherwise-silent hard crash, so this drops
     // a breadcrumb to the OS temp dir first. See `gui-core/src/diagnostics.rs`.
     sectorforge_gui_core::diagnostics::install_panic_hook("viewer");
-    let cli = Cli::parse();
-    let path = match resolve_sector_path(&cli) {
-        Ok(p) => p,
+    let (app, title) = match open(&Cli::parse()) {
+        Ok(opened) => opened,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
-    // When --project is used, the editor's project root is the parent of the
-    // `out/` dir holding sector.json — not the (dir / out-dir / file) path the
-    // user typed. Matches the auto-detect in app/lifecycle.rs.
-    let project_dir = if cli.project.is_some() {
-        path.as_deref().and_then(infer_project_dir)
-    } else {
-        None
-    };
-    let (mut app, title) = if let Some(p) = &cli.segmentum {
-        match sectorforge_viewer::segmentum_view::load_segmentum_bundle(p) {
-            Ok(bundle) => {
-                let t = format!("sectorforge — {}", bundle.segmentum.id);
-                (App::new_segmentum(bundle), t)
-            }
-            Err(e) => {
-                eprintln!("failed to load segmentum json '{p}': {e}");
-                return ExitCode::from(2);
-            }
-        }
-    } else if let Some(p) = path {
-        match sectorforge::load_sector_json(&p) {
-            Ok(s) => {
-                let t = format!("sectorforge — {}", s.id);
-                (App::new_with_source(s, p.clone().into_std_path_buf()), t)
-            }
-            Err(e) => {
-                eprintln!("failed to load sector json '{p}': {e}");
-                return ExitCode::from(2);
-            }
-        }
-    } else {
-        eprintln!("no sector.json found — launching editor with no sector loaded");
-        (App::new_empty(), "sectorforge — editor".to_string())
-    };
-    if let Some(dir) = project_dir {
-        app = app.with_project_dir(dir.into_std_path_buf());
-    }
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1400.0, 900.0])
         .with_title(title);
@@ -108,6 +79,27 @@ fn main() -> ExitCode {
     }
 }
 
+/// Opens what `cli` names. Returns the app and the window title.
+fn open(cli: &Cli) -> Result<(App, String), String> {
+    if let Some(p) = &cli.segmentum {
+        let bundle = sectorforge_viewer::segmentum_view::load_segmentum_bundle(p)
+            .map_err(|e| format!("failed to load segmentum json '{p}': {e}"))?;
+        let title = format!("sectorforge — {}", bundle.segmentum.id);
+        return Ok((App::new_segmentum(bundle), title));
+    }
+    let Some(path) = resolve_sector_path(cli)? else {
+        eprintln!("no sector.json found — launching editor with no sector loaded");
+        return Ok((App::new_empty(), "sectorforge — editor".to_string()));
+    };
+    let sector = sectorforge::load_sector_json(&path)
+        .map_err(|e| format!("failed to load sector json '{path}': {e}"))?;
+    let title = format!("sectorforge — {}", sector.id);
+    Ok((
+        App::new_with_source(sector, path.into_std_path_buf()),
+        title,
+    ))
+}
+
 /// Resolve the sector.json to load at startup.
 ///
 /// - `Ok(None)` — no load argument given; the caller launches an empty editor.
@@ -131,7 +123,7 @@ fn resolve_sector_path(cli: &Cli) -> Result<Option<Utf8PathBuf>, String> {
             dir.join("out").join("sector.json"),
             dir.join("sector.json"),
         ];
-        if let Some(hit) = candidates.iter().find(|c| c.is_file()) {
+        if let Some(hit) = candidates.iter().find(|c| sectorforge::fs::is_file(c)) {
             return Ok(Some(hit.clone()));
         }
         let tried = candidates
@@ -144,20 +136,6 @@ fn resolve_sector_path(cli: &Cli) -> Result<Option<Utf8PathBuf>, String> {
         ));
     }
     Ok(None)
-}
-
-/// Infer the editor's project root from a resolved sector.json path: when the
-/// file sits in an `out/` dir (`<root>/out/sector.json`), the root is its
-/// grandparent; otherwise there is no inferable project root. Mirrors the
-/// auto-detect in app/lifecycle.rs so all three `--project` input forms
-/// (project dir, out dir, file) collapse to the same root.
-fn infer_project_dir(sector: &Utf8Path) -> Option<Utf8PathBuf> {
-    let parent = sector.parent()?;
-    if parent.file_name() == Some("out") {
-        Some(parent.parent()?.to_path_buf())
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]
@@ -246,20 +224,7 @@ mod tests {
         let dir = utf8(tmp.path().to_path_buf());
         let err = resolve_sector_path(&cli(None, Some(dir.as_str()))).unwrap_err();
         assert!(err.contains("no sector.json found"), "{err}");
-        assert!(err.contains("out/sector.json"), "{err}");
-    }
-
-    #[test]
-    fn infer_project_dir_from_out_layout() {
-        // All three input forms resolve to <root>/out/sector.json, so the
-        // project root is always the grandparent.
-        let p = Utf8PathBuf::from("/x/proj/out/sector.json");
-        assert_eq!(infer_project_dir(&p), Some(Utf8PathBuf::from("/x/proj")));
-    }
-
-    #[test]
-    fn infer_project_dir_none_outside_out_layout() {
-        let p = Utf8PathBuf::from("/x/proj/sector.json");
-        assert_eq!(infer_project_dir(&p), None);
+        let tried = dir.join("out").join("sector.json");
+        assert!(err.contains(tried.as_str()), "{err}");
     }
 }

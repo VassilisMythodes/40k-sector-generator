@@ -13,15 +13,17 @@ mod routes_panel;
 mod settings_panel;
 mod system_panel;
 mod toolbar;
-mod ui_helpers;
+pub(crate) mod ui_helpers;
 mod world_panel;
 
 pub(crate) use dialogs::draw_dialog;
 pub(crate) use factions_panel::show_factions;
-pub(crate) use map_panel::show_map;
+pub(crate) use map_panel::{show_map, show_tools};
 pub(crate) use routes_panel::show_routes;
 pub(crate) use settings_panel::show_settings;
 pub use state::EditorState;
 pub(crate) use system_panel::show_system_inspector;
 pub(crate) use toolbar::editor_toolbar;
+#[cfg(test)]
+pub(crate) use ui_helpers::{draw, find, press, THEME};
 pub(crate) use world_panel::show_world_inspector;

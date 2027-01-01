@@ -70,10 +70,14 @@ pub(super) fn emit_subsector_events(
             .map(|s| s.name.as_ref())
             .unwrap_or(cap_sys.as_str());
         let text = match &sub.summary.subsector_capital_world_id {
-            Some(wid) => format!(
-                "{} was elevated around {sys_name}; {} became the recorded capital world.",
-                sub.name, wid
-            ),
+            Some(wid) => {
+                let world = ctx.sector.all_worlds().find(|w| w.id == *wid);
+                let world = world.map_or(wid.as_str(), |w| &w.name);
+                format!(
+                    "{} was elevated around {sys_name}; {world} became the recorded capital world.",
+                    sub.name
+                )
+            }
             None => format!(
                 "{sub} was charted as an administrative subsector around {sys_name}.",
                 sub = sub.name

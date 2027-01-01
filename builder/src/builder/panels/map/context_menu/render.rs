@@ -240,7 +240,7 @@ pub(super) fn render_multi_selection_menu(
             }
         });
     } else if ui
-        .selectable_label(false, format!("✕ DELETE ALL ({})", ids.len()))
+        .selectable_label(false, format!("✖ DELETE ALL ({})", ids.len()))
         .clicked()
     {
         if let Some(menu) = state.map_view.sector_context_menu.as_mut() {
@@ -339,7 +339,7 @@ pub(super) fn render_route_menu(ui: &mut egui::Ui, state: &mut BuilderState, id:
     if ui.selectable_label(false, "FOCUS ROUTE").clicked() {
         close |= apply_sector_menu_action(state, SectorMenuAction::FocusRoute { id: id.clone() });
     }
-    if ui.selectable_label(false, "✕ REMOVE ROUTE").clicked() {
+    if ui.selectable_label(false, "✖ REMOVE ROUTE").clicked() {
         close |= apply_sector_menu_action(state, SectorMenuAction::RemoveRoute { id: id.clone() });
     }
 

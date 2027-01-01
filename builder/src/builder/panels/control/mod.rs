@@ -33,6 +33,7 @@ use sectorforge_gui_core::sector_view::SectorMapCache;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::command::BuilderCommand;
+use crate::builder::state::generation_ops::leading_factions;
 use crate::builder::state::{BuilderTab, ControlOverlay, EntityRef, ModalKind};
 use crate::builder::BuilderState;
 
@@ -160,7 +161,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Control");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Who holds each world and system — presence, dominance, control state, and claims.",
     );
     ui.separator();
@@ -193,6 +194,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                 claims::show_world_list(col!(), state);
                 let _ = next; // final col!() bump is intentionally unread
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -235,7 +237,7 @@ fn show_overlay_toggles(ui: &mut Ui, state: &mut BuilderState) {
             }
         });
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             "Recolours the map by the chosen measure: who projects the most reach, whose influence-field dominates a cell, or which faction leads on a single presence axis.",
         );
     });
@@ -303,7 +305,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
 
         let mut remove_at: Option<usize> = None;
         let mut edits: Vec<(usize, WorldFactionPresence)> = Vec::new();
-        let mut lock_toggles: Vec<(FactionId, bool)> = Vec::new();
+        let mut lock_toggles = Vec::new();
 
         egui::ScrollArea::vertical()
             .id_salt(("c1_scroll", world_id.as_str()))
@@ -312,11 +314,10 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                 for (i, p) in presences.iter().enumerate() {
                     let mut edit = p.clone();
                     let mut row_remove = false;
-                    let mut locked = state
-                        .dominance_locked
-                        .contains(&(world_id.clone(), p.faction_id.clone()));
+                    let lock = dominance_lock(&world_id, p);
+                    let mut locked = state.dominance_locked.contains(&lock);
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let label = factions
                                 .iter()
                                 .find(|(fid, _)| fid == &p.faction_id)
@@ -325,7 +326,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             ui.label(RichText::new(label).strong());
                             ui.label(
                                 RichText::new(p.faction_id.as_str())
-                                    .color(Color32::DARK_GRAY)
+                                    .color(palette::chrome_text_dim())
                                     .monospace(),
                             )
                             .on_hover_text("Faction id (schema: faction_id).");
@@ -343,7 +344,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             ui.label("Influence:")
                                 .on_hover_text("How strong this faction is here (schema: influence).");
                             ui_kit::combo(
-                                ("c1_tier", p.faction_id.as_str()),
+                                ("c1_tier", i),
                                 influence_label(edit.influence),
                             )
                             .show_ui(ui, |ui| {
@@ -359,14 +360,14 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             ui.label("Intel:").on_hover_text(
                                 "How confident the player's intel is, 0..=100 (schema: intel_confidence).",
                             );
-                            ui.add(egui::DragValue::new(&mut edit.intel_confidence).range(0..=100));
+                            ui.add(egui::DragValue::new(&mut edit.intel_confidence).range(0..=100).clamp_existing_to_range(false));
                         });
 
                         ui.label(
                             RichText::new("Presence by dimension (0–100)")
-                                .color(Color32::DARK_GRAY),
+                                .color(palette::chrome_text_dim()),
                         );
-                        egui::Grid::new(("c1_dim", p.faction_id.as_str()))
+                        egui::Grid::new(("c1_dim", i))
                             .num_columns(2)
                             .spacing([8.0, 2.0])
                             .show(ui, |ui| {
@@ -393,17 +394,18 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             });
 
                         // §C3 dominance picker + manual lock.
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label("Dominance:").on_hover_text(
-                                "How firmly this faction holds the world (schema: dominance). Auto-derived from the dimensions unless you lock it.",
+                                "How firmly this faction holds the world (schema: dominance). Follows the dimensions when you change them, unless you lock it.",
                             );
                             let score = edit.dimensions.local_control_score();
                             let derived = DominanceState::from_score(score);
-                            if !locked {
+                            if !locked && edit.dimensions != p.dimensions {
                                 edit.dominance = derived;
                             }
+                            let was_locked = locked;
                             ui_kit::combo(
-                                ("c3_dom", p.faction_id.as_str()),
+                                ("c3_dom", i),
                                 dominance_label(edit.dominance),
                             )
                             .show_ui(ui, |ui| {
@@ -421,14 +423,16 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                                     }
                                 }
                             });
-                            let was_locked = locked;
                             ui.checkbox(&mut locked, "Lock")
                                 .on_hover_text("Keep this dominance fixed instead of auto-deriving it");
                             if was_locked != locked {
-                                lock_toggles.push((p.faction_id.clone(), locked));
+                                lock_toggles.push((lock, locked));
+                                if !locked {
+                                    edit.dominance = derived;
+                                }
                             }
                             ui.colored_label(
-                                Color32::DARK_GRAY,
+                                palette::chrome_text_dim(),
                                 format!("auto = {} (score {:.1})", dominance_label(derived), score),
                             );
                         });
@@ -440,44 +444,33 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                     }
                     ui.add_space(2.0);
                 }
+                ui_kit::follow_focus(ui);
             });
 
         // Apply lock toggles to side-table first.
-        for (faction_id, locked) in lock_toggles {
+        for (lock, locked) in lock_toggles {
             if locked {
-                state
-                    .dominance_locked
-                    .insert((world_id.clone(), faction_id));
+                state.dominance_locked.insert(lock);
             } else {
-                state
-                    .dominance_locked
-                    .remove(&(world_id.clone(), faction_id));
+                state.dominance_locked.remove(&lock);
             }
         }
-        // §R4 (CTL-1): per-presence edits + remove route through EditWorld so
+        // §R4 (CTL-1): per-presence edits + remove route through `edit_world` so
         // dimension/tier/intel/dominance tweaks and row removal are undoable.
         // The transient `dominance_locked` side-table is written directly
         // above/below (it is UI lock state, not sector model).
         if !edits.is_empty() || remove_at.is_some() {
-            let id = state.sector.systems[sys_idx].worlds[w_idx].id.clone();
-            let mut draft = state.sector.systems[sys_idx].worlds[w_idx].clone();
-            for (i, p) in edits {
-                if i < draft.factions.len() {
-                    draft.factions[i] = p;
-                }
-            }
             if let Some(i) = remove_at {
-                if i < draft.factions.len() {
-                    let removed = draft.factions.remove(i);
-                    state
-                        .dominance_locked
-                        .remove(&(world_id.clone(), removed.faction_id));
-                }
+                let lock = dominance_lock(&world_id, &presences[i]);
+                state.dominance_locked.remove(&lock);
             }
-            if let Err(e) = state.run(BuilderCommand::EditWorld {
-                world: id,
-                before: None,
-                after: Box::new(draft),
+            if let Err(e) = state.edit_world(world_id.clone(), |w| {
+                for (i, p) in edits {
+                    w.factions[i] = p;
+                }
+                if let Some(i) = remove_at {
+                    w.factions.remove(i);
+                }
             }) {
                 state.feedback.modal = Some(ModalKind::Message(format!("Edit failed: {e}")));
             }
@@ -487,6 +480,15 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
         ui.separator();
         show_add_presence_row(ui, state, &world_id, sys_idx, w_idx, &factions);
     });
+}
+
+/// One faction can be on a world several times, each time with another part of it.
+fn dominance_lock(
+    world: &WorldId,
+    p: &WorldFactionPresence,
+) -> (WorldId, FactionId, Option<FactionId>) {
+    let part = p.subfaction_id.clone();
+    (world.clone(), p.faction_id.clone(), part)
 }
 
 /// Compare only the panel-editable subset of a [`WorldFactionPresence`].
@@ -502,7 +504,7 @@ fn presence_changed(a: &WorldFactionPresence, b: &WorldFactionPresence) -> bool 
 fn dim_slider(ui: &mut Ui, field: &str, value: &mut f32) {
     let (label, help) = dimension_label(field);
     ui.label(label).on_hover_text(help);
-    ui.add(egui::Slider::new(value, 0.0..=100.0).clamping(egui::SliderClamping::Always));
+    ui.add(egui::Slider::new(value, 0.0..=100.0).clamping(egui::SliderClamping::Edits));
 }
 
 fn show_add_presence_row(
@@ -521,10 +523,7 @@ fn show_add_presence_row(
         factions,
     ) {
         super::presence_widgets::PresenceCandidates::NoFactions => {
-            ui_kit::placeholder(
-                ui,
-                "No factions in this sector yet. Add some in the FACTIONS tab to assign presence here.",
-            );
+            ui_kit::placeholder(ui, super::presence_widgets::NO_FACTIONS);
             return;
         }
         super::presence_widgets::PresenceCandidates::AllPresent => {
@@ -549,7 +548,7 @@ fn show_add_presence_row(
     };
     let mut buf: Buf = ui.data_mut(|d| d.get_temp::<Buf>(buf_id).unwrap_or(default));
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Add faction:");
         let label = candidates
             .iter()
@@ -559,7 +558,8 @@ fn show_add_presence_row(
         if !candidates.iter().any(|(fid, _)| fid == &buf.faction) {
             buf.faction = candidates[0].0.clone();
         }
-        ui_kit::combo(("c2_fac", world_id.as_str()), label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(("c2_fac", world_id.as_str()), label);
+        list.truncate().show_ui(ui, |ui| {
             for (fid, n) in &candidates {
                 if ui
                     .selectable_label(&buf.faction == fid, n)
@@ -570,6 +570,8 @@ fn show_add_presence_row(
                 }
             }
         });
+        // A list does not go to the next line by itself.
+        ui.end_row();
         ui_kit::combo(("c2_tier", world_id.as_str()), influence_label(buf.tier)).show_ui(
             ui,
             |ui| {
@@ -679,62 +681,44 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
             }
         }
 
-        // §C5 primary_factions: auto-derive top-3 unless locked.
+        // §C5 primary_factions: `edit_world` keeps the top-3 current unless locked.
         ui.add_space(4.0);
         let mut locked = state.primary_factions_locked.contains(&system_id);
-        let derived: Vec<FactionId> = {
-            let summary = derive_system_control(&state.sector.systems[sys_idx]);
-            summary
-                .top_factions
-                .iter()
-                .take(3)
-                .map(|s| s.faction_id.clone())
-                .collect()
-        };
-        // §R4 / §C5 (IMPROVEMENT_REVIEW E2): the auto-derived top-3 is denormalized
-        // document state mirroring presence. Like the passive LD4 chronicle refresh,
-        // this reconcile stays OFF the undo bus — dispatching a command here would
-        // inject an undo entry on mere tab navigation and fight undo (undo → re-derive
-        // from unchanged presence → re-dispatch). Write only on real change and mark
-        // the project dirty so the reconciled value saves. The "↺ Re-derive" button
-        // below routes through EditSystem; when locked, the manual override is kept.
-        if !locked && state.sector.systems[sys_idx].primary_factions != derived {
-            state.sector.systems[sys_idx].primary_factions = derived.clone();
-            state.dirty = true;
-        }
+        let mut derive = false;
         let factions = &state.sector.systems[sys_idx].primary_factions.clone();
         ui.horizontal(|ui| {
             ui.label(RichText::new("Leading factions").strong())
                 .on_hover_text(
-                    "The top factions ranked in this system (schema: primary_factions). Auto-derived from presence unless you override it.",
+                    "The top factions ranked in this system (schema: primary_factions). Ranked again when you change who is present, unless you override it.",
                 );
-            let was_locked = locked;
-            ui.checkbox(&mut locked, "Override")
-                .on_hover_text("Keep this list fixed instead of auto-deriving the top 3");
-            if was_locked != locked {
+            if ui
+                .checkbox(&mut locked, "Override")
+                .on_hover_text("Keep this list fixed instead of auto-deriving the top 3")
+                .changed()
+            {
                 if locked {
                     state.primary_factions_locked.insert(system_id.clone());
                 } else {
-                    state.primary_factions_locked.remove(&system_id);
+                    derive = true;
                 }
-                state.dirty = true;
             }
-            if ui
+            derive |= ui
                 .small_button("↺ Re-derive")
                 .on_hover_text("Clear the override and rank the top factions from presence again")
-                .clicked()
-            {
-                // §R4 (CTL-3): Recompute writes derived primary_factions via
-                // EditSystem so the override-clear is undoable. The transient
-                // `primary_factions_locked` table is UI lock state (direct).
-                state.primary_factions_locked.remove(&system_id);
-                let id = state.sector.systems[sys_idx].id.clone();
-                if let Err(e) = state.edit_system(id, |sys| sys.primary_factions = derived.clone())
-                {
+                .clicked();
+        });
+        if derive {
+            // §R4 (CTL-3): through EditSystem, so that it is undoable. The transient
+            // `primary_factions_locked` table is UI lock state (direct).
+            state.primary_factions_locked.remove(&system_id);
+            let leading = leading_factions(&state.sector.systems[sys_idx]);
+            if leading != *factions {
+                let id = system_id.clone();
+                if let Err(e) = state.edit_system(id, |s| s.primary_factions = leading) {
                     state.feedback.modal = Some(ModalKind::Message(format!("Edit failed: {e}")));
                 }
             }
-        });
+        }
         if factions.is_empty() {
             ui_kit::placeholder(
                 ui,
@@ -746,7 +730,7 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
                     ui.label(
                         RichText::new(format!("{}. {}", rank + 1, fid))
                             .monospace()
-                            .color(Color32::LIGHT_BLUE),
+                            .color(palette::info()),
                     )
                     .on_hover_text(format!("id: {fid}"));
                 }
@@ -761,7 +745,7 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
             .map(|s| super::system::system_state_label(s).to_string())
             .unwrap_or_else(|| "—".to_string());
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             format!(
                 "Derived: state {}  ·  dominant {}  ·  sovereign {}  ·  orbital {}  ·  economic {}  ·  hidden {}",
                 state_text,
@@ -798,7 +782,7 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
                     let w = &state.sector.systems[wsi].worlds[wwi];
                     let s = derive_world_control(w);
                     ui.colored_label(
-                        Color32::DARK_GRAY,
+                        palette::chrome_text_dim(),
                         format!(
                             "World {}: dominant {} · sovereign {} · occupier {} · score {:.1} · contested {}",
                             w.name,
@@ -822,7 +806,7 @@ fn show_power_profile_preview(ui: &mut Ui, state: &mut BuilderState) {
     ui_kit::collapsing_section(
         ui,
         "ctrl_power_profile",
-        "Power projection preview (§C6)",
+        "Power projection preview",
         false,
         |ui| {
             let power = aggregate_faction_power(&state.sector.systems);
@@ -833,7 +817,7 @@ fn show_power_profile_preview(ui: &mut Ui, state: &mut BuilderState) {
                 );
                 return;
             }
-            egui::ScrollArea::vertical()
+            egui::ScrollArea::both()
                 .id_salt("c6_scroll")
                 .max_height(220.0)
                 .show(ui, |ui| {
@@ -903,9 +887,9 @@ fn power_color(v: f32) -> Color32 {
     } else if v >= 10.0 {
         palette::warning()
     } else if v >= 1.0 {
-        Color32::LIGHT_GRAY
+        palette::chrome_text()
     } else {
-        Color32::DARK_GRAY
+        palette::chrome_text_dim()
     }
 }
 
@@ -940,12 +924,13 @@ fn show_contested_summary(ui: &mut Ui, state: &mut BuilderState) {
                 );
                 return;
             }
+            let row = ui.spacing().interact_size.y;
             egui::ScrollArea::vertical()
                 .id_salt("cl3_scroll")
                 .max_height(140.0)
-                .show(ui, |ui| {
-                    for (si, wi, distinct) in contested {
-                        let w = &state.sector.systems[si].worlds[wi];
+                .show_rows(ui, row, contested.len(), |ui, shown| {
+                    for (si, wi, distinct) in &contested[shown] {
+                        let w = &state.sector.systems[*si].worlds[*wi];
                         let label = format!(
                             "{}  ({} distinct claimants, {} claims)",
                             w.name,
@@ -953,8 +938,8 @@ fn show_contested_summary(ui: &mut Ui, state: &mut BuilderState) {
                             w.claims.len()
                         );
                         let wid = w.id.clone();
-                        let sys_id = state.sector.systems[si].id.clone();
-                        ui.horizontal(|ui| {
+                        let sys_id = state.sector.systems[*si].id.clone();
+                        ui.horizontal_wrapped(|ui| {
                             if ui
                                 .small_button("🌐 Open world")
                                 .on_hover_text("Jump to this world in the WORLD tab")
@@ -968,6 +953,7 @@ fn show_contested_summary(ui: &mut Ui, state: &mut BuilderState) {
                             ui.label(RichText::new(label).color(palette::warning()));
                         });
                     }
+                    ui_kit::follow_focus(ui);
                 });
         },
     );
@@ -989,10 +975,7 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                 .map(|f| (f.id.clone(), f.name.to_string()))
                 .collect();
             if factions.is_empty() {
-                ui_kit::placeholder(
-                    ui,
-                    "No factions in this sector yet. Add some in the FACTIONS tab to convert their claims.",
-                );
+                ui_kit::placeholder(ui, super::presence_widgets::NO_FACTIONS);
                 return;
             }
             let id = egui::Id::new("cl4_bulk_buf");
@@ -1013,14 +996,15 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                 ui,
                 "Rewrite every claim of one kind held by a faction into another kind, across all worlds, in one step.",
             );
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Faction:");
                 let label = factions
                     .iter()
                     .find(|(fid, _)| fid == &buf.faction)
                     .map(|(_, n)| n.clone())
                     .unwrap_or_else(|| "(none)".into());
-                ui_kit::combo("cl4_faction", label).show_ui(ui, |ui| {
+                let list = ui_kit::combo("cl4_faction", label);
+                list.truncate().show_ui(ui, |ui| {
                     for (fid, n) in &factions {
                         if ui
                             .selectable_label(&buf.faction == fid, n)
@@ -1031,6 +1015,8 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                         }
                     }
                 });
+                // A list does not go to the next line by itself.
+                ui.end_row();
                 ui.label("From:");
                 ui_kit::combo("cl4_from", claim_label(buf.from)).show_ui(ui, |ui| {
                     for k in CLAIM_TYPES {
@@ -1038,6 +1024,7 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                             .on_hover_text(format!("schema: {}", k.as_slug()));
                     }
                 });
+                ui.end_row();
                 ui.label("Into:");
                 ui_kit::combo("cl4_to", claim_label(buf.to)).show_ui(ui, |ui| {
                     for k in CLAIM_TYPES {
@@ -1048,9 +1035,10 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
             });
 
             let matches = count_bulk_matches(state, &buf.faction, buf.from);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(format!("{matches} matching claim(s)")).color(Color32::DARK_GRAY),
+                    RichText::new(format!("{matches} matching claim(s)"))
+                        .color(palette::chrome_text_dim()),
                 );
                 let same = buf.from == buf.to;
                 let disabled = matches == 0 || same;
@@ -1066,7 +1054,10 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                     let _ = apply_bulk_convert(state, &buf.faction, buf.from, buf.to);
                 }
                 if same {
-                    ui.colored_label(Color32::DARK_GRAY, "From and Into match — nothing to do");
+                    ui.colored_label(
+                        palette::chrome_text_dim(),
+                        "From and Into match — nothing to do",
+                    );
                 }
             });
 

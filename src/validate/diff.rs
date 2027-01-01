@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
 
+use crate::conflict::ConflictState;
 use crate::errors::SectorError;
 use crate::ids::{FactionId, RouteId, SystemId, WorldId};
 use crate::sector_model::{
@@ -163,6 +164,11 @@ pub struct SystemDiff {
     pub sovereign_after: Option<FactionId>,
     pub occupier_before: Option<FactionId>,
     pub occupier_after: Option<FactionId>,
+    /// Both only when [`conflict_text`] has something to tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_before: Option<ConflictState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_after: Option<ConflictState>,
     pub primary_factions_added: Vec<FactionId>,
     pub primary_factions_removed: Vec<FactionId>,
     pub worlds_added: Vec<WorldRef>,
@@ -192,6 +198,11 @@ pub struct WorldDiff {
     pub hidden_master_after: Option<FactionId>,
     pub contested_before: bool,
     pub contested_after: bool,
+    /// Both only when [`conflict_text`] has something to tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_before: Option<ConflictState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_after: Option<ConflictState>,
     pub claims_added: Vec<FactionClaim>,
     pub claims_removed: Vec<FactionClaim>,
     pub claim_strength_changes: Vec<ClaimStrengthDelta>,
@@ -458,12 +469,43 @@ fn diff_systems(
     out.systems_changed = changed;
 }
 
+/// What differs between two states of a conflict, such as `intensity 70 → 74`. Empty when
+/// only the age does, because that grows in every turn.
+#[must_use]
+pub fn conflict_text(before: &ConflictState, after: &ConflictState) -> String {
+    let parts = |c: &ConflictState| {
+        [
+            ("intensity", c.intensity.to_string()),
+            ("momentum", c.momentum.to_string()),
+            ("mobilisation", c.mobilisation.to_string()),
+            ("attacker", opt(&c.attacker)),
+            ("defender", opt(&c.defender)),
+            ("visible controller", opt(&c.visible_controller)),
+        ]
+    };
+    let pairs = parts(before).into_iter().zip(parts(after));
+    pairs
+        .filter(|(a, b)| a != b)
+        .map(|((what, a), (_, b))| format!("{what} {a} → {b}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn conflict_change(
+    a: &ConflictState,
+    b: &ConflictState,
+) -> (Option<ConflictState>, Option<ConflictState>) {
+    let changed = !conflict_text(a, b).is_empty();
+    changed.then(|| (a.clone(), b.clone())).unzip()
+}
+
 fn system_diff(a: &GeneratedSystem, b: &GeneratedSystem, cfg: &DiffConfig) -> Option<SystemDiff> {
     let renamed = a.name != b.name;
     let state_changed = a.control.state != b.control.state;
     let dominant_changed = a.control.dominant != b.control.dominant;
     let sovereign_changed = a.control.sovereign != b.control.sovereign;
     let occupier_changed = a.control.orbital_controller != b.control.orbital_controller;
+    let (conflict_before, conflict_after) = conflict_change(&a.conflict, &b.conflict);
 
     let a_pf: BTreeSet<&str> = a.primary_factions.iter().map(|s| s.as_ref()).collect();
     let b_pf: BTreeSet<&str> = b.primary_factions.iter().map(|s| s.as_ref()).collect();
@@ -481,6 +523,7 @@ fn system_diff(a: &GeneratedSystem, b: &GeneratedSystem, cfg: &DiffConfig) -> Op
         || dominant_changed
         || sovereign_changed
         || occupier_changed
+        || conflict_before.is_some()
         || !pf_added.is_empty()
         || !pf_removed.is_empty()
         || !worlds_added.is_empty()
@@ -503,6 +546,8 @@ fn system_diff(a: &GeneratedSystem, b: &GeneratedSystem, cfg: &DiffConfig) -> Op
         sovereign_after: b.control.sovereign.clone(),
         occupier_before: a.control.orbital_controller.clone(),
         occupier_after: b.control.orbital_controller.clone(),
+        conflict_before,
+        conflict_after,
         primary_factions_added: pf_added,
         primary_factions_removed: pf_removed,
         worlds_added,
@@ -548,12 +593,14 @@ fn world_diff(a: &GeneratedWorld, b: &GeneratedWorld) -> Option<WorldDiff> {
         || a.control.occupier != b.control.occupier
         || a.control.hidden_master != b.control.hidden_master
         || a.control.contested != b.control.contested;
+    let (conflict_before, conflict_after) = conflict_change(&a.conflict, &b.conflict);
 
     let (claims_added, claims_removed, claim_strength_changes) = diff_claims(&a.claims, &b.claims);
     let (presences_added, presences_removed) = diff_presences(&a.factions, &b.factions);
 
     let any = renamed
         || control_changed
+        || conflict_before.is_some()
         || !claims_added.is_empty()
         || !claims_removed.is_empty()
         || !claim_strength_changes.is_empty()
@@ -577,6 +624,8 @@ fn world_diff(a: &GeneratedWorld, b: &GeneratedWorld) -> Option<WorldDiff> {
         hidden_master_after: b.control.hidden_master.clone(),
         contested_before: a.control.contested,
         contested_after: b.control.contested,
+        conflict_before,
+        conflict_after,
         claims_added,
         claims_removed,
         claim_strength_changes,
@@ -857,6 +906,9 @@ pub fn render_markdown(d: &SectorDiff, cfg: &DiffConfig) -> String {
                         opt(&sd.occupier_after)
                     );
                 }
+                if let (Some(a), Some(b)) = (&sd.conflict_before, &sd.conflict_after) {
+                    wln!(s, "  - Conflict: {}", conflict_text(a, b));
+                }
                 if !sd.primary_factions_added.is_empty() {
                     wln!(
                         s,
@@ -984,7 +1036,7 @@ pub fn render_markdown(d: &SectorDiff, cfg: &DiffConfig) -> String {
     }
 
     if !d.stance_changes.is_empty() {
-        wln!(s, "\n## Diplomacy changes (§4)");
+        wln!(s, "\n## Diplomacy changes");
         wln!(s, "\n| A | B | Before | After |\n|---|---|---|---|");
         for c in &d.stance_changes {
             wln!(
@@ -999,7 +1051,7 @@ pub fn render_markdown(d: &SectorDiff, cfg: &DiffConfig) -> String {
     }
     if !(d.regions_added.is_empty() && d.regions_removed.is_empty() && d.regions_changed.is_empty())
     {
-        wln!(s, "\n## Warp regions (§5)");
+        wln!(s, "\n## Warp regions");
         for r in &d.regions_added {
             wln!(s, "- ADDED `{}` {:?} ({} hexes)", r.id, r.kind, r.hex_count);
         }
@@ -1028,7 +1080,7 @@ pub fn render_markdown(d: &SectorDiff, cfg: &DiffConfig) -> String {
         && d.stranded_added.is_empty()
         && d.stranded_removed.is_empty())
     {
-        wln!(s, "\n## Economy (§12)");
+        wln!(s, "\n## Economy");
         if !d.economy_balance_changes.is_empty() {
             wln!(
                 s,
@@ -1108,6 +1160,9 @@ fn render_world_change(s: &mut String, wd: &WorldDiff) {
             wd.contested_before,
             wd.contested_after
         );
+    }
+    if let (Some(a), Some(b)) = (&wd.conflict_before, &wd.conflict_after) {
+        wln!(s, "    - Conflict: {}", conflict_text(a, b));
     }
     if !wd.claims_added.is_empty() {
         wln!(

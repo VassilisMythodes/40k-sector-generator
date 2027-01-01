@@ -186,14 +186,14 @@ const COMMAND_NAME_ROUTES: &[(&str, BuilderTab)] = &[
     ("Add faction", BuilderTab::Factions),
     ("Remove faction", BuilderTab::Factions),
     ("Apply faction power", BuilderTab::Control),
-    ("Set archetype", BuilderTab::Control),
-    ("Set orbital assets", BuilderTab::Control),
-    ("Set blockade report", BuilderTab::Control),
+    ("Set archetype", BuilderTab::System),
+    ("Set orbital assets", BuilderTab::System),
+    ("Set blockade report", BuilderTab::System),
     ("Set surface regions", BuilderTab::World),
-    ("Set world conflict", BuilderTab::Control),
-    ("Set system conflict", BuilderTab::Control),
-    ("Set world stability", BuilderTab::Control),
-    ("Advance conflict ticks", BuilderTab::Control),
+    ("Set world conflict", BuilderTab::World),
+    ("Set system conflict", BuilderTab::System),
+    ("Set world stability", BuilderTab::World),
+    ("Advance conflict ticks", BuilderTab::System),
     ("Add region", BuilderTab::Regions),
     ("Remove region", BuilderTab::Regions),
     ("Edit region", BuilderTab::Regions),
@@ -207,22 +207,23 @@ const COMMAND_NAME_ROUTES: &[(&str, BuilderTab)] = &[
 
 /// A fuzzy subsequence match of `query` against `haystack`, both folded to
 /// lowercase. Returns `None` when `query` is not a subsequence of `haystack`;
-/// otherwise a score where lower is a tighter match. The score rewards:
-/// contiguous runs (each matched char adjacent to the previous costs 0) and an
-/// early first match; gaps add to the score. An empty query matches everything
-/// with score 0 (catalog order preserved). Deterministic and crate-free.
+/// otherwise a score where lower is a tighter match: 0 when a word starts with
+/// the query, 1 when a word contains it, and 2 or more when only its letters
+/// are there, the more the later they start and the more gaps they have. An
+/// empty query matches everything with score 0 (catalog order preserved).
+/// Deterministic and crate-free.
 #[must_use]
 pub fn fuzzy_score(query: &str, haystack: &str) -> Option<u32> {
-    if query.is_empty() {
-        return Some(0);
+    let (hay, needle) = (haystack.to_lowercase(), query.to_lowercase());
+    if let Some(at) = hay.find(&needle) {
+        return Some(u32::from(hay[..at].ends_with(char::is_alphanumeric)));
     }
-    let hay: Vec<char> = haystack.chars().flat_map(char::to_lowercase).collect();
-    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let hay: Vec<char> = hay.chars().collect();
 
-    let mut score: u32 = 0;
+    let mut score: u32 = 2;
     let mut hay_idx = 0usize;
     let mut last_match: Option<usize> = None;
-    for &nc in &needle {
+    for nc in needle.chars() {
         let mut found = None;
         while hay_idx < hay.len() {
             if hay[hay_idx] == nc {
@@ -234,8 +235,7 @@ pub fn fuzzy_score(query: &str, haystack: &str) -> Option<u32> {
         }
         let pos = found?;
         match last_match {
-            // First matched char: penalise a late start so a prefix hit ranks
-            // above a mid-string hit.
+            // First matched char: penalise a late start.
             None => score = score.saturating_add(pos as u32),
             // Subsequent chars: each skipped haystack char between matches is a
             // gap; contiguous matches add nothing.
@@ -332,6 +332,7 @@ pub fn show(ctx: &egui::Context, state: &mut BuilderState) {
 
             egui::ScrollArea::vertical()
                 .max_height(360.0)
+                .min_scrolled_height(360.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if filtered.is_empty() {
@@ -353,11 +354,10 @@ pub fn show(ctx: &egui::Context, state: &mut BuilderState) {
         });
 
     if let Some(action) = chosen {
+        // First, because the action may open a window that says what went wrong.
+        state.feedback.modal = None;
         invoke(state, action);
-        close = true;
-    }
-
-    if close {
+    } else if close {
         state.feedback.modal = None;
     } else {
         // Persist the live query + highlight back onto the modal.
@@ -376,35 +376,24 @@ pub fn invoke(state: &mut BuilderState, action: PaletteAction) {
         PaletteAction::RunCommand(cmd) => {
             if let Err(e) = state.run(cmd.build()) {
                 state.feedback.modal = Some(ModalKind::Message(format!("command failed: {e}")));
-                return;
             }
         }
         PaletteAction::AppAction(app) => match app {
             AppAction::Undo => {
                 if let Err(e) = state.undo() {
                     state.feedback.modal = Some(ModalKind::Message(format!("undo failed: {e}")));
-                    return;
                 }
             }
             AppAction::Redo => {
                 if let Err(e) = state.redo() {
                     state.feedback.modal = Some(ModalKind::Message(format!("redo failed: {e}")));
-                    return;
                 }
             }
-            AppAction::Save => {
-                if let Err(e) = crate::builder::project_io::save_project(state) {
-                    state.feedback.modal = Some(ModalKind::Message(format!("save failed: {e}")));
-                    return;
-                }
+            AppAction::Save => super::save_project::save_everything(state),
+            AppAction::TakeSnapshot => {
+                state.snapshot("palette: snapshot");
             }
-            AppAction::TakeSnapshot => state.snapshot("palette: snapshot"),
         },
-    }
-    // Defensive: clear any open palette modal once the action ran cleanly (the
-    // `show` caller also clears it, but `invoke` is `pub` for tests).
-    if matches!(state.feedback.modal, Some(ModalKind::CommandPalette { .. })) {
-        state.feedback.modal = None;
     }
 }
 
@@ -491,6 +480,16 @@ mod tests {
 
         // A query that is not a subsequence of any label yields nothing.
         assert!(filter(&c, "zzqxzzqx").is_empty());
+    }
+
+    /// The name of a tab and Enter open that tab.
+    #[test]
+    fn the_name_of_a_tab_finds_it_first() {
+        let c = catalog();
+        for &tab in BuilderTab::ALL {
+            let first = filter(&c, &tab.label().to_lowercase())[0];
+            assert_eq!(c[first].action, PaletteAction::SwitchTab(tab));
+        }
     }
 
     /// `fuzzy_score` is a subsequence test: present in order → Some, absent →

@@ -17,7 +17,7 @@
 //! [`BuilderState`] side-tables and `BuilderState::recompute_economy` rewrites
 //! the live report.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::economy::{
     EconomyConfig, ResourceVector, StrategicOutput, StrategicPriority, SupplyRisk, TitheStatus,
@@ -29,7 +29,7 @@ use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::state::{BuilderTab, EntityRef};
-use crate::builder::BuilderState;
+use crate::builder::{BuilderState, DerivationKind};
 
 /// Human label for a `ResourceVector` component key (§E1). Falls back to the raw
 /// key for any future field so nothing renders blank.
@@ -113,7 +113,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Economy");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Tune what each world and system produces, find stranded worlds, and preview supply lines on the map.",
     );
     ui.separator();
@@ -135,12 +135,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
             ui_kit::columns_responsive(ui, 2, 460.0, |cols| {
                 let n = cols.len();
                 {
-                    // Left column: the per-world / per-system override editors and
-                    // the economy.toml config editor.
+                    // Left column: the per-world override editor and the
+                    // economy.toml config editor.
                     let left = &mut cols[0];
                     show_world_override_editor(left, state);
-                    left.add_space(4.0);
-                    show_system_override_editor(left, state);
                     left.add_space(4.0);
                     show_economy_config_editor(left, state);
                 }
@@ -155,6 +153,13 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     show_heatmap_picker(right, state);
                 }
             });
+            ui.add_space(4.0);
+            // This table is too wide for one column, and for a narrow window.
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                show_system_override_editor(ui, state);
+                ui_kit::follow_focus(ui);
+            });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -164,20 +169,21 @@ fn show_header_actions(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         if ui
             .button("↺  Re-derive economy")
-            .on_hover_text("Recompute every world and system figure from the current map and economy settings")
+            .on_hover_text("Recompute every world and system figure from the current map and economy settings. Figures that you set by hand stay, except those that an older version of this program has saved.")
             .clicked()
         {
             state.recompute_economy();
         }
-        let enabled = state.sector.economy.enabled;
-        let badge = if enabled {
-            RichText::new("● Figures up to date").color(palette::success())
-        } else {
-            RichText::new("● Not derived yet — click Re-derive")
+        let badge = if !state.sector.economy.enabled {
+            RichText::new("● Not derived yet — click Re-derive").color(palette::warning())
+        } else if state.derivations.is_stale(DerivationKind::Economy) {
+            RichText::new("● Older than your last changes — click Re-derive")
                 .color(palette::warning())
+        } else {
+            RichText::new("● Figures up to date").color(palette::success())
         };
         ui.label(badge).on_hover_text(
-            "Whether the economy figures have been computed for this sector (schema: economy.enabled).",
+            "Whether the economy figures have been computed for the sector as it is now (schema: economy.enabled).",
         );
         ui.label(format!(
             "{} worlds · {} systems · {} routes · {} supply links",
@@ -222,7 +228,7 @@ fn resource_badge(key: &str, value: f32) -> RichText {
     } else if value <= -20.0 {
         palette::danger()
     } else {
-        Color32::GRAY
+        palette::chrome_text_dim()
     };
     RichText::new(label).color(colour).monospace()
 }
@@ -234,9 +240,9 @@ fn strategic_badge(key: &str, value: f32) -> RichText {
     } else if value >= 35.0 {
         palette::warning()
     } else if value > 0.0 {
-        Color32::GRAY
+        palette::chrome_text()
     } else {
-        Color32::DARK_GRAY
+        palette::chrome_text_dim()
     };
     RichText::new(label).color(colour).monospace()
 }
@@ -333,9 +339,14 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                 for key in RESOURCE_KEYS {
                     ui.label(resource_human(key))
                         .on_hover_text(format!("schema: {key}"));
-                    let mut v = vector.get(key);
+                    // Rounded here: the slider reports its own rounding as an edit.
+                    let mut v = vector.get(key).round();
                     if ui
-                        .add(egui::Slider::new(&mut v, -100.0..=100.0).fixed_decimals(0))
+                        .add(
+                            egui::Slider::new(&mut v, -100.0..=100.0)
+                                .fixed_decimals(0)
+                                .clamping(egui::SliderClamping::Edits),
+                        )
                         .changed()
                     {
                         set_vector_field(&mut vector, key, v);
@@ -348,7 +359,7 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
             let badge = if pinned {
                 RichText::new("● Your values").color(palette::success())
             } else {
-                RichText::new("● Auto-derived").color(Color32::GRAY)
+                RichText::new("● Auto-derived").color(palette::chrome_text_dim())
             };
             ui.label(badge).on_hover_text(
                 "“Your values” means this world is pinned to the figures you set; otherwise they follow the economy settings.",
@@ -397,9 +408,13 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                 for key in STRATEGIC_RESOURCE_KEYS {
                     ui.label(strategic_human(key))
                         .on_hover_text(format!("schema: {key}"));
-                    let mut v = strat.get(key);
+                    let mut v = strat.get(key).round();
                     if ui
-                        .add(egui::Slider::new(&mut v, 0.0..=100.0).fixed_decimals(0))
+                        .add(
+                            egui::Slider::new(&mut v, 0.0..=100.0)
+                                .fixed_decimals(0)
+                                .clamping(egui::SliderClamping::Edits),
+                        )
                         .changed()
                     {
                         set_strategic_field(&mut strat, key, v);
@@ -412,7 +427,7 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
             let badge = if pinned {
                 RichText::new("● Your values").color(palette::success())
             } else {
-                RichText::new("● Auto-derived").color(Color32::GRAY)
+                RichText::new("● Auto-derived").color(palette::chrome_text_dim())
             };
             ui.label(badge).on_hover_text(
                 "“Your values” means this world is pinned to the figures you set; otherwise they follow the economy settings.",
@@ -499,60 +514,56 @@ fn show_system_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                 ui.label(RichText::new("Actions").strong());
                 ui.end_row();
 
-                let systems: Vec<_> = state.sector.economy.systems.clone();
-                for sy in &systems {
+                // Wider lists would push "Open" of a changed row out of a small window.
+                let width = 130.0;
+                let (mut changed, mut open) = (false, None);
+                for sy in &state.sector.economy.systems {
                     let id = sy.system_id.clone();
                     ui.monospace(id.as_str());
 
                     // tithe
                     let mut tithe = sy.tithe_status;
                     let active_tithe = state.system_tithe_overrides.contains_key(&id);
-                    ui_kit::combo(("tithe_cb", id.as_str()), tithe_label(tithe)).show_ui(
-                        ui,
-                        |ui| {
+                    ui_kit::combo(("tithe_cb", id.as_str()), tithe_label(tithe))
+                        .width(width)
+                        .show_ui(ui, |ui| {
                             for t in TITHE_STATES {
                                 ui.selectable_value(&mut tithe, *t, tithe_label(*t));
                             }
-                        },
-                    );
+                        });
                     if tithe != sy.tithe_status {
                         state.system_tithe_overrides.insert(id.clone(), tithe);
-                        state.note_catalog_edit();
-                        state.recompute_economy();
+                        changed = true;
                     }
 
                     // supply
                     let mut supply = sy.supply_risk;
                     let active_supply = state.system_supply_overrides.contains_key(&id);
-                    ui_kit::combo(("supply_cb", id.as_str()), supply_label(supply)).show_ui(
-                        ui,
-                        |ui| {
+                    ui_kit::combo(("supply_cb", id.as_str()), supply_label(supply))
+                        .width(width)
+                        .show_ui(ui, |ui| {
                             for r in SUPPLY_RISKS {
                                 ui.selectable_value(&mut supply, *r, supply_label(*r));
                             }
-                        },
-                    );
+                        });
                     if supply != sy.supply_risk {
                         state.system_supply_overrides.insert(id.clone(), supply);
-                        state.note_catalog_edit();
-                        state.recompute_economy();
+                        changed = true;
                     }
 
                     // strategic priority
                     let mut prio = sy.strategic_priority;
                     let active_prio = state.system_priority_overrides.contains_key(&id);
-                    ui_kit::combo(("prio_cb", id.as_str()), priority_label(prio)).show_ui(
-                        ui,
-                        |ui| {
+                    ui_kit::combo(("prio_cb", id.as_str()), priority_label(prio))
+                        .width(width)
+                        .show_ui(ui, |ui| {
                             for p in PRIORITIES {
                                 ui.selectable_value(&mut prio, *p, priority_label(*p));
                             }
-                        },
-                    );
+                        });
                     if prio != sy.strategic_priority {
                         state.system_priority_overrides.insert(id.clone(), prio);
-                        state.note_catalog_edit();
-                        state.recompute_economy();
+                        changed = true;
                     }
 
                     ui.label(if sy.surplus_resources.is_empty() {
@@ -578,18 +589,24 @@ fn show_system_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                             state.system_tithe_overrides.remove(&id);
                             state.system_supply_overrides.remove(&id);
                             state.system_priority_overrides.remove(&id);
-                            state.note_catalog_edit();
-                            state.recompute_economy();
+                            changed = true;
                         }
                         if ui
                             .button("Open  →")
                             .on_hover_text("Jump to the System tab for this system")
                             .clicked()
                         {
-                            state.focus_entity(EntityRef::System(id.clone()));
+                            open = Some(EntityRef::System(id));
                         }
                     });
                     ui.end_row();
+                }
+                if changed {
+                    state.note_catalog_edit();
+                    state.recompute_economy();
+                }
+                if let Some(system) = open {
+                    state.focus_entity(system);
                 }
             });
     });
@@ -610,14 +627,14 @@ fn show_stranded_list(ui: &mut Ui, state: &mut BuilderState) {
     ui_kit::section(ui, &title, |ui| {
         ui.label(
             RichText::new("Worlds that can't meet their own needs. The map marks each one's system with a red ring.")
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
         if stranded.is_empty() {
-            ui.colored_label(Color32::DARK_GREEN, "None — every world is supplied.");
+            ui.colored_label(palette::success(), "None — every world is supplied.");
             return;
         }
         for w in &stranded {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.colored_label(
                     palette::danger(),
                     format!(
@@ -746,7 +763,7 @@ fn show_heatmap_picker(ui: &mut Ui, state: &mut BuilderState) {
                 state.focus_entity(EntityRef::Tab(BuilderTab::Map));
             }
             ui.colored_label(
-                Color32::DARK_GRAY,
+                palette::chrome_text_dim(),
                 "A control overlay on the map takes precedence over this.",
             );
         });
@@ -803,7 +820,7 @@ fn show_economy_config_editor(ui: &mut Ui, state: &mut BuilderState) {
         labeled(
             ui,
             "Feed stability",
-            "Let economic strain feed back into route stability (schema: feed_stability).",
+            "When the sector is generated, worlds cut off from food get more famine stress (schema: feed_stability).",
             |ui| {
                 changed |= ui.checkbox(&mut cfg.feed_stability, "").changed();
             },
@@ -868,12 +885,17 @@ fn show_economy_config_editor(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 fn show_world_type_rows(ui: &mut Ui, cfg: &mut EconomyConfig, changed: &mut bool) {
-    ui.collapsing(
-        format!("Resource bonus by world type ({})", cfg.by_world_type.len()),
+    egui::CollapsingHeader::new(format!(
+        "Resource bonus by world type ({})",
+        cfg.by_world_type.len()
+    ))
+    .id_salt("econ_by_world_type")
+    .show(
+        ui,
         |ui| {
             ui.label(
                 RichText::new("Per world type, how much it adds to or removes from each raw resource (schema: by_world_type).")
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
             let mut remove: Option<String> = None;
             for (key, vec) in cfg.by_world_type.iter_mut() {
@@ -889,6 +911,7 @@ fn show_world_type_rows(ui: &mut Ui, cfg: &mut EconomyConfig, changed: &mut bool
                                 .add(
                                     egui::DragValue::new(&mut v)
                                         .range(-100.0..=100.0)
+                                        .clamp_existing_to_range(false)
                                         .speed(0.5),
                                 )
                                 .changed()
@@ -912,18 +935,13 @@ fn show_world_type_rows(ui: &mut Ui, cfg: &mut EconomyConfig, changed: &mut bool
                 cfg.by_world_type.remove(&k);
                 *changed = true;
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let key = egui::Id::new("economy_world_type_new_buf");
                 ui.label("Add world type:");
-                let (buf, resp) = crate::builder::panels::persistent_singleline(ui, key, "");
-                if (resp.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && !buf.is_empty())
-                    && !cfg.by_world_type.contains_key(&buf)
-                {
-                    cfg.by_world_type.insert(buf, ResourceVector::default());
+                let taken = |new: &str| cfg.by_world_type.contains_key(new);
+                if let Some(new) = super::new_entry_field(ui, key, "type, then Enter", taken) {
+                    cfg.by_world_type.insert(new, ResourceVector::default());
                     *changed = true;
-                    crate::builder::panels::persistent_text_clear(ui, key);
                 }
             });
         },
@@ -941,35 +959,42 @@ fn show_multiplier_rows(
     description: &str,
     changed: &mut bool,
 ) {
-    ui.collapsing(
-        format!("Output multiplier by {header_noun} ({})", map.len()),
-        |ui| {
-            ui.label(RichText::new(description).color(Color32::DARK_GRAY));
-            let mut remove: Option<String> = None;
-            for (key, v) in map.iter_mut() {
-                ui.horizontal(|ui| {
-                    ui.monospace(key);
-                    if ui
-                        .add(egui::DragValue::new(v).range(0.0..=4.0).speed(0.05))
-                        .changed()
-                    {
-                        *changed = true;
-                    }
-                    if ui
-                        .button(RichText::new("🗑").color(palette::danger()))
-                        .on_hover_text(format!("Remove the “{key}” row"))
-                        .clicked()
-                    {
-                        remove = Some(key.clone());
-                    }
-                });
-            }
-            if let Some(k) = remove {
-                map.remove(&k);
-                *changed = true;
-            }
-        },
-    );
+    egui::CollapsingHeader::new(format!(
+        "Output multiplier by {header_noun} ({})",
+        map.len()
+    ))
+    .id_salt(header_noun)
+    .show(ui, |ui| {
+        ui.label(RichText::new(description).color(palette::chrome_text_dim()));
+        let mut remove: Option<String> = None;
+        for (key, v) in map.iter_mut() {
+            ui.horizontal(|ui| {
+                ui.monospace(key);
+                if ui
+                    .add(
+                        egui::DragValue::new(v)
+                            .range(0.0..=4.0)
+                            .clamp_existing_to_range(false)
+                            .speed(0.05),
+                    )
+                    .changed()
+                {
+                    *changed = true;
+                }
+                if ui
+                    .button(RichText::new("🗑").color(palette::danger()))
+                    .on_hover_text(format!("Remove the “{key}” row"))
+                    .clicked()
+                {
+                    remove = Some(key.clone());
+                }
+            });
+        }
+        if let Some(k) = remove {
+            map.remove(&k);
+            *changed = true;
+        }
+    });
 }
 
 // ── label helpers ───────────────────────────────────────────────────────────

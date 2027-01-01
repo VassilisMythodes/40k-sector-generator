@@ -26,8 +26,19 @@ Pass these verbatim into the brief of any subagent whose work touches the releva
 - **Never iterate `FxMap`/`FxHashMap`/`FxSet`/`FxHashSet` for output.** Use `BTreeMap`/`BTreeSet`, or sort keys explicitly before emission. The Fx aliases in [src/lib.rs](src/lib.rs) are for internal lookup only.
 - **All RNG draws go through [src/model/rng.rs](src/model/rng.rs)** (stage-keyed via `blake3`). Do not introduce `rand::thread_rng()` or seed from anything outside the stage RNG.
 - **Draw random numbers over `u64`, never `usize`** (`rng.gen_range(0..len as u64) as usize`). `usize` is 32 bits wide in a browser, so a `usize` draw gives the web page a different sector for the same seed.
+- **No `f32::hypot` for what is written to files** — each platform rounds it in its own way. Use `render_core::geom::length`.
 - **Output writers must be byte-stable.** After any change to rendering (`bitmap`, `svg_export`, `html_export`, `render`), run the golden tests via the `test-runner` agent: `cargo test --test it -- golden`.
 - **Mutations in the builder always go through the command bus.** Call `state.run(BuilderCommand::...)`. Never write directly to `BuilderState` fields from inside a panel — that breaks undo/redo (§R4). _Carve-out:_ **transient, non-undoable UI state** is exempt and may be written directly — selection (`selected_*_id`), drag/rect-select scratch, scroll/context-menu/modal fields, nav-rail collapse, etc. These are view state, not document state; they never land in `sector.json` and have nothing to undo. Anything that mutates `state.sector` / `state.data_catalogs` / chronicle / presence / claim / roster / relations- or economy-overrides is document state and **must** go through a `BuilderCommand`. (`#[cfg(test)]` code may bypass the bus to construct fixtures.)
+
+## Web page invariants (do not violate)
+
+The three programs are also compiled for a browser ([WEBPAGE.md](WEBPAGE.md)). What breaks there still compiles, and CI finds only part of it. Pass these into the brief of any subagent that writes Rust code outside `tests/`.
+
+- **Files only through `sectorforge::fs`** (`crate::fs` inside `src/`), including `fs::exists`, `fs::is_dir` and `fs::is_file` instead of the `Path` methods. Never `std::fs`.
+- **An id from a file never goes into a path as it is.** Use `export::file_stem` for a file name and `export::sanitize_dir_name` for a folder: visitors open projects from strangers.
+- **Time only through `web_time`.** No `std::process::id`, `std::env::temp_dir` or `std::process::exit` outside desktop-only code.
+- **Long work is a `Job`** ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)): plain data in, plain data out, listed in `run_job` in [builder/src/page.rs](builder/src/page.rs) or, for a job of the Viewer, in [viewer/src/page.rs](viewer/src/page.rs). Never `std::thread`. Anything slower than about a second on the UI thread freezes the browser tab.
+- **File and folder questions only through [gui-core/src/dialogs.rs](gui-core/src/dialogs.rs)**, never `rfd`. `open_file` and `open_folder` answer in a later frame, so call them every frame.
 
 ## Sector geometry invariant (do not violate)
 
@@ -41,7 +52,7 @@ Pass these verbatim into the brief of any subagent whose work touches the releva
 | `sectorforge-builder` | [builder/](builder/) | Egui editor — full sector construction (writes) |
 | `sectorforge-viewer` | [viewer/](viewer/) | Egui viewer with **limited** in-place editing (map/faction/world edits, `worlds.toml` data editor, save/save-as) — not read-only; full construction lives in the builder |
 | `sectorforge-gui-core` | [gui-core/](gui-core/) | Shared egui widgets (`SectorView`, palette, info_panel) |
-| `sectorforge-web` | [web/](web/) | Web page that runs the generator in a browser: thin engine wrapper, embedded presets, static page ([WEBPAGE.md](WEBPAGE.md)) |
+| (no crate) | [web/](web/) | The web page: `site/` (HTML and JavaScript around the three programs compiled for a browser), `build.mjs`, and the checks `parity.mjs` and `check.mjs` ([WEBPAGE.md](WEBPAGE.md)) |
 | integration tests | [tests/it/](tests/it/) | Single-binary integration suite |
 
 File-by-file map: **[docs/MAP.md](docs/MAP.md)** — large; **never load it into the main thread.** Delegate lookups to `rust-explorer`, which returns only `path:line` citations.
@@ -63,6 +74,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run --bin sectorforge -- --help        # CLI help
 cargo run -p sectorforge-viewer -- --help    # Viewer help
 cargo run -p sectorforge-builder -- --help   # Builder help
+node web/build.mjs quick                     # web page into web/site/dist (never publish a local build)
+node web/parity.mjs <desktop sectorforge>    # same commands, same bytes on the desktop and on the page
+node web/check.mjs <path of Chrome>          # the three pages start, draw, run a job and keep files
 ```
 
 ## Subagent routing
@@ -105,7 +119,7 @@ Built-in `Explore` (read-only, Haiku, skips this file) is the right choice for f
 3. `test-runner`: `cargo test --test it -- cli`.
 
 **Bulk find/replace across the workspace.**
-Four `rust-explorer` agents in parallel (`src/`, `builder/src/`, `viewer/src/`, `gui-core/src/` plus the small `web/`), merge, apply with one agent, then a fifth `rust-explorer` (or `cargo check`) to confirm nothing was missed.
+Four `rust-explorer` agents in parallel (`src/`, `builder/src/`, `viewer/src/`, `gui-core/src/` plus the JavaScript in `web/`), merge, apply with one agent, then a fifth `rust-explorer` (or `cargo check`) to confirm nothing was missed.
 
 **Change a `pub`/re-exported item in `src/lib.rs`.**
 Sequential, never parallel: enumerate downstream callers (`rust-explorer` ×4 trees, cross-checked) → apply in `src/` → `cargo check --workspace` → fix downstream → tests.

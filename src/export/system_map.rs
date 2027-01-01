@@ -5,17 +5,17 @@
 //! sizes scale by an integer factor so the same renderer can produce a
 //! thumbnail or a ~4K-class poster.
 
-use std::fs;
-
 use camino::Utf8Path;
 use image::{Rgba, RgbaImage};
 
+use super::ExportProgress;
 use crate::bitmap::{
     darken, draw_circle, draw_rect_outline, draw_ring, draw_text, fill_circle, fill_rect,
     save_png_fast, short, star_color, text_size, tint_against,
 };
 use crate::errors::SectorError;
 use crate::faction_style::faction_style_rgb_by_id;
+use crate::fs;
 use crate::map_theme::MapTheme;
 use crate::sector_model::{GeneratedFaction, GeneratedSector, GeneratedSystem};
 
@@ -47,13 +47,21 @@ pub fn write_system_maps(
     output_dir: &Utf8Path,
     scale: u32,
     opts: SystemRenderOptions,
+    on_progress: &mut dyn FnMut(ExportProgress),
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<(), SectorError> {
     let systems_dir = output_dir.join("systems");
     fs::create_dir_all(&systems_dir).map_err(|e| SectorError::io(systems_dir.as_str(), e))?;
-    for sys in &sector.systems {
-        let path = systems_dir.join(format!("{}.png", sys.id));
+    let total = sector.systems.len();
+    for (i, sys) in sector.systems.iter().enumerate() {
+        if should_cancel() {
+            return Err(SectorError::GenerationCancelled);
+        }
+        let path = systems_dir.join(format!("{}.png", super::file_stem(&sys.id)));
         let img = render_system(sys, &sector.factions, scale, opts.clone());
         save_png_fast(&img, &path)?;
+        let current = i + 1;
+        on_progress(ExportProgress::SystemMaps { current, total });
     }
     Ok(())
 }

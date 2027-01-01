@@ -7,6 +7,7 @@
 
 use image::Rgba;
 
+use crate::export::render_core::geom::length;
 use crate::export::render_core::routes::top_route_control;
 use crate::faction_style::faction_style_rgb_by_id;
 use crate::map_theme::{MapTheme, SymbolSet};
@@ -130,7 +131,7 @@ fn draw_route_control_glyph(
         ControlKind::Interdiction => {
             let dx = (bx - ax) as f32;
             let dy = (by - ay) as f32;
-            let len = dx.hypot(dy).max(1.0);
+            let len = length(dx, dy).max(1.0);
             let px = -dy / len;
             let py = dx / len;
             let half = size as f32;

@@ -65,6 +65,7 @@ pub(crate) type FxSet<T> = rustc_hash::FxHashSet<T>;
 
 pub mod analysis;
 pub mod export;
+pub mod fs;
 pub mod gen;
 pub mod loading;
 pub mod model;
@@ -154,7 +155,7 @@ pub use generation::SectorProgress;
 pub use generation::{generate_prefix, RerollNonces, Stage};
 pub use input::{ProjectCatalogs, ProjectInput};
 pub use invariants::{InvariantReport, InvariantViolation};
-pub use sector_model::mutation::MutationError;
+pub use sector_model::mutation::{Links, MutationError};
 pub use sector_model::{GeneratedSector, GeneratedSystem, HexCoord, SystemGlyph};
 pub use segmentum::{
     compose as compose_segmentum, compose_with_progress as compose_segmentum_with_progress,
@@ -187,7 +188,6 @@ pub fn human_bytes(n: u64) -> String {
 }
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::io::{BufWriter, Write as _};
 
 use camino::Utf8Path;
@@ -319,7 +319,23 @@ pub fn generate_system_standalone(
     index: usize,
     coord: HexCoord,
 ) -> Result<GeneratedSystem, SectorError> {
-    if index == 0 {
+    let mut names = BTreeSet::new();
+    Ok(generate_systems_standalone(&project, &[(index, coord)], &mut names)?.remove(0))
+}
+
+/// [`generate_system_standalone`] for many systems, each with its index and its
+/// place. Every one comes out as it would alone, only that none gets a name out
+/// of `used_names`. The new names are added there.
+///
+/// # Errors
+///
+/// Same as [`generate_system_standalone`].
+pub fn generate_systems_standalone(
+    project: &ProjectInput,
+    slots: &[(usize, HexCoord)],
+    used_names: &mut BTreeSet<String>,
+) -> Result<Vec<GeneratedSystem>, SectorError> {
+    if slots.iter().any(|(index, _)| *index == 0) {
         return Err(SectorError::InvalidConfig(
             "system index must be >= 1".to_string(),
         ));
@@ -334,24 +350,23 @@ pub fn generate_system_standalone(
     if pool.candidates.is_empty() {
         return Err(SectorError::NoWorldCandidates);
     }
-    let mut used_names: BTreeSet<String> = BTreeSet::new();
-    let mut sys = generation::build_system(
-        &project.config,
-        &pool,
-        &project.catalogs.names,
-        index,
-        coord,
-        &mut used_names,
-    )?;
-    let mut single = [sys.clone()];
+    let build = |&(index, coord): &(usize, HexCoord)| {
+        generation::build_system(
+            &project.config,
+            &pool,
+            &project.catalogs.names,
+            index,
+            coord,
+            used_names,
+        )
+    };
+    let mut systems = slots.iter().map(build).collect::<Result<Vec<_>, _>>()?;
     generation::assign_factions_for_systems(
-        &mut single,
+        &mut systems,
         &project.catalogs.factions,
         &project.config.generation.seed,
-        &sys.id,
     );
-    sys = single[0].clone();
-    Ok(sys)
+    Ok(systems)
 }
 
 /// Spec §12: deterministic Markdown overview for a generated sector.
@@ -387,8 +402,15 @@ pub fn load_segmentum_json(
 ) -> Result<segmentum::Segmentum, SectorError> {
     let p = path.as_ref();
     let text = fs::read_to_string(p).map_err(|e| SectorError::io(p.as_str(), e))?;
-    serde_json::from_str(&text)
-        .map_err(|e| SectorError::config_parse(p.as_str(), format!("invalid segmentum json: {e}")))
+    let segmentum: segmentum::Segmentum = serde_json::from_str(&text).map_err(|e| {
+        SectorError::config_parse(p.as_str(), format!("invalid segmentum json: {e}"))
+    })?;
+    segmentum::check_grid(p, segmentum.columns, segmentum.rows)?;
+    // Each id is the name of a folder that programs read and save in.
+    for child in &segmentum.children {
+        input::check_inside(p.as_str(), &child.id)?;
+    }
+    Ok(segmentum)
 }
 
 /// Spec §15: deterministic writers for the generated sector / standalone system.
@@ -451,7 +473,7 @@ pub fn export_sector(
     output_config: &config::OutputConfig,
     output_dir: impl AsRef<Utf8Path>,
 ) -> Result<(), SectorError> {
-    export::export_all_with_progress(sector, output_config, output_dir.as_ref(), &mut |_| {})
+    export_sector_with_progress(sector, output_config, output_dir, |_| {})
 }
 
 /// Like [`export_sector`], but reports progress through `on_progress` — chiefly
@@ -470,7 +492,8 @@ pub fn export_sector_with_progress<F>(
 where
     F: FnMut(ExportProgress),
 {
-    export::export_all_with_progress(sector, output_config, output_dir.as_ref(), &mut on_progress)
+    let dir = output_dir.as_ref();
+    export::export_all_with_progress(sector, output_config, dir, &mut on_progress, &|| false)
 }
 
 /// §8 NEW.md: read-only sector analytics dashboard.

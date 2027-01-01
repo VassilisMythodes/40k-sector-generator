@@ -11,7 +11,8 @@ re-exported at `crate::worlds::*` for path stability) live in
 Everything else in this crate builds a sector-scale layer around it: candidate
 pools, deterministic placement, systems, worlds, routes, factions,
 subsector clustering, validation, export, an interactive GUI viewer/editor, and
-a dedicated builder app.
+a dedicated builder app. The CLI, the viewer and the builder also run on a web
+page, from the same code ([WEBPAGE.md](WEBPAGE.md), chapter 15).
 
 New to the builder UI? Start with [BUILDER.md](BUILDER.md) — a procedural
 step-by-step walkthrough that takes a first-time user from launching the app
@@ -25,7 +26,10 @@ You need **Rust** installed via [rustup](https://rustup.rs/).
 
 **macOS:** Install Xcode Command Line Tools first (`xcode-select --install`), then run rustup installer.
 
-**Linux (Ubuntu/Debian):** `sudo apt install pkg-config libx11-dev libxcb1-dev libxi-dev libxinerama-dev libxcursor-dev libxrandr-dev`
+**Linux (Ubuntu/Debian):** `sudo apt install pkg-config libx11-dev libxcb1-dev libxi-dev libxinerama-dev libxcursor-dev libxrandr-dev zenity`.
+The viewer and the builder show their questions with `zenity`, and their file
+windows too where the desktop has none to offer. Without it each of these
+counts as **Cancel** and nothing appears.
 
 **Windows:** Run the rustup installer; it includes a Rust-compatible MSVC build toolchain.
 
@@ -42,7 +46,7 @@ From the repository root:
 
 ```bash
 # Build all binaries (sectorforge CLI + sectorforge-viewer + sectorforge-builder)
-cargo build --release
+cargo build --release --workspace
 
 # Fast local iteration: the `cargo` run aliases below (sview / sbuild / sba /
 # srun / sg) use the `quick` profile (see [profile.quick] in Cargo.toml) —
@@ -104,7 +108,9 @@ warnings. Exits non-zero on any error.
 
 ### `sectorforge generate --project <DIR>`
 
-Runs validation, then generation, then writes output files. Refuses to
+Runs validation, then generation, then writes output files. They replace the
+sector in `<project>/out`, also one that was edited in the builder; `--out`
+keeps it. Refuses to
 continue if validation reports errors. Refuses to continue with warnings
 unless `--allow-warnings` is passed.
 
@@ -125,9 +131,9 @@ redirect stderr if they only want artifacts or JSON.
 | `--seed <SEED>` | Override `[generation].seed` from `sectorforge.toml` |
 | `--out <DIR>` | Override `[outputs].directory` |
 | `--allow-warnings` | Continue past warnings (errors still block) |
-| `--heatmap <MODE>` | Override `[outputs.bitmap].heatmap` for PNG exports |
-| `--theme <NAME>` | Override `[outputs.bitmap.theme].name` for PNG exports |
-| `--no-faction-fill` | Disable dominant-faction tinting on PNG maps |
+| `--heatmap <MODE>` | Override `[outputs.bitmap].heatmap` for the PNG and the SVG map |
+| `--theme <NAME>` | Override `[outputs.bitmap.theme].name` for the PNG and the SVG map |
+| `--no-faction-fill` | On the PNG maps of the single systems, do not ring the planets in the colour of their dominant faction |
 | `--formats <LIST>` | Comma-separated subset to write, overriding `[outputs].formats`. Tokens: `json`, `markdown`, `png`, `svg`, `html` |
 | `--light` | Drop render-only artifacts (`html`, `png`, `svg`, `markdown`); keep the `json` the viewer loads. Subtracts from `--formats` / `[outputs].formats` |
 | `--exclude <LIST>` | Comma-separated formats to drop from the effective set. `json` is load-bearing (the viewer reads `out/sector.json`) and cannot be excluded |
@@ -174,9 +180,9 @@ recorded but does **not** abort the rest; the command exits non-zero if any
 project failed. A final `N/M project(s) generated` line is printed to stdout.
 
 > **Cost.** This regenerates *all* examples, including the large stress configs
-> (`big_test`, `big_sparse_test`), each of which renders all
-> configured formats **plus one PNG per system** — hundreds of systems means
-> multi-GB output and many minutes per project. Trim each project's
+> (`big_test`, `big_sparse_test`). A project with `bitmap` in its
+> `[outputs].formats` also renders **one PNG per system** unless
+> `render_systems = false`; of the examples only `m42_project` does. Trim
 > `[outputs].formats` first if you only want the fast artifacts.
 
 | Flag | Meaning |
@@ -196,8 +202,7 @@ size. There is no project to author and no `sectorforge.toml` to write by hand:
 the command rolls a complete, fully-enabled config from the seed, materialises a
 fresh project under `--out` (copying the content + overlay data from the
 checked-in `_full` preset — a hidden bundle that wires *and enables* every
-overlay, and holds the repo's only `hooks.toml` / `missions.toml` /
-`prose.toml`), generates the sector, runs the five post-generation derivations
+overlay), generates the sector, runs the five post-generation derivations
 the orchestrator does *not* (`personae` / `sites` / `hooks` / `missions` /
 `prose`), and exports the bundle plus those five reports.
 
@@ -417,7 +422,8 @@ cargo run --bin sectorforge -- search \
 | `--json` | Emit JSON to stdout instead of Markdown |
 | `--strict` | Exit 1 if no candidate satisfied all constraints |
 
-Example `wishes.toml`:
+[examples/wishes_example.toml](examples/wishes_example.toml) is a small file to try.
+A longer example:
 
 ```toml
 [search]
@@ -474,7 +480,7 @@ Supported constraint `kind`s:
 | `isolated_systems_max` | `max` |
 | `contested_ratio_min` / `contested_ratio_max` | `min`/`max` (0.0..=1.0) |
 | `stance_count_min` / `stance_count_max` | `stance` (`allied`/`aligned`/`neutral`/`rival`/`hostile`/`at_war`), `min`/`max` |
-| `region_count_min` / `region_count_max` | `region_kind` (`warp_storm`/`turbulence`/`calm_corridor`/`blackout`/`anomaly`), `min`/`max` |
+| `region_count_min` / `region_count_max` | `region_kind` (`warp_storm`/`turbulence`/`calm_corridor`/`blackout`/`anomaly`/`necropolis_drift`/`beacon_chain`/`empyric_bleed`), `min`/`max` |
 | `economy_stranded_max` | `max` (cap stranded worlds) |
 | `economy_resource_min` | `resource` (one of `ore`/`promethium`/`foodstuffs`/`manufactured`/`archeotech`/`recruits`), `min` (net sector balance) |
 | `faction_presence_count_min` | `faction_id`, `min`, `presence` (`Hidden`/`Minor`/`Significant`/`Dominant`) |
@@ -482,9 +488,10 @@ Supported constraint `kind`s:
 
 Unknown faction ids are caught by a preflight check before any search
 runs, so an over-constrained or typo'd wish set fails immediately with a
-clear message. When no candidate satisfies the constraints, the report
-includes the top `report_top` near-misses ranked by total miss distance,
-so you know which constraint to relax.
+clear message. The report also lists the top `report_top` near-misses ranked
+by total miss distance, so you know which constraint to relax. They come from
+the candidates before the winner, or from all of them when none satisfies the
+constraints.
 
 ### `sectorforge diff` (§10 old/DONE.md)
 
@@ -519,7 +526,7 @@ delete+add. The diff is a pure derivation — same inputs ⇒ same output —
 covered by golden-style tests against the example project.
 
 The Markdown digest is organised by stratum: schema warnings, system-level
-changes (state, dominant/sovereign/occupier flips, primary-faction
+changes (state, dominant/sovereign/occupier flips, conflict, primary-faction
 add/remove, world add/remove/change), route changes, a faction power
 delta table filtered by `min_faction_delta`, **Diplomacy changes**
 (§4 stance flips per pair), **Warp regions** (§5 added/removed/changed
@@ -527,13 +534,17 @@ regions), and **Economy** (§12 scalar sector balance deltas plus newly /
 no-longer stranded world lists). Sector id or `generator_version`
 mismatch is reported but does not refuse the diff — the report is
 marked as best-effort instead.
+The conflict of a system or a world counts as changed when its intensity,
+momentum, mobilisation, attacker, defender or visible controller differs
+(`Conflict: intensity 70 → 74`), not when only its age does. `diff.json`
+then has both states as `conflict_before` and `conflict_after`.
 The rendered faction power-delta table is capped at the strongest
 `top_faction_deltas` movements (default 10), sorted by descending
 absolute delta; the full set is always serialised into `diff.json`.
 
 ### `sectorforge history` (§1 NEW2.md/DONE)
 
-Deterministic sector chronicle generator. Generated sectors now embed a
+Deterministic sector chronicle generator. Generated sectors embed a
 typed `chronicle` block in `sector.json` after structural generation and
 overlays complete. It walks claims, dominance, archetype state, blockades,
 routes, subsectors, warp regions, and conflict, then emits dated / era-labelled
@@ -578,6 +589,9 @@ prefer_event = "War"
 minimum_events = 1
 ```
 
+The `minimum_events` of all rules together, times the number of systems, may
+be at most 500 000. A project that asks for more does not open.
+
 You can also point `[inputs].history = "history.toml"` at a file containing
 the same top-level `[history]` table; its digest is recorded in the manifest.
 For very large sectors, `max_subsector_events` caps the number of subsector
@@ -603,17 +617,25 @@ covers:
   generation uses, so a saved rule fires and reloads as the same kind.
 * §H4 — per-event inspector backed by `sector.chronicle.events`. Edits
   (date / kind / era_label / weight / summary / narrative / faction
-  refs / consequences) flip the event to `manual = true`.
+  refs / consequences) flip the event to `manual = true`. Each edit, and
+  each deleted event, is one `BuilderCommand::EditEvent`.
 * §H5 — add-event wizard: anchor kind (sector / system / world / route /
-  region) + anchor pick + event kind + suggested factions + optional
-  date / narrative override. Commit pushes a `HistoryEvent { manual: true }`.
+  region) + anchor pick + event kind + factions + optional date /
+  narrative override. Commit adds a `HistoryEvent { manual: true }` with
+  one `EditEvent`.
 * §H6 — `Regenerate chronicle` calls
-  `BuilderState::recompute_chronicle`, which re-runs
-  `sectorforge::history::derive_with` and re-merges every preserved
-  manual event. `auto-recompute on edit` runs the same pass after every
-  catalog mutation.
-* §H7 — chronological timeline. Click `focus` to jump to the affected
-  system / world / route / region / subsector inspector.
+  `BuilderState::recompute_chronicle_undoable`, which re-runs
+  `sectorforge::history::derive_with`, re-merges every preserved manual
+  event and installs the result with one `EditChronicle`. `Rebuild after
+  every edit` runs the same pass after every catalog mutation, without an undo
+  step of its own. A history that was re-rolled in ITERATIVE says so
+  (`HistoryReport::reroll`), and every rebuild keeps to that re-roll. An event that
+  you have deleted stays away (`HistoryReport::deleted`), also after you have
+  saved the project and opened it again. Only `Regenerate chronicle` brings
+  the deleted events back.
+* §H7 — chronological timeline. A click on the text of an event selects it
+  for §H4, `◎` jumps to the affected system / world / route / region /
+  subsector inspector.
 * §H8 — WORLD inspector renders a `Chronicle snippets (n)` section sourced
   from `panels::history::world_chronicle_events`, with an `Open in History →`
   jump button per snippet.
@@ -702,8 +724,9 @@ anchored to the route, ranked alongside the structural hooks.
 Handcrafted hooks live in `data/hooks.toml` (referenced by `[inputs].hooks`).
 The file deserialises into `HooksConfig` — `max_per_anchor`, `top_n_digest`,
 `hide_hidden_hooks`, plus a `[[manual]]` table of `Hook` records.
-`derive_with` drops any derived hook sharing a manual id and appends the
-manual block last, so authored prose wins over the generator. The
+`max_per_anchor` limits only the derived hooks of a place. `derive_with` then
+drops any derived hook sharing a manual id and adds the manual hooks, so
+authored prose wins over the generator, and sorts all of them by weight. The
 builder's HOOKS tab (see [HOOKS tab — §HK1..§HK6](#hooks-tab--hk1hk6))
 edits this file in-place.
 
@@ -804,11 +827,12 @@ grid *before* route generation; the chosen condition modifies route
 stability inside the footprint and tints PNG-export hexes for the
 overlay:
 
-* `WarpStorm` → forces routes crossing the footprint to `Perilous`, except
-  sole navigable bridge lanes are capped at `Hazardous`.
-* `Turbulence` → degrades by one stability tier, with the same bridge cap
-  when the downgrade would make the route `Perilous`.
-* `CalmCorridor` → upgrades by one tier, but **never below the route's
+* `WarpStorm` → makes the routes that start or end in it `Perilous`, except
+  sole navigable bridge lanes, which are capped at `Hazardous`. A route that
+  only crosses it stays as it is.
+* `Turbulence`, `EmpyricBleed` → degrade by one stability tier, with the same
+  bridge cap when the downgrade would make the route `Perilous`.
+* `CalmCorridor`, `BeaconChain` → upgrade by one tier, but **never below the route's
   distance-baseline floor** (`distance_base_level`, keyed on
   `max_route_distance`): a calm corridor can soothe hazard-driven danger
   without making a long lane safer than a short one ("short is safer than
@@ -820,6 +844,7 @@ overlay:
   (3× weight multiplier on the candidate pool draw). Regions are built
   *before* the system loop so the bias is applied at world-selection
   time, not as a post-hoc tag.
+* `NecropolisDrift` → changes neither routes nor worlds.
 
 ```bash
 # Standalone overlay derivation (no full sector regen).
@@ -839,7 +864,9 @@ rendered as a translucent tint underneath the existing hex grid in the
 PNG export, interactive HTML map, and on-screen GUI sector map. Each
 region also gets a subdued center label chip using the region name. The
 Markdown sector map prints region glyphs over empty hexes: `~` warp
-storm, `^` turbulence, `=` calm corridor, `#` blackout, `*` anomaly.
+storm, `^` turbulence, `=` calm corridor, `#` blackout, `*` anomaly,
+`%` necropolis drift, `+` beacon chain, `?` empyric bleed. The line under the
+map explains them.
 
 `Blackout` regions also gate the hidden-route stage: webway, black-ship,
 and smuggling-lane endpoints inside a blackout footprint are excluded so
@@ -946,6 +973,11 @@ relations clearing or public-only relations (`show_secret_relations =
 false`), claim hiding, archetype scrubbing, intel sub-records. Reuses the
 same intel-confidence cutoff as the HTML player edition.
 
+The GM pack holds everything. Every other audience gets no GM notes and only
+the intel of its own observer. Only the GM and the Inquisition read who rules
+from the shadows (`hidden_master`), the secret side of the relations, and the
+history, which tells of both.
+
 ```bash
 cargo run --bin sectorforge -- briefing \
     --sector examples/m42_project/out/sector.json \
@@ -960,7 +992,7 @@ cargo run --bin sectorforge -- briefing \
 | `--out <DIR>` | Required — output dir for the redacted pack |
 | `--preset <ID>` | `gm` / `navy` / `inquisition` / `trader` / `governor` / `public` |
 | `--observer <FID>` | Optional observer faction id (drives presence-visibility filter) |
-| `--min-confidence <N>` | Override the preset's intel confidence cutoff (0..=100) |
+| `--min-confidence <N>` | Intel confidence cutoff (0..=100), within the limits of the preset: navy at least 20, trader at least 40, inquisition at most 20; gm always 0, governor always 60, public always 80 |
 
 Writes `briefing-<profile_id>.md` + `briefing-<profile_id>.json`.
 
@@ -1108,6 +1140,10 @@ each child's roster isolated. The super-manifest digests every child's
 canonical sector JSON so the audit chain extends cleanly from a sector
 to a segmentum: same seeds + same digests ⇒ same composed bytes.
 
+`columns` times `rows` may be at most 10 000 places; a `segmentum.toml` or a
+`segmentum.json` with more is refused. `max_links_per_pair` is an upper limit:
+a pair gets fewer links when its borders have fewer systems.
+
 ---
 
 ## 3. Project directory layout
@@ -1191,8 +1227,8 @@ sector_width               = 10
 sector_height              = 10    # MUST equal sector_width — sectors are square (validation: GEN_SECTOR_NOT_SQUARE)
 system_count               = 24
 min_worlds_per_system      = 2
-max_worlds_per_system      = 6
-allow_empty_hexes          = true
+max_worlds_per_system      = 6     # a system can have at most 255 worlds; more stop the generation with an error
+allow_empty_hexes          = true  # a system_count above the number of hexes fills the map; with false it is an error
 world_feature_count        = 3
 
 [generation.placement]
@@ -1238,7 +1274,7 @@ write_diagnostics          = false   # reserved flag; no extra diagnostic files 
 
 [outputs.bitmap]
 sector_scale        = 5          # integer scale multiplier for the sector map (1..=8)
-system_scale        = 4          # integer scale multiplier for per-system maps (1..=8)
+system_scale        = 4          # integer scale multiplier for per-system maps (1..=8; above 5 is drawn as 5)
 render_systems      = true       # generate per-system bitmap renders as well
 faction_fill        = true       # §8: halo each per-system planet by dominant faction's FactionStyle.fill
 heatmap             = "off"      # §10: per-system heatmap tint applied to the PNG.
@@ -1264,11 +1300,9 @@ name = "gm_dark"                 # gm_dark | print_mono | imperial_archive | nav
 # legend = "full"                       # full | compact | hidden
 # symbol_set = "standard"               # standard | tactical | redacted
 # Numeric tuning overrides (f32) are also accepted:
-# faction_tint_strength = 0.45
-# heatmap_tint_min = 0.10
-# heatmap_tint_range = 0.85
 # route_thickness = 2.0
-# region_tint_strength = 0.30
+# region_tint_strength = 0.30           # only the map in the builder; PNG and SVG always use 0.5
+# faction_tint_strength, heatmap_tint_min and heatmap_tint_range are read too, but change nothing
 # (plus a full palette of per-element #RRGGBB(AA) colour keys: panel_background,
 #  hex_empty, hex_outline, text, text_dim, subsector_border, route_stable, etc.)
 
@@ -1292,6 +1326,9 @@ the TOML. `theme_file` is read through the project loader, so its BLAKE3 digest
 appears in `manifest.input_digests`; inline theme overrides are already covered
 by the `sectorforge.toml` digest.
 
+A map picture that does not fit into the memory is an error that names its
+size in pixels. Use a smaller `sector_scale`, or `svg`.
+
 Map themes are presentation-only. They do not alter generated sector data,
 route topology, faction placement, or JSON/Markdown facts. The built-ins
 are:
@@ -1303,10 +1340,11 @@ are:
 | `imperial_archive` | Parchment/gazetteer style |
 | `navis_tactical` | Route-first naval chart; compact legend; important labels |
 | `inquisition_redacted` | Classified red/black briefing style |
-| `subsector_political` | Strong subsector borders and faction tinting |
+| `subsector_political` | Strong subsector borders |
 
 The PNG and SVG sector exporters render the same map as the live builder /
-viewer so the files match what is on screen. System markers are classified
+viewer, with one exception: only the files that the viewer exports show the
+subsectors. System markers are classified
 through one shared [`SystemGlyph`](src/model/sector_model/mod.rs)
 (`star` → spectral disk; otherwise a kind-specific marker — uncatalogued/special
 hollow diamond, black hole disk-in-rings, warp-anomaly twin triangles, station
@@ -1315,9 +1353,10 @@ and by both `bitmap`/`svg_export` backends, so a new symbol is a one-place
 change the compiler then forces into every renderer. Hex fill also matches the
 live map: the heatmap tint is the per-hex base and the region-condition colour
 blends on top via the shared `blend_heat` (same floor/cap as the on-screen
-`RenderMapTheme`); **the exporters no longer tint hexes by faction** — the live
-map never did, and `[outputs.bitmap].faction_fill` now only affects the
-per-system orbital maps. Sub-pixel results still differ from a screenshot
+`RenderMapTheme`; only the builder's map takes the strength from the theme).
+The exporters do not tint hexes by faction, as the live map
+does not; `[outputs.bitmap].faction_fill` only affects the per-system orbital
+maps. Sub-pixel results still differ from a screenshot
 (egui rasterises through the GPU with its own font + anti-aliasing; the
 exporters use hand-rolled SVG/bitmap primitives), and label *placement* uses the
 simpler exporter layout rather than the live collision-avoidance pass.
@@ -1455,16 +1494,8 @@ then catalog order.
 that system's worlds (Dominant=3, Significant=2, Minor=1, Hidden=0.5). Ties
 break by world-appearance count, then catalog order, then faction id.
 
-The GUI **Factions → DESIGNER** mode can also author this file from scratch.
-Pick an overall faction preset (Imperial, Mechanicus, Astartes, Chaos,
-Xenos, custom, etc.), edit the `kind`, `id`, `name`, disposition, weight,
-and preference lists, add rows to the designer roster, then **SAVE TOML...**
-to write a normal `[[factions]]` catalog. **REPLACE FROM OUTPUT** converts
-the currently loaded generated sector's forces back into editable faction
-rows, using each generated subfaction id as the saved `kind`; because
-generated output does not retain original catalog weights, the designer
-derives a modest presence-based weight from each output force's system/world
-footprint.
+The builder's **FACTIONS** tab edits this file, see
+[F1–F7 factions panel](#f1f7-factions-panel-done) in §8.2.
 
 ### `data/routes/route_rules.toml`
 
@@ -1494,16 +1525,23 @@ multiplier = 0.8
 ```
 
 `when` accepts any combination of `notable_feature`, `world_type`,
-`government`, and `route_type` keys. Each is a typed enum: `notable_feature` /
+`government`, and `route_type` keys. Every key that matches multiplies the
+weight by itself, so a rule with two keys does not need both. Each is a typed enum: `notable_feature` /
 `world_type` / `government` take a PascalCase variant name (e.g. `"TradeHub"`,
 `"ForgeWorld"`), `route_type` takes a snake_case key (e.g. `"charted_passage"`,
 also accepting the `"dangerous_passage"` alias). A misspelled value is a hard
 config-load error, not a silently-ignored condition (P10). Routes connect
-systems whose hex distance ≤ `max_distance`.
-Weights factor in distance falloff, then the standard
-`prefer_populated_worlds` / `prefer_trade_hubs` / `avoid_warp_phenomena`
-bonuses, then your custom modifiers. With `ensure_connected_graph = true`,
-the generator adds bridge edges so every system reaches every other.
+systems whose hex distance is at most the larger of `max_distance` and
+`[generation.routes].max_route_distance`. The pairs with the greatest weights
+become routes, and `route_density` says how many. A weight falls with the
+distance. It doubles when a world of either system is a trade hub, freeport,
+major spaceyard, administrative hub or subsector hegemon, and drops to a quarter
+with warp phenomena, a quarantine, a war zone or daemonic corruption. Your
+modifiers come last. `default_weight` multiplies all weights alike and nothing
+reads `prefer_populated_worlds`, `prefer_trade_hubs` and `avoid_warp_phenomena`,
+so these four change no sector. With `ensure_connected_graph = true`, the
+generator joins separate groups of systems with bridge edges up to the same
+distance; a system farther out stays alone.
 
 ---
 
@@ -1551,13 +1589,14 @@ the exported map script in Node. It checks that a system without a star is drawn
 that the map follows the window, a sideways swipe and the zoom limits. Where Node is not
 installed, these tests pass without checking anything.
 
-Two further determinism nets: an exhaustive `apply ∘ revert == identity` test
+Two further determinism nets: an exhaustive undo and redo test
 over **every** `BuilderCommand` variant
 ([builder/src/builder/state/tests.rs](builder/src/builder/state/tests.rs),
-`apply_revert_identity`), which reuses the single `command::tests::all_variants()`
-list (also driving `dep_classes_cover_all_variants`) and compares the sector as
-id-canonicalised JSON so tail-reinserting reverts still count as identity; and a
-`run_search` byte-equality test
+`every_step_leads_back_to_exactly_the_same_document`), which runs the single
+`command::tests::every_variant(state)` list (also driving
+`dep_classes_cover_all_variants`) on a generated project and compares the whole
+document as text after each step back and forth, so the order of every list
+counts too; and a `run_search` byte-equality test
 ([tests/it/search_and_diff.rs](tests/it/search_and_diff.rs)) that pins the whole
 serialized `SearchOutcome` — including the concurrently-built `near_misses` set —
 identical whether the search runs on a forced single-thread rayon pool or the
@@ -1575,19 +1614,31 @@ sectorforge generate --project examples/m42_project --seed alternative-seed
 "GUI-specific review template" items 1–8.)
 
 - **Single source of truth.** The authoritative `GeneratedSector` lives in one
-  place per app. The GUI keeps it behind `Arc<GeneratedSector>` snapshots
-  ([viewer/src/app/mod.rs](viewer/src/app/mod.rs)); the builder keeps it inside a
-  preview-state cell ([builder/src/builder/preview.rs](builder/src/builder/preview.rs)).
+  place per app. The viewer edits it in its `EditorState` and draws
+  `Arc<GeneratedSector>` snapshots of it
+  ([viewer/src/app/mod.rs](viewer/src/app/mod.rs)); the builder keeps it in
+  `BuilderState`
+  ([builder/src/builder/state/mod.rs](builder/src/builder/state/mod.rs)).
   Workers receive an immutable snapshot; UI threads never read a sector that
   is mid-write.
-- **Workers are `std::thread` + `mpsc::channel`.** No async runtime in the
-  GUI/builder workers. Generation, hashing, PNG export, and HTML export all
-  run off the egui event loop
-  ([builder/src/builder/preview.rs](builder/src/builder/preview.rs),
-  [viewer/src/app/export_ui.rs](viewer/src/app/export_ui.rs),
-  [gui-core/src/jobs.rs](gui-core/src/jobs.rs)). The GUI never blocks for
-  more than the cost of dispatch. The library does pull in `rayon` (per
-  FIX.txt §13) but it is scoped to one site:
+- **Long work is a `Job`** ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)): a
+  struct with the input, and a `run` that returns the result, both plain data
+  for `serde`. `start_job` runs it beside the window. On the desktop that is a
+  `std::thread` that answers over an `mpsc::channel`. On a web page it is a web
+  worker, which gets the job as JSON and sends back the result as JSON (§15.1).
+  There is no async runtime in the workers. The builder has `PreviewJob`
+  ([preview.rs](builder/src/builder/preview.rs)), `PrefixJob`
+  ([state/iterative_gen.rs](builder/src/builder/state/iterative_gen.rs)),
+  `RandomJob` ([random_run.rs](builder/src/builder/random_run.rs)), `SearchJob`
+  ([search_run.rs](builder/src/builder/search_run.rs)), `ComposeJob`
+  ([segmentum_run.rs](builder/src/builder/segmentum_run.rs)) and `ExportJob`
+  ([export_run.rs](builder/src/builder/export_run.rs)); the viewer has one
+  `ExportJob` for all its exports
+  ([viewer/src/app/export_ui.rs](viewer/src/app/export_ui.rs)) and `GenerateJob`
+  ([viewer/src/app/lifecycle.rs](viewer/src/app/lifecycle.rs)), which makes the
+  sector of a new project. Short work stays on the UI thread: diff, analytics,
+  one system or world. The library does
+  pull in `rayon` (per FIX.txt §13) but it is scoped to one site:
   [src/analysis/search.rs](src/analysis/search.rs)'s candidate enumeration uses
   `into_par_iter`. Order-preserving collect keeps `SearchOutcome` byte-
   deterministic; the GUI does not call into rayon directly.
@@ -1595,13 +1646,22 @@ sectorforge generate --project examples/m42_project --seed alternative-seed
   monotonic revision attached to the input snapshot. When the worker returns,
   the GUI compares the result's revision to the current revision and discards
   any stale result. See `apply_result` in
-  [builder/src/builder/preview.rs:90](builder/src/builder/preview.rs#L90).
+  [builder/src/builder/preview.rs](builder/src/builder/preview.rs). The
+  viewer's `GenerateJob` opens its sector only if the open one has the same
+  revision and no unsaved changes; otherwise the top bar says that the file is
+  ready and that **OPEN** shows it. The viewer's `ExportJob` and the found seed
+  of SEARCH (§SR3) skip the comparison: each has one `JobHandle` at a time, and
+  dropping it drops the result.
 - **Cooperative cancellation.** `generate_with_progress_and_cancel` takes a
   `should_cancel` closure that is polled at every major emit (see
   [src/gen/generation/mod.rs](src/gen/generation/mod.rs) — the `check_cancelled!` /
   `emit!` macros). The GUI flips an `Arc<AtomicBool>` to abandon a stale
   preview without waiting for it to finish; the worker returns
-  `SectorError::GenerationCancelled`.
+  `SectorError::GenerationCancelled`. Compose and the builder's export ask
+  between two files; what is written stays. Search and random generation have no
+  such hook: on the desktop `JobHandle::cancel` only drops their result, and the
+  thread runs to its end (random generation then removes its folder). On a web page it
+  ends the worker at once, whatever the job.
 - **Selection & hover bind to typed IDs.** GUI state references entities by
   `SystemId` / `WorldId` / `RouteId` ([src/model/ids.rs](src/model/ids.rs)), never by
   vec index. A regeneration that reorders systems will not silently rebind
@@ -1609,22 +1669,26 @@ sectorforge generate --project examples/m42_project --seed alternative-seed
 - **No locks held across rendering.** `egui` receives an `Arc<GeneratedSector>`
   clone for the frame and drops it at frame end; the worker side never
   takes a `Mutex` that overlaps the paint pass.
-- **Worker panics surface as failures, not dead channels.** `spawn_job`
-  ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)) runs the worker closure inside
-  `std::panic::catch_unwind`; a panic is converted into the job's own failure
-  variant (`*JobResult::Failed`) via the `FromJobPanic` trait and delivered over
-  the normal channel, instead of dropping the sender and leaving the receiver to
-  observe only `Disconnected`. A result type that can't represent a panic
-  returns `None` from `FromJobPanic` and falls back to the `Disconnected` path. Under the release profile
-  (`panic = "abort"`) `catch_unwind` is a no-op,
-  so this surfacing only applies to unwinding builds.
+- **Worker panics surface as failures, not dead channels.** On the desktop
+  `start_job` calls `spawn_job` ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)),
+  which runs the worker closure inside `std::panic::catch_unwind`; a panic is
+  converted into the job's own failure variant (`*JobResult::Failed`) via the
+  `FromJobPanic` trait and delivered over the normal channel, instead of dropping
+  the sender and leaving the receiver to observe only `Disconnected`. A result
+  type that can't represent a panic returns `None` from `FromJobPanic` and falls
+  back to the `Disconnected` path. Under the release profile (`panic = "abort"`)
+  `catch_unwind` is a no-op, so on the desktop this surfacing only applies to
+  unwinding builds. On a web page a panic ends only the worker, and its message
+  takes the same way through `FromJobPanic`, in release builds too.
+  `jobs::stopped(what, why)` makes the sentence that the window shows of it.
 - **Crash-note panic hook.** Both GUI mains install
   `gui_core::diagnostics::install_panic_hook` ([gui-core/src/diagnostics.rs](gui-core/src/diagnostics.rs))
   at the very start of `main`. Because the release build aborts on panic, the
   hook writes a timestamped crash note (message + location + backtrace) to the
   OS temp dir (`sectorforge-<app>-crash-<unix_millis>.txt`) before the process
   dies — the only breadcrumb left under `panic = "abort"`. It chains the
-  previous hook, so the default abort/print still happens.
+  previous hook, so the default abort/print still happens. On a web page the
+  hook writes no note; it shows the message in a window.
 - **Load-time ingestion is panic-guarded.** A structurally-valid-but-
   inconsistent `sector.json` can trip an engine `expect` *inside*
   `build_subsectors` (a panic its `SubsectorBuildError` `Result` doesn't cover)
@@ -1634,26 +1698,33 @@ sectorforge generate --project examples/m42_project --seed alternative-seed
   ([viewer/src/app/lifecycle.rs](viewer/src/app/lifecycle.rs)) → `export_status`,
   the builder via `panels::subsectors::catch_build_subsectors`
   ([builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs))
-  → `feedback.last_subsector_error`. The `src/export` `build_subsectors`
-  signature is deliberately left unchanged to avoid cross-crate ripple; under
-  release `panic = "abort"` these catches are no-ops and the crash-note hook is
-  the fallback.
-- **Live progress & status are lock-free.** A worker reports progress with
+  → `feedback.last_subsector_error`. Under release `panic = "abort"`, and on a
+  web page, these catches are no-ops and the panic hook is the fallback.
+- **Live progress & status.** A worker reports progress with
   `JobContext::set_progress(f32)` — stored into the handle's `Arc<AtomicU32>`
   as f32 bits (`to_bits`/`from_bits`, `Relaxed`), no mutex — and a status line
-  with `JobContext::set_status(..)`. The UI reads them via
+  with `JobContext::set_status(..)`, behind a mutex that is held for one
+  assignment. A web worker sends both to its page. The UI reads them via
   `JobHandle::progress() -> f32` and `JobHandle::status() -> Option<String>`
-  ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)). Progress-driven repaints are
+  ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)). The bar never goes back: a
+  value below the last one changes nothing. Progress-driven repaints are
   throttled to one per advancing whole percent so a tight worker loop (or
   several parallel workers sharing one `JobContext`) can't redraw every tick;
-  the terminal `request_repaint()` in `spawn_job` always flushes the final
-  state, so throttling can't leave the bar stuck short of 100%.
+  the repaint at the end of the job always flushes the final state, so
+  throttling can't leave the bar stuck short of 100%.
 
-If you add a new long-running job to the GUI or builder, follow the same
-pattern: snapshot the inputs, run on a `std::thread`, attach a revision,
-poll a cancellation flag, deliver via `mpsc::Sender`, reject stale
-results on receive, and implement `FromJobPanic` for the result type so a
-worker panic surfaces as a failure rather than a dead channel.
+If you add a new long-running job to the viewer or builder, follow the same
+pattern: write a struct that snapshots the inputs, implement `Job` for it, and
+derive `Serialize` and `Deserialize` for the struct and its result. Implement
+`FromJobPanic` for the result, so a worker panic surfaces as a failure rather
+than a dead channel. Start it with `start_job` and a revision, poll
+`JobContext::is_cancelled` where the work allows it, and reject stale results on
+receive. Never start a thread yourself: a browser has none. Add a job of the
+builder to `run_job` in [builder/src/page.rs](builder/src/page.rs), and a job of
+the viewer to the one in [viewer/src/page.rs](viewer/src/page.rs). Add a test that
+sends it through JSON as a worker gets it: for the builder in
+[builder/src/builder/job_test.rs](builder/src/builder/job_test.rs), for the viewer
+in the file of the job.
 
 ### 4.2 Prefix-run seam — running the pipeline up to a stage
 
@@ -1680,8 +1751,8 @@ public items in [src/gen/generation/reroll.rs](src/gen/generation/reroll.rs) and
   — runs the pipeline through `through` and returns a partial `GeneratedSector`
   (overlays past the cutoff left at their `Default`/empty values). The
   manifest/construction stage is RNG-free and always runs, so an early cutoff
-  yields a *renderable* partial sector, never an empty/garbage one. The old
-  `generate_with_progress_and_cancel` is now a thin wrapper —
+  yields a *renderable* partial sector, never an empty/garbage one.
+  `generate_with_progress_and_cancel` is a thin wrapper —
   `generate_prefix(project, Stage::LAST, &RerollNonces::default(), progress,
   should_cancel)`.
 
@@ -1715,8 +1786,8 @@ finite and > 0. Rows that don't qualify are reported by `validate` and
 
 To add new candidates, append `[[generation]]` tables to `worlds.toml`.
 The enum-derived variant set lives in [src/worlds.rs](src/worlds.rs) and
-is authoritative; the GUI's WORLD DATA tab exposes the same set via typed
-dropdowns.
+is authoritative; the viewer's **DATA-RAW** view and the builder's **World data**
+section (PROJECT tab) expose the same set via typed dropdowns.
 
 ---
 
@@ -1759,7 +1830,8 @@ fog-of-war record ([src/analysis/intel.rs](src/analysis/intel.rs) §7 NEXT), and
 ([src/gen/archetypes.rs](src/gen/archetypes.rs) §11 NEXT).
 Each system also carries an `index` (its `usize` ordinal) and a `kind`
 (`SystemKind`: `star` / `special_location` / `black_hole` / `warp_anomaly` /
-`space_station`).
+`space_station`). A `coord` may lie beside the map, but not more than 100 000
+hexes away in `q` or `r`: a file with such a system does not open.
 
 Worlds are embedded under `systems[].worlds`; there is no separate
 top-level world table or `world_ids` array in the serialized sector model.
@@ -1808,18 +1880,18 @@ presence reduces this to the meaningful subset.
 
 Each `GeneratedWorld` wraps a `WorldDto` view of `worlds::World` — it holds the
 real `worlds.rs` enums (`WorldType`, `Atmosphere`, … `Vec<NotableFeature>`), so a
-renamed variant is a compile error in every consumer (A2). The on-disk
-`sector.json` schema is unchanged: `WorldDto` (de)serializes through the private
-`WorldDtoRaw` shim (`#[serde(into/try_from)]`), which keeps the legacy string
-fields incl. the `star_colour` `short_name()` / `star_colour_code` `code()`
-split. `GeneratedWorld` also carries `claims`
+renamed variant is a compile error in every consumer (A2). `sector.json` holds
+them as strings: `WorldDto` (de)serializes through the private `WorldDtoRaw` shim
+(`#[serde(into/try_from)]`), which writes the star as `star_colour`
+(`short_name()`) and `star_colour_code` (`code()`).
+`GeneratedWorld` also carries `claims`
 (per-faction legal/military/religious claims), a `control`
 multi-winner snapshot, `regions`
 ([src/gen/surface_region.rs](src/gen/surface_region.rs) §1 NEXT: named
 geographic regions with per-region dominant faction), and a per-world
 `conflict` record.
 
-Each `GeneratedRoute` now exposes additional `route_type` variants for
+Each `GeneratedRoute` exposes additional `route_type` variants for
 hidden lanes: `webway`, `black_ship`, `smuggling_lane` (§3 NEXT).
 Hidden routes are added between systems where both have meaningful
 faction presence of the appropriate kind, ignoring the warp-distance
@@ -1861,7 +1933,7 @@ items not yet implemented are listed in `NEXT.md` (archived).
 ### `sector.md`
 
 Human-readable. Sections: title + seed, summary counts, ASCII sector map
-(with `~^=#*` region glyphs over empty hexes inside §5 warp regions),
+(with a region glyph on each empty hex inside a §5 warp region),
 system index table, one block per system (coords, star, world table),
 routes and factions tables, a **Diplomacy digest** (§4 — at-war /
 hostile pair lists), a **Warp regions** section (§5 — region table when
@@ -1887,8 +1959,9 @@ a small vanilla-JS canvas renderer (`src/export/html_export/renderer.js`):
 Configured under `[outputs.html]`. The `player_observer` field runs the
 exporter's own `redact_for_observer` pass (the same redaction rules as
 `intel::redact_world_for_observer`) over the sector before
-inlining, so Hidden-tier presences below `player_min_confidence` and
-non-observer intel records are stripped — yielding a shareable "player
+inlining, so Hidden-tier presences below `player_min_confidence`, all GM
+notes, what other factions know, who rules from the shadows, the secret side of
+the relations and the history are stripped — yielding a shareable "player
 edition" that's still byte-deterministic.
 
 Output bytes depend only on the sector + theme + redaction settings; the
@@ -1961,10 +2034,10 @@ let subs = sectorforge::build_subsectors(&sector, sectorforge::SubsectorConfig {
 
 Clustering is index-keyed: seeding and Lloyd iterations read system coords and
 seed scores from `Vec`s indexed by system position rather than the O(n)
-`GeneratedSector::get_system` scan, keeping the pass ~`O(n·k·iterations)`. This
+`GeneratedSector::get_system` scan, and seeding remembers how far each system is
+from its nearest seed, keeping the pass ~`O(n·k·iterations)`. This
 matters because the builder MAP tab rebuilds subsectors whenever the sector
-slice digest changes — the scan-based version was ~`O(n²·k)` and hung the tab
-on large sectors (2456 systems / 205 clusters now ≈ 0.2 s).
+changes (2456 systems / 205 clusters ≈ 0.2 s).
 
 The GUI's sector view uses these clusters for the subsector overlay /
 detail panel. Subsectors are derived on demand from a `GeneratedSector` —
@@ -1977,6 +2050,9 @@ is no configurable subsector dimension in `sectorforge.toml`.
 
 ## 8. Desktop front ends
 
+The viewer and the builder also run on a web page, from the same code (chapter
+15). File windows, threads and crash notes below are those of the desktop.
+
 ### 8.0 GUI chrome theming (`sectorforge-gui-core::theme`)
 
 Both desktop apps share one chrome theme system in
@@ -1986,10 +2062,9 @@ dark presets; `Slate`/`Nord`/`Solarized`/`Graphite` are neutral IDE-style looks)
 and `Light` (parchment + crimson) — expands a flat color set into a full egui
 `Visuals` +
 spacing/rounding/shadow `Style`; `Theme::apply(ctx)` pushes it, and
-`theme::menu(ui, &mut theme)` renders the **Theme:** picker (top bar, left of
-the tabs in both apps). Each app stores `theme` + `applied_theme` and re-applies
-only when the selection changes, never per frame. (Replaces the old duplicated
-`apply_theme` helpers in `builder/src/app.rs` and `viewer/src/app/ui_helpers.rs`.)
+`theme::menu(ui, &mut theme)` renders the **Theme:** picker at the left end of
+the top bar in both apps. Each app stores `theme` + `applied_theme` and re-applies
+only when the selection changes, never per frame.
 
 **Two color planes.** The map render is a separate, always-dark plane from the
 themeable chrome:
@@ -1999,11 +2074,14 @@ themeable chrome:
   custom-painted panels read it through the theme-driven accessors
   `palette::chrome_bg()` / `chrome_panel()` / `chrome_text()` / `chrome_text_dim()`,
   which `Theme::apply` refreshes via `palette::set_chrome`. This is what lets the
-  `Light` preset work without dark frames bleeding through.
+  `Light` preset work without dark frames bleeding through. Texts have the color
+  of `widgets.noninteractive.fg_stroke`, links the accent color. Do not set
+  `override_text_color`: it would also color the hint in an empty field, which
+  then looks like typed text.
 - *Map canvas + semantics* stay fixed. The on-screen map painters
   (`gui-core::sector_view` / `system_view`, `viewer::segmentum_view::super_map`),
   `gui-core::map_theme`, and all semantic colors (faction / hazard / route /
-  star / status) keep the original `palette::BG` / `PANEL_BG` / `TEXT` /
+  star / status) use the `palette::BG` / `PANEL_BG` / `TEXT` /
   `TEXT_DIM` **consts** and `Color32` literals — so the starfield map and its
   legend never change with the UI theme, even in `Light`.
 
@@ -2020,40 +2098,45 @@ buttons/combos are comfortably tall and stop clipping enum names. A second
 headless test locks these values. This is Phase 0 of the broader UI overhaul
 tracked in `§UO`: the theme is the
 single global lever for chrome typography/spacing — never hardcode a font size
-or chrome color in a panel. Consequently **both** apps now render proportional
-chrome end to end: the builder always did, and the **viewer** — historically a
-monospace "console" with ~300 `RichText::monospace()` calls plus an `editor/`
-subtree styled through a hardcoded-size `mono(size)` helper — was migrated to
-proportional everywhere so it matches the builder. The `editor/` panels no longer
-set a per-widget font at all: the old `ui_font(size)` helper was removed and the
-panels now inherit the theme text styles (Body/Button/Small) exactly as the
-builder does, so the two apps are at full size parity. The shared
+or chrome color in a panel. **Both** apps render proportional chrome end to
+end. The viewer's `editor/` panels set no font per widget: they inherit the theme
+text styles (Body/Button/Small) as the builder does, so the two apps are at full
+size parity. The shared
 [`info_panel`](gui-core/src/info_panel/mod.rs) text helpers (`title` /
-`section` / `body` / `dim` / `kv`, used in **both** apps) were likewise
-flipped from `FontId::monospace` to proportional `.size(..)` at the same
-theme-aligned sizes; the former `ui_kit::mono_title`/`mono_section`/`mono_body`/
-`mono_dim` one-liner wrappers had no callers outside these and were later
-inlined directly into `info_panel`. The single deliberate hold-out is the **segmentum map-canvas
+`section` / `body` / `dim` / `kv`, used in **both** apps) are proportional too, at
+the same theme-aligned sizes. A deliberate exception is the **segmentum map-canvas
 overlay text** ([segmentum_view.rs](viewer/src/segmentum_view.rs)
 `paint_text(... FontId::monospace ...)`): like faction/hazard/route colors it is
 *map render*, not chrome, and stays monospace by the same rule that keeps the
 semantic map stable across themes. The viewer top bar
 ([viewer/src/app/layout.rs](viewer/src/app/layout.rs)) is also split into two
 `horizontal_wrapped` rows — row 1 view navigation (`SECTOR`…`DATA-RAW`), row 2 the
-route-view toggle + file/export actions + status — so the dense action set no
-longer wraps into the view tabs.
+route-view toggle + file/export actions + status — so the dense action set does
+not wrap into the view tabs. Each row is one line in a window of 1366 points.
 
 **Shared widget kit** ([gui-core/src/ui_kit.rs](gui-core/src/ui_kit.rs), UI
-overhaul Phase 1). The tier-2/tier-3 building blocks panels were missing:
+overhaul Phase 1). The tier-2/tier-3 building blocks of the panels:
 `ui_kit::section` / `collapsing_section` (a titled, themed, bordered box that
-groups controls — replaces the bare `CollapsingHeader` + `ui.separator()`
-pattern), `ui_kit::labeled` (aligned label/control row), `ui_kit::combo` (a
-pre-sized dropdown), and the `ui_kit::kv` key/value row helper for tabular
-panels. Like `gui-core::nav` it takes
+groups controls, in place of a bare `CollapsingHeader` + `ui.separator()`;
+`collapsing_section` cuts off a title that is too long),
+`ui_kit::open_section` (for a button that leads to a collapsed section
+of another tab: opens it and scrolls there), `ui_kit::labeled` (aligned
+label/control row; a long text on the right goes on in the next line),
+`ui_kit::combo` (a pre-sized dropdown), `ui_kit::list_entry` (one entry of a
+long list, drawn only near the part in view; §15.2), and the `ui_kit::kv`
+key/value row helper for tabular panels. Like `gui-core::nav` it takes
 `&mut Ui` + plain data and has **no** `BuilderState` dependency, so both apps
 share it. `info_panel` routes its `kv` row through it directly (its
 `title`/`section`/`body`/`dim` primitives are local, sized off the same
 `ui_kit`-re-exported type scale).
+
+**Keyboard.** Each app calls `ui_kit::keyboard(ctx)` at the end of each picture.
+With it the Tab key reaches everything that can be pressed, passes disabled
+buttons and stays inside a window that waits for an answer. A ring shows where it
+is, and a number field that Tab only passes keeps its number. Each scroll area
+with something to press ends with `ui_kit::follow_focus(ui)`, which scrolls to
+what Tab has reached. A text field must not store its text under its own id,
+because `keyboard` takes it for a number field then and drops the text.
 
 The §COLUMNS overhaul (Phase 6) adds two width-driven layout helpers to the
 same module: `ui_kit::columns_responsive(ui, want, min_col_w, |cols| …)` flows
@@ -2062,9 +2145,9 @@ independent section boxes across as many equal columns as fit (each kept
 closure receives `cols: &mut [Ui]` and must handle `cols.len() == 1`; and
 `ui_kit::reading_column(ui, |ui| …)` width-caps prose / markdown to a
 readable line length (hardcoded to `720.0`). Both keep the same `&mut Ui` +
-plain-data contract and are smoke-covered by `widgets_paint_headless`. (The
-`master_detail` wrapper sketched in §COLUMNS §4.3 was deliberately **not**
-added: passing two `&mut state`-capturing closures to one helper is two
+plain-data contract and are smoke-covered by `widgets_paint_headless`. (There is
+deliberately **no** `master_detail` wrapper, as sketched in §COLUMNS §4.3:
+passing two `&mut state`-capturing closures to one helper is two
 simultaneous mutable borrows at the call site and will not compile — panels use
 the inline `SidePanel` + `CentralPanel` pair as two separate statements
 instead, so the first borrow ends before the second begins.)
@@ -2080,15 +2163,16 @@ showcase-quality tier on top of §UO; playbook in [docs/BEAUTY.md](docs/BEAUTY.m
   (`elev_low/med/high`, each taking `dark` so the alpha tracks the preset),
   **motion** durations (`MOTION_FAST/BASE/SLOW` = 0.08/0.14/0.24 s) with
   `ease_out_cubic` / `ease_in_out_cubic`, the **type scale** (`TITLE`/
-  `SECTION`/`BODY`/`DIM` — `ui_kit` now re-exports `TITLE/SECTION/BODY/DIM`
+  `SECTION`/`BODY`/`DIM` — `ui_kit` re-exports `TITLE/SECTION/BODY/DIM`
   from here so there is exactly one scale), and an **accent ramp** (`accent(ui)`
   reads the active theme's accent; `lerp_color` wraps `Color32::lerp_to_gamma`;
   `accent_bright` / `accent_glow` derive hover/glow tints) so a component recolors
   across all 8 presets without hardcoding amber. `theme.rs` routes its rounding +
   window/popup shadows through these (`elev_high` / `elev_med` / `rounding_md`), and
   `ui_kit::section` / `collapsing_section` through the radius + spacing tokens — both
-  now also carry an `elev_low` contact shadow (so every framed section reads as a
-  lifted plate), and `section` rules its title with a brass `gilt_rule` (a hairline
+  also carry an `elev_low` contact shadow (so every framed section reads as a
+  lifted plate; on `Light` the box gets the fill of a panel, or the shadow would
+  darken its texts), and `section` rules its title with a brass `gilt_rule` (a hairline
   in the active accent) in place of the flat themed `separator()`. `design` also
   exposes the typography family token `FONT_DISPLAY` + `display_family()` (the named display
   family hero titles request; see *Typography* below).
@@ -2105,8 +2189,11 @@ showcase-quality tier on top of §UO; playbook in [docs/BEAUTY.md](docs/BEAUTY.m
   border), every layer eased off `animate_bool_with_time`, with the accent read
   from the live theme so it works in every preset. It runs `content` *inside* the
   plate so callers add ordinary widgets (a swatch, labels, a delete button), and
-  returns the plate's click `Response`. Same `&mut Ui` + plain-data,
-  no-`BuilderState` contract as `ui_kit` / `nav`. It now hosts **every** roster rail —
+  returns the plate's click `Response`. A text that is too long is cut off. In
+  `ScrollArea::show_rows` each row needs a `push_id` of its own, or it loses the
+  keyboard focus while the list scrolls; the builder's `roster::long_list` does
+  that. Same `&mut Ui` + plain-data,
+  no-`BuilderState` contract as `ui_kit` / `nav`. It hosts **every** roster rail —
   Factions, World, System, Routes, Sites, Subsectors, Personae, Hooks, Missions,
   Search, Validation, Invariants — one consistent selection vocabulary across the
   whole app. The left **nav-rail** tab entries instead use the sibling
@@ -2125,11 +2212,12 @@ showcase-quality tier on top of §UO; playbook in [docs/BEAUTY.md](docs/BEAUTY.m
 
 - *Bespoke controls* ([gui-core/src/widgets.rs](gui-core/src/widgets.rs), `§BEAUTY`) —
   the two hand-painted controls that get screenshotted. `widgets::primary_button(ui,
-  label) -> Response` is a lit brass plate: a soft accent glow on hover, a two-tone
-  sheen (a darker rounded base + a lighter top-corner sheen, standing in for a
-  gradient), a press depress (`rect.shrink` + darken), a hairline accent border, and
-  label ink chosen by the accent's perceptual luma (dark on amber, light on crimson) so
-  it stays legible across presets — every state eased off `animate_bool_with_time`.
+  label) -> Response` is a lit brass plate: a soft accent glow on hover and with the
+  keyboard focus, a two-tone sheen (a darker rounded base + a lighter top-corner sheen,
+  standing in for a gradient), a press depress (`rect.shrink` + darken), a hairline
+  accent border, and label ink chosen by its contrast with the sheen
+  (`palette::ink_on`: dark on amber, light on crimson) so it stays legible across
+  presets — every state eased off `animate_bool_with_time`.
   `widgets::toggle(ui, &mut bool)` is a sliding pill knob whose
   track fills with the accent when on. Same `&mut Ui` + plain-data, no-`BuilderState`
   contract. Reserved for the *one* marquee action / prominent boolean per panel so the
@@ -2148,10 +2236,14 @@ showcase-quality tier on top of §UO; playbook in [docs/BEAUTY.md](docs/BEAUTY.m
   builder's central modal router ([builder/src/app.rs](builder/src/app.rs) `show_modal`)
   and the viewer's ([viewer/src/editor/dialogs.rs](viewer/src/editor/dialogs.rs)); both
   currently use the backdrop dim+fade and discard `t`. Windows already inherit
-  `elev_high` from the tokens.
+  `elev_high` from the tokens. `modal::Keys` gives the builder's windows and the
+  viewer's EXPORT window their
+  keyboard: call `Keys::new(ui)` before the content, then `first_field` (the cursor
+  starts there), `ok` (Enter presses that button) and `cancel` (Escape presses that
+  one). An open list takes the key first. Leave `ok` out for a button that deletes.
 
 - *Info-panel kv tables* ([gui-core/src/ui_kit.rs](gui-core/src/ui_kit.rs) `kv`,
-  `§BEAUTY §6 #4`) — `kv` now lays the key in a fixed 120 px left column (so stacked
+  `§BEAUTY §6 #4`) — `kv` lays the key in a fixed 120 px left column (so stacked
   rows align into a ledger) and rules each row with a very low-alpha, theme-aware
   hairline separator. Lifts every kv block in [`info_panel`](gui-core/src/info_panel/mod.rs)
   (control / stability / counts / environment / society) at once, with no call-site
@@ -2165,7 +2257,8 @@ showcase-quality tier on top of §UO; playbook in [docs/BEAUTY.md](docs/BEAUTY.m
   golden suite ([gui-core/tests/map_snapshots.rs](gui-core/tests/map_snapshots.rs))
   never calls `fonts::install`, so it still renders on stock egui fonts.
   `fonts::install(ctx)` — called once from each app's eframe creation
-  closure ([builder](builder/src/main.rs) / [viewer](viewer/src/main.rs) `main.rs`),
+  closure ([builder](builder/src/main.rs) / [viewer](viewer/src/main.rs) `main.rs`,
+  on a web page [web.rs](gui-core/src/web.rs)),
   *before* the first `Theme::apply` — embeds the three faces via
   `FontData::from_static(include_bytes!("../assets/fonts/{display,body,mono}.ttf"))`
   — the **body** face alone is wrapped in `.tweak(FontTweak { y_offset_factor: 0.15, .. })`
@@ -2176,6 +2269,9 @@ showcase-quality tier on top of §UO; playbook in [docs/BEAUTY.md](docs/BEAUTY.m
   front of `Monospace`, and the display face its own named family
   (`design::FONT_DISPLAY`) that titles request through `design::display_family()` — so
   `theme.rs` routing `Heading` through it resolves to the real display face.
+  egui's own monospace face closes the `Proportional` family, because only it has
+  arrows and some of the button symbols; the test
+  `every_symbol_in_the_programs_can_be_drawn` fails for a symbol that no font has.
   [gui-core/assets/fonts/FONTS.md](gui-core/assets/fonts/FONTS.md) documents the
   filenames + suggested faces.
 
@@ -2189,15 +2285,16 @@ showcase-quality tier on top of §UO; playbook in [docs/BEAUTY.md](docs/BEAUTY.m
   map theme (`is_dark(theme.bg)` — `print_mono` and friends skip them) and a minimum
   canvas size (so small embedded previews stay clean). The live view is **decoupled**
   from the byte-stable PNG/SVG exporters (separate `MapTheme` + `Canvas`, separate hex
-  geometry), so the export golden suite stays green; the flourishes do, however, move
-  gui-core's own live-render `map_snapshots` goldens, which were re-blessed with
-  `UPDATE_MAP_SNAPSHOTS=1` (the dust is deterministic, so the new snapshots are stable).
+  geometry), so the export golden suite does not cover the flourishes. gui-core's own
+  live-render `map_snapshots` goldens do; after a wanted change, renew them with
+  `UPDATE_MAP_SNAPSHOTS=1` (the dust is deterministic, so the snapshots are stable).
 
 - *Dev capture loop.* So a beautification pass can *look at* its output instead of
   working blind (BEAUTY.md §0), the builder takes dev-only flags: `--screenshot <PNG>`
-  (render a few frames, capture the window, exit; `--screenshot-frames N` tunes the
-  settle delay), `--tab <NAME>` (open straight to a tab), `--theme <NAME>` (start in a
-  preset), and `--select-faction <ID>`. Capture sends egui's
+  (desktop only: render a few frames, capture the window, exit;
+  `--screenshot-frames N` tunes the settle delay), `--tab <NAME>` (open straight to a
+  tab), `--theme <NAME>` (start in a preset), and `--select-faction <ID>`. Capture
+  sends egui's
   `ViewportCommand::Screenshot` (a **unit** variant in 0.29 — it gained a `UserData`
   argument only in 0.30), reads the `Event::Screenshot` framebuffer back, and writes
   a PNG via `gui_core::save_color_image_png`. The wrapper lives in
@@ -2205,49 +2302,47 @@ showcase-quality tier on top of §UO; playbook in [docs/BEAUTY.md](docs/BEAUTY.m
   of the capture machinery.
 
 **App shell + panel migration** (overhaul Phases 2–5, all landed). The shell and
-every panel now read as the three §UO tiers — app chrome → titled section boxes →
+every panel read as the three §UO tiers — app chrome → titled section boxes →
 field rows:
 
 - *Phase 2 — builder shell* ([builder/src/app.rs](builder/src/app.rs),
-  [panels/nav.rs](builder/src/builder/panels/nav.rs)). The tab strip and status
+  [panels/nav.rs](builder/src/builder/panels/nav.rs)). The top bar, the rail and the status
   bar sit on explicit chrome `Frame`s (`chrome_panel()` fill + padding); the
   central workspace uses the darker `chrome_bg()` fill so section boxes
-  (`faint_bg`) float against it. The 27-tab strip is grouped into labeled
-  clusters via `nav::TAB_CLUSTERS` (BUILD · ENTITIES · POWER · LORE · ANALYZE ·
-  OUTPUT · CHECK) with a dim tag + separator between groups; a test asserts the
+  float against it. The rail on the left groups the 27 tabs into labeled
+  clusters that fold, via `nav::TAB_CLUSTERS` (BUILD · ENTITIES · POWER · LORE ·
+  ANALYZE · OUTPUT · CHECK); a test asserts the
   clusters are a total, disjoint partition of `BuilderTab::ALL` (adding an enum
   variant without a cluster home fails the test).
 - *Phase 3 — builder panels.* Every panel under
   [builder/src/builder/panels/](builder/src/builder/panels/) routes its
   `CollapsingHeader`s through `ui_kit::collapsing_section`, its
   `ComboBox::from_id_salt` through `ui_kit::combo`, and (where the row is a clean
-  single label/control) through `ui_kit::labeled`; combo id-salts are preserved
-  byte-for-byte so persisted open/closed and selection state survive. Four
-  `CollapsingHeader` sites are deliberately *not* framed-by-helper: the
+  single label/control) through `ui_kit::labeled`. The map theme (`map/theme.rs`)
+  uses only the last. Some other `CollapsingHeader` sites are deliberately *not*
+  framed-by-helper: the
   `project_tree` directory node (per-depth framing would nest badly), the
-  `system.rs` Star section and `intel.rs` observer header (both consume the
+  Star section (`system/identity.rs`) and `intel.rs` observer header (both consume the
   `CollapsingResponse` the helper's `Option<R>` return hides — Star is instead
-  hand-wrapped in a matching `Frame::group`), and the `diff.rs` per-entity tree
-  row (one frame per row would be too heavy). This is presentational only — no
-  `state.run(BuilderCommand::…)` dispatch changed (§R4 / §UO8).
-- *Phase 4 — viewer.* The nine viewer `ComboBox` sites and the
-  `editor/ui_helpers::combo_str` / `combo_kv` helpers now build through
+  hand-wrapped in a matching `Frame::group`), and headers inside a section that is
+  framed already, as in `diff.rs`, `economy.rs`, `relations.rs` and
+  `iterative_gen.rs`.
+- *Phase 4 — viewer.* The viewer's dropdowns and the
+  `editor/ui_helpers::combo_str` / `combo_kv` helpers build through
   `ui_kit::combo` (`gui-core::ui_kit` is re-exported from
   [viewer/src/lib.rs](viewer/src/lib.rs) as `crate::ui_kit`), and
   [dashboard.rs](viewer/src/dashboard.rs) wraps each analytic block in
   `ui_kit::section`. The planner sits in a framed `SidePanel` and export is a
   modal `Window`, so both are already contained.
 - *Phase 6 — responsive panel layout* (§COLUMNS).
-  Every builder tab previously rendered as a single vertical column inside
-  `ScrollArea::vertical().auto_shrink([false; 2])`, stacking full-width section
-  boxes whose narrow contents left ~1000 px of dead gutter at the default
-  1400 px window (`world.rs` alone stacked 18 sections). Each tab now uses one
-  of three shapes **inside that same scroll area** (the scroll area is kept, not
-  removed — the fix is multi-column / bounded content within it):
+  A single column of full-width section boxes would leave ~1000 px of dead gutter
+  at the default 1400 px window. Each builder tab therefore uses one of three
+  shapes:
   - **Master-detail** — a persistent left `SidePanel` roster + a filling
     `CentralPanel` inspector, for list-shaped tabs: World, System, Sites,
-    Personae, Hooks, Missions, Search, Validation, Invariants, Subsectors,
-    Routes (Factions already had this shape). Regions uses a three-pane variant
+    Personae, Hooks, Missions, Validation, Invariants, Subsectors, Routes
+    and Factions. Search has its wishes on the left, and the
+    search and its results on the right. Regions uses a three-pane variant
     (region-table rail · paint/glyph centre · `regions_config` rail). Every
     `SidePanel` carries a unique, stable string `Id` (never derived from
     selection, so egui persists its resize width); selection is pure view state,
@@ -2255,21 +2350,20 @@ field rows:
   - **Responsive columns** (`columns_responsive`) — inspector/form tabs flow
     their section boxes across 2–3 columns and collapse to 1 when narrow: the
     World / System / Factions inspectors, Control, Economy, History, Prose,
-    Briefing, Export, Project, Interestingness, Diff. The `system.rs` hard
-    `ui.columns(2)` (which panicked-on-`cols[1]` when collapsed) was promoted to
-    this width-gated form. Sections are run sequentially against the column
-    slice (reborrowing `state` / a local `draft` each call) — never collected
-    into a `Vec<Box<dyn FnOnce>>`, which would be a borrow-check error.
+    Briefing, Export, Project, Interestingness, Diff. Sections are run
+    sequentially against the column slice (reborrowing `state` / a local `draft`
+    each call) — never collected into a `Vec<Box<dyn FnOnce>>`, which would be a
+    borrow-check error.
   - **Dashboard** — read-only metric reports lay their cards across a responsive
-    grid instead of a 20-row stack: Analytics (3–4 columns), Segmentum.
+    grid instead of a 20-row stack: Analytics (up to 3 columns), Segmentum.
 
-  Prose, briefing, the export markdown preview, and the validation / invariant
-  detail panes width-cap their readable text with `reading_column`. The Map tab
-  keeps its hex canvas central and filling, with the `tool:` toolbox + zoom +
-  §35 theme/heatmap controls moved into a left `map_tools` rail (the canvas's
+  Prose, briefing, and the validation / invariant detail panes width-cap their
+  readable text with `reading_column`. The Map tab
+  keeps its hex canvas central and filling, with the `Tool:` toolbox + zoom +
+  §35 theme/heatmap controls in a left `map_tools` rail (the canvas's
   pointer/drag math is relative to its self-allocated rect, so it is unaffected
   by the larger container). The chrome half of the overhaul (§COLUMNS §6.1)
-  replaces the wrapping 27-tab top strip with a left **cluster nav rail**
+  is a left **cluster nav rail**
   (`nav::show_nav_rail` in a `SidePanel::left("builder_nav_rail")`, mounted in
   [app.rs](builder/src/app.rs) between the top/bottom bars and before the
   `CentralPanel`): the seven `TAB_CLUSTERS` render as collapsible groups, the
@@ -2282,22 +2376,18 @@ field rows:
   deep-links, so a map click reveals details in place instead of jumping to the
   SYSTEM / WORLD tab; and the status bar ([status.rs](builder/src/builder/panels/status.rs))
   gains a one-line sector entity-count segment (`N sys · N wld · N rt · N fac`,
-  §6.3) so panels need not each re-render a summary row. As with Phases 2–5 this
-  is presentational only — every mutation still routes through
-  `state.run(BuilderCommand::…)`; no command dispatch, map painter, or export
-  writer changed.
+  §6.3) so panels need not each re-render a summary row. All phases are
+  presentational only: every mutation routes through
+  `state.run(BuilderCommand::…)` (§R4 / §UO8).
 
 None of this touches the map painters or export writers, so the golden tests stay
 byte-stable throughout (§UO8 guardrail).
 
 **Semantic status colors + role buttons** (the §SPRUCE polish pass, runbook
-archived under `old/`). A late audit found ~80 ad-hoc `Color32::from_rgb(...)`
-amber/red/green triples across ~25 panels for "unsaved", validation, health, and
-badge chrome — and under Grimdark the warm amber collided with the brass *accent*,
-so a clean status line read like a warning (SPRUCE §1 D7). The fix adds the one
-missing token family and routes the chrome through it (this was the only real gap:
-the type scale, elevation, plate selection, brass primary button, motion, and
-responsive columns of D1/D2/D5/D6/D9/D10/D11 were already delivered by §UO/§BEAUTY):
+archived under `old/`). "Unsaved", validation, health and badge chrome take their
+amber, red and green from one token family. An amber written into a panel would
+collide with the brass *accent* under Grimdark, and a clean status line would read
+like a warning (SPRUCE §1 D7):
 
 - *Semantic status colors* ([gui-core/src/palette.rs](gui-core/src/palette.rs),
   `§SPRUCE D7`) — `palette::success()` / `warning()` / `danger()` / `info()` return
@@ -2310,43 +2400,45 @@ responsive columns of D1/D2/D5/D6/D9/D10/D11 were already delivered by §UO/§BE
   vermilion so it stays distinct from the crimson accent). They are keyed on the
   preset's `dark` flag, not per-preset, because they encode *meaning*, not brand — a
   red error reads red under every dark preset, and theme-independence guarantees the
-  warning hue never coincides with a preset's accent (the D7 failure). The
+  warning hue never coincides with a preset's accent (the D7 failure). `Theme::apply`
+  only makes them as much lighter or darker as the preset's panels need
+  (`palette::readable_on`). The
   builder status line ([builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs))
   maps `health_level()` Green / Yellow / Red to `success()` / `warning()` /
-  `danger()`, so a clean `0 err / 0 warn` line reads green, never amber. (An
-  earlier `palette::validation_color` helper returned muted `chrome_text_dim()` at
-  0/0, but it had no callers and was removed.) The theme test now
-  asserts the set flips with dark/light and that `warning() != accent`.
+  `danger()`, so a clean `0 err / 0 warn` line reads green, never amber. One theme test asserts that
+  `warning() != accent`. Another, `every_text_can_be_read_in_every_theme`, asserts
+  that text, weak text, accent and status colors reach `palette::READABLE` (a
+  `palette::contrast` of 4.5) on all that they stand on: check a new or changed
+  preset with it. The viewer has a test of the same name in
+  [viewer/src/app/layout.rs](viewer/src/app/layout.rs), which draws all its views
+  in every theme (single letters and digits of the map are the exception);
+  `every_view_follows_the_keyboard` beside it checks the Tab key.
 - *Role buttons* ([gui-core/src/widgets.rs](gui-core/src/widgets.rs), `§SPRUCE D3`) —
   two quieter siblings to the brass `primary_button`: `widgets::danger_button(ui,
   label)` (danger-colored label + hairline border over a transparent rest fill,
-  filling with danger on hover, the ink flipping to a light ash — for delete/remove
-  confirms) and `widgets::ghost_button(ui, label)` (no border or fill at rest, just
+  filling with danger on hover, the ink flipping to a light or dark ash — for
+  delete/remove confirms) and `widgets::ghost_button(ui, label)` (no border or fill at
+  rest, just
   dimmed text with a faint neutral hover wash — for tertiary actions like a Cancel).
   Both hand-painted + eased off `animate_bool_with_time` to match `primary_button`,
   same `&mut Ui` + plain-data contract, covered by the headless paint test. Wired
   into the builder's central confirm dialogs ([app.rs](builder/src/app.rs)
   `show_modal`: Delete → danger, Cancel → ghost, the "This can't be undone." line →
   `danger()`).
-- *Chrome migration + monospace telemetry* (`§SPRUCE D4` + the `from_rgb` sweep).
-  ~80 chrome status literals across ~22 panels — the validation / invariants /
-  segmentum color *consts*, the diagnostics + lore-badge + unsaved + search / diff /
-  analytics / interestingness status colors, and the residual named
-  `LIGHT_RED/GREEN/YELLOW` deletes/reverts in economy / control / regions / relations
-  / routes / subsectors — were migrated to the `palette::*()` calls. **Data-viz
-  colors were left untouched** — faction fills/accents, route-stability, world-type,
-  the `ClaimType` chip tuples (`control.rs` / `world.rs`), relation-attitude hues,
+- *Chrome colors + monospace telemetry* (`§SPRUCE D4`). The status colors of all
+  panels, and the deletes/reverts in economy / control / regions / relations
+  / routes / subsectors, come from the `palette::*()` calls. **Data-viz
+  colors do not** — faction fills/accents, route-stability, world-type,
+  the `ClaimType` chip tuples (`presence_widgets.rs`), relation-attitude hues,
   heatmap and chart series — by the same §UO8 rule that keeps the semantic map stable
-  across themes. Separately the status bar
+  across themes. The status bar
   ([status.rs](builder/src/builder/panels/status.rs)) and the PROJECT *Details*
-  values (ID / Seed / Size / Folder) are now set in **monospace** so the telemetry
+  values (ID / Seed / Size / Folder) are set in **monospace** so the telemetry
   aligns into a scannable strip and stops competing with prose (D4), and PROJECT's
   "New project…" is promoted to the brass `primary_button` so the page's primary
-  action reads as such (D3). Pure chrome — no command dispatch, map painter, or
-  export writer changed, so the golden suite stays byte-stable; `SPRUCE_CHANGELOG.md`
-  records the full per-phase detail. Only **data-viz** `from_rgb` (faction / `ClaimType`
-  / `RelationAttitude` / syntax / chart) and neutral `GRAY`/`DARK_GRAY` muted text are
-  intentionally retained.
+  action reads as such (D3). Only **data-viz** colors (`ClaimType` /
+  `RelationAttitude` / syntax / chart / the rectangles on the map) are written as
+  `from_rgb`; muted text takes `palette::chrome_text_dim()`.
 
 ### 8.1 Viewer/editor (`sectorforge-viewer`)
 
@@ -2354,13 +2446,20 @@ responsive columns of D1/D2/D5/D6/D9/D10/D11 were already delivered by §UO/§BE
 built with egui + eframe. **It is not read-only** — it supports *limited*
 in-place editing of a loaded sector (map edits behind **EDIT MAP**, faction
 edits in the **EDIT-MAP** view's **FACTIONS** tab, the typed `worlds.toml` **Data**
-editor, plus **SAVE** / **SAVE AS…** back to disk). Full sector construction
+editor, plus **SAVE** / **SAVE AS** back to disk). Full sector construction
 (the command-bus undo/redo workspace) lives in `sectorforge-builder` (§8.2);
-the viewer's editing is the lighter subset listed below. It exposes the
-following views via the top navigation bar:
+the viewer's editing is the lighter subset listed below.
+
+The viewer has no undo. So it asks before it deletes a system, a world, a route
+or a faction, and the question says what goes with it. Everything that names the
+deleted thing loses that link, also the trade figures, the power projection, the
+forces and the events of the history; the events themselves stay. Escape closes
+every window of the viewer, like **CANCEL**.
+
+The top bar leads to the following views:
 
 - **Sector** — hex map with zoom/pan, colored by primary star colour,
-  faction tint, subsector overlay, deterministic route-pattern geometry,
+  subsector overlay, deterministic route-pattern geometry,
   and a translucent warp-region tint plus subdued center labels
   (§5) for every `WarpRegion`. Click a hex to drill into the system; click a
   route line to highlight that route and inspect its endpoints, type,
@@ -2393,33 +2492,68 @@ following views via the top navigation bar:
   **EDIT MAP** in the bottom controls to edit the loaded sector directly:
   **ADD SYSTEM** arms empty-hex placement, **ADD WARP ROUTE** lets you click
   two systems to create a default `StableWarpLane`, and **REMOVE SYSTEM** /
-  **REMOVE WARP ROUTE** delete the current map selection. Top-bar **SAVE**
-  writes the changed `sector.json` back to the loaded path; **SAVE AS…** picks
-  a new JSON path.
+  **REMOVE WARP ROUTE** delete the current map selection. Two systems can have
+  only one route; the top bar says why a route is refused. Top-bar **SAVE** or
+  Ctrl+S (Cmd+S on a Mac) writes the changed `sector.json` back to the loaded
+  path, and asks for a path when there is none. **SAVE AS** on the **EDIT-MAP**
+  toolbar writes `examples/<name>/out/sector.json`, and asks before it replaces
+  a file other than the open one. Every save, also that of **AUTO-SAVE**
+  (**EDIT-MAP** > **SETTINGS**), asks first if another program or tab has changed
+  the open file since it was opened or saved here. After a No the file stays as it
+  is, and **AUTO-SAVE** switches itself off, as the top bar says.
   The sector info panel also caches its faction legend buckets for the same
   loaded-sector lifetime instead of rebuilding the rollup every repaint.
 - **System** — per-system detail panel: worlds, coords, star type, tags,
-  factions, neighboring systems. With **EDIT MAP** enabled, **ADD PLANET**
-  appends a default world/planet to the current system and **REMOVE PLANET**
+  factions, neighboring systems. Its button is grey until a system is selected
+  on the **SECTOR** map. With **EDIT MAP** enabled, **ADD PLANET**
+  puts a new world on the orbit after the outermost one, with the colour of the
+  star, and **REMOVE PLANET**
   deletes the selected planet from the system map.
-- **OPEN** — top-bar button that opens a native file dialog to pick any
-  `sector.json` from disk and load it into the viewer. (The **OPEN PROJECT**
-  modal that lists every project with an `out/sector.json` under `examples/`
-  and offers a **LOAD** button is a separate control on the **EDIT-MAP** view's
-  own toolbar, not this top-bar button.)
+- **OPEN** — top-bar button that opens a native file dialog (on a web page: the
+  page's list of files) to pick any `sector.json` and load it into the viewer.
+  (The **OPEN PROJECT** modal that lists every project with an
+  `out/sector.json` under `examples/` and offers a **LOAD** button is a separate
+  control on the **EDIT-MAP** view's own toolbar, not this top-bar button.)
+  The viewer asks before unsaved changes of the sector or of **DATA-RAW** are
+  lost: when you open another sector or another child of a segmentum, make one
+  with **NEW SECTOR**, click **RELOAD** in **DATA-RAW**, or close the desktop
+  window. The child that is already open stays as it is. Another child is read
+  from its file when you open it; if that fails, the open sector stays. From
+  **SYSTEM**, **OPEN** leads to **SECTOR**.
 - **Edit** — sector editor (rename systems, add/remove worlds, adjust tags
-  and per-world factions). The **Factions** tab shows a deterministic colour
-  + glyph chip per faction (derived from `kind`, `id`, `disposition` — see
+  and per-world factions). In the tabs **MAP** and **ROUTES** the tools **SELECT /
+  DRAG**, **ADD SYSTEM**, **ADD ROUTE** and **DELETE** stand below the map, beside
+  **HEX SIZE**. In every window of this view Enter presses the main button and
+  Escape **CANCEL**. A change of a world renews its tags; your own tags stay.
+  **KEEP THE IDS OF SYSTEMS AND WORLDS** under **SETTINGS** is on at each start.
+  Without it, adding or deleting with **EDIT MAP** numbers all systems and worlds
+  anew, without gaps; routes, trade and the selection follow, but the texts of the
+  history and a segmentum that links to the sector keep the old numbers. **COORD**
+  refuses a hex that another system stands on. In the **ROUTES** tab the id and
+  the distance of a route follow when one of its ends changes. An end that would
+  give two systems a second route is refused, and a window says why. **+ ADD
+  ROUTE** joins the first two systems that have no route yet. **DIST** is only
+  shown: it is the number of hexes between the two ends. The **Factions** tab shows a
+  deterministic colour + glyph chip per faction (derived from `kind`, `id`,
+  `disposition` — see
   [gui-core/src/palette.rs](gui-core/src/palette.rs) `faction_style`) and lets you
   filter by kind/disposition, sort by total power, and pin favourites to
-  the top.
+  the top. A new **ID** counts when its field is left (Tab, Enter or a click
+  elsewhere) or with Ctrl+S, and Escape discards it. It reaches everything that
+  names the faction, and the chip can change with it. The `x` beside the name of
+  a faction removes it from the whole sector (relations, route control, claims,
+  presences and all else that names it). While a field has the keyboard, the list
+  keeps its order.
 - **Factions** — high-level sector faction view. It lists top-level factions,
   their palette chip, kind, disposition, power, sector summary presence, and
   observed per-world presence while hiding subfaction and force details.
 - **Data** (nav label **DATA-RAW**) — typed `worlds.toml` editor from inside
-  the app, with **RELOAD** (re-read `worlds.toml` from disk, discarding unsaved
-  edits) and **SAVE** toolbar buttons. Requires a loaded project
-  (`--project <dir>`).
+  the app, with **RELOAD** (reads `worlds.toml` from disk again, and asks before
+  unsaved edits are lost) and **SAVE** toolbar buttons; Ctrl+S saves `worlds.toml`
+  here. Both saves ask if another program or tab has changed the file. Requires
+  a loaded project: a `sector.json` in the `out/` folder of its project. On a
+  web page a `world_data_dir` outside the project is refused, and the tab stays
+  empty.
 - **Planner** — route planner: pick `from` / `to` systems and pathfind over
   the existing route graph. Three metrics: `Safest` (Dijkstra with hazard
   weights — avoid `Unstable` / `Hazardous`; `Perilous` lanes are traversable
@@ -2427,14 +2561,15 @@ following views via the top navigation bar:
   `Shortest` (BFS over hop count), or `Strategic` (a strategic-cost weighting).
   The planner map uses the same viewport
   model as the sector map: mouse wheel zooms around the cursor, drag pans, and
-  **RESET VIEW** restores the default zoom.
-- **Diplomacy** (§5 NEW2.md/DONE) — table view of
+  **RESET VIEW** restores the default zoom. The plan follows every change of the
+  sector, and an end that was deleted is cleared.
+- **Diplomacy** (nav label **RELATIONS**, §5 NEW2.md/DONE) — table view of
   `sector.relations.pairs`: every faction pair with public/secret
   attitudes, treaty status, tension scalar, and cause text. Backed by
   [viewer/src/app/relations_view.rs](viewer/src/app/relations_view.rs)
   `ui`.
 - **Regions** (§5 old/DONE.md) — table view of `sector.regions`: id, name,
-  kind, hex count, centre coord. Pairs with the in-map region tint.
+  kind, hex count, centre coord, description. Pairs with the in-map region tint.
 - **Trade** (§12 old/DONE.md) — table view of `sector.economy`: sector
   resource balance, top trade lanes by volume, list of stranded worlds
   with shortages.
@@ -2446,32 +2581,46 @@ following views via the top navigation bar:
   variety, and a list of health flags. Backed by
   [src/analysis/analytics.rs](src/analysis/analytics.rs) and [viewer/src/dashboard.rs](viewer/src/dashboard.rs).
 - **History** (§1 NEW2.md/DONE) — full-page sector chronicle view. The left
-  column lists dated events, the right column shows event refs/consequences and
-  can jump to the first referenced system; snapshot/revert controls live below
-  the timeline instead of in a sidebar.
-- **NEW…** (§9 old/DONE.md) — modal preset gallery. Lists every preset under
+  column lists dated events, one line each, with the whole summary under the
+  mouse. The right column shows the narrative and refs/consequences of the
+  selected event, can jump to the first referenced system, and has the
+  snapshot/revert controls below that, also when there are no events. **REVERT**
+  asks before unsaved changes of
+  the sector are lost. Snapshots stay when the same file is opened again.
+- **NEW** (§9 old/DONE.md) — modal preset gallery. Lists every preset under
   `presets/`, lets you type a destination path + optional seed override and
-  scaffold a fresh project tree from one. The new project is **not**
-  auto-loaded; the gallery prints the next-step command. Backed by
+  scaffold a fresh project tree from one. The new project is loaded only when
+  **Open immediately after creation** is ticked. Then its sector is made in the
+  background, and the top bar shows that, with **CANCEL**. After **CANCEL** the
+  project has no sector yet; the builder can make one. If there are unsaved
+  changes by the end, another sector was opened, or a window of **EDIT-MAP** or the
+  PNG window is open, the new one waits for **OPEN**, as the top bar says. Otherwise the gallery stays open and names the
+  next step, which is to make the sector. Backed by
   [src/loading/presets.rs](src/loading/presets.rs) and
   [viewer/src/preset_gallery.rs](viewer/src/preset_gallery.rs).
 
 The GUI also supports exporting bitmap PNGs at a chosen resolution and theme:
 sector overview, a single system map, or all per-system maps. The PNG dialog
 offers four named resolution presets — **720p** (1x), **1440p** (2x), **4K**
-(3x), and **Ultra (5x)** — plus a theme picker over the built-in map themes. File pickers stay
+(3x), and **Ultra (5x)** — plus a theme picker over the built-in map themes, and
+Enter presses **EXPORT**. File pickers stay
 on the UI thread, then PNG/SVG/HTML/bundle writes run as background jobs with
-top-bar progress. All-system PNG export can be stopped with **CANCEL EXPORT**;
+top-bar progress. A web page has no picker here: the files become downloads
+(§15.1). All-system PNG export can be stopped with **CANCEL EXPORT**;
 the current HEATMAP selection in the sector view is carried into the exported sector PNG.
 Top-bar **EXPORT SVG** writes the sector map as a self-contained scalable
 vector graphic — same layout and theme as the PNG, but rendered as
 `<polygon>` / `<circle>` / `<line>` / `<text>` primitives backed by
 [src/export/svg_export/mod.rs](src/export/svg_export/mod.rs). Because SVG scales without
-resampling, the dialog skips the resolution picker; theme and heatmap follow
-the active map view. Top-bar **EXPORT BUNDLE** writes a complete sector
+resampling, there is no resolution dialog; the theme is the one last picked in
+the PNG dialog, and the heatmap follows the active map view. Top-bar
+**EXPORT BUNDLE** writes a complete sector
 bundle to a chosen folder: `<sector-id>/out/sector.json`, manifest,
 validation placeholder, Markdown, and a filtered `data/` copy when the
-sector was loaded from a project.
+sector was loaded from a project that has its data folder. The chosen folder may
+lie in that data folder: a bundle is not copied into itself. **EXPORT SYSTEMS**
+and **EXPORT BUNDLE** ask before they write into a folder that is there already.
+An export always has your last change.
 
 #### Launching the viewer/editor
 
@@ -2483,7 +2632,7 @@ Several `s*` aliases are registered in [.cargo/config.toml](.cargo/config.toml):
 - `cargo sg <project-dir> [flags]` — shorthand for `cargo srun generate --project
   <project-dir>`. The first positional arg is the project folder; extra flags
   (e.g. `--seed`, `--light`, `--out`) append after it.
-- `cargo sba` — pre-build every runnable bin so the three aliases above launch
+- `cargo sba` — pre-build every runnable bin so the four aliases above launch
   with no recompile. Deliberately uses `--bins`, not `--all-targets`:
   tests/benches drag dev-deps (proptest, criterion, tempfile) into the graph and
   widen shared-dep features, which diverges from the plain
@@ -2528,8 +2677,8 @@ and inspect the output files.
 
 The viewer crate exposes `sectorforge_viewer::App`. The struct takes a
 `GeneratedSector` in `App::new(sector)` or launches empty via `App::new_empty()`.
-Use `app.with_project_dir(dir)` to attach a project directory for data-editor
-preloading.
+`App::new_with_source(sector, path)` also takes the file of the sector; if that
+lies in `<project>/out/`, the data editor loads the data of the project.
 
 ### 8.2 Builder (`sectorforge-builder`)
 
@@ -2549,13 +2698,6 @@ The current sync contract is file-based: builder saves project config,
 catalogs, `out/sector.json`, and manifest data; viewer reloads that same
 project directory. Keep new synchronization work on that boundary rather than
 adding `sectorforge_builder` imports or in-process shared state.
-
-Split completion checkpoint (2026-05-24): `SEPARATE.txt` (archived) is
-complete. The three-crate layout was re-verified with
-`cargo build --workspace --quiet`, `cargo test --workspace --quiet`,
-`cargo clippy --workspace -- -D warnings`, both `--help` commands, and short
-startup smoke runs for `sectorforge-builder --project examples/m42_project`
-and `sectorforge-viewer --project examples/m42_project`.
 
 Every map element — hex tile, route, system glyph, label, region tint, overlay
 ring — reads its colour from
@@ -2631,13 +2773,14 @@ cargo clippy -p sectorforge-builder --quiet
 ```
 
 The editor's own MAP surface in
-[viewer/src/editor/map_panel.rs](viewer/src/editor/map_panel.rs) now delegates every
+[viewer/src/editor/map_panel.rs](viewer/src/editor/map_panel.rs) delegates every
 pixel-producing call to the shared
 `sectorforge_gui_core::sector_view::SectorView` widget (same pattern the builder
 uses in [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs)).
 Editor-only interactions (tool dispatch, drag-to-move, ADD ROUTE picking,
 DELETE, route-endpoint repointing via `route_pick`) live in `show_map` and run
-against `SectorGeom::{hit_system, pick_hex}` for picking. The drag preview is
+against `SectorGeom::{hit_system, pick_hex}` for picking; `show_tools` draws the
+tool buttons in the bar below the map. The drag preview is
 fed through `SectorView::drag_override`; the ADD ROUTE preview line through
 `pending_route_preview`. No hex / route / star / label drawing happens outside
 `gui-core` for the map surface, so the viewer, the editor's map panel, and the
@@ -2675,7 +2818,8 @@ model, command set, or determinism to satisfy them):
 - **Themed empty-states.** "Nothing here yet" copy goes through
   `ui_kit::placeholder(ui, …)` (theme-aware, follows the active preset), never a
   bare `Color32::GRAY` label. The copy says what is empty and the next step. Dim
-  *secondary* hints (`Color32::DARK_GRAY`) and data-driven status colours stay.
+  *secondary* hints take `palette::chrome_text_dim()`, because a fixed grey is hard to
+  read in some themes. Data-driven status colours stay.
 - **Stable collapse ids.** When renaming a `ui_kit::collapsing_section` /
   `ui_kit::section` title to a human term, change only the visible title string —
   keep the `id_source` / id-salt argument byte-identical so persisted collapse
@@ -2684,23 +2828,31 @@ model, command set, or determinism to satisfy them):
   world/route id) offers a dropdown seeded from the project's existing values
   (+ "(none)" + an in-popup "custom…" row), mirroring factions.rs `id_combo`,
   rather than a raw text box.
-- **Confirm bus-bypassing deletes.** A destructive edit that bypasses the undo
-  command bus (catalogue/`data_catalogs.*` mutations, direct side-table writes)
-  routes its delete/clear/reset through a `ModalKind::Confirm*` variant rendered in
-  [app.rs](builder/src/app.rs). Two shapes coexist: `ConfirmDeleteFaction` is a
-  dedicated, stable-id-keyed variant (the canonical example), and
+- **Confirm what loses work.** An edit that undo does not bring back, and a
+  delete in a list of the data files, goes through a `ModalKind::Confirm*` variant
+  rendered in [app.rs](builder/src/app.rs). Two shapes coexist:
+  `ConfirmDeleteFaction` is a dedicated, stable-id-keyed variant, and
   `ModalKind::ConfirmDestructive { title, body, action }` is the generic carrier —
   its `action: ConfirmAction` (a data-only enum in
   [state/types.rs](builder/src/builder/state/types.rs)) names the panel
-  `pub(crate)` delete/clear fn that `app::apply_confirm_action` dispatches to on
-  **Yes**. The panel only *opens* the modal (recording a stable id where one
-  exists, else a list index captured while the panel renders); the irreversible
-  mutation then runs once, centrally, off the panels' render path. Rolled out
-  (transform #7) to: snapshot delete (PROJECT), "Clear all overrides" reset
-  (SUBSECTORS), child + warp-link delete (SEGMENTUM), worlds.toml row delete
-  (PROJECT → World data), and the manual-entry / rule deletes in HOOKS, MISSIONS,
-  PERSONAE, SITES and RELATIONS. Edits that already go through
+  `pub(crate)` fn that `app::apply_confirm_action` dispatches to when the user
+  agrees. `ConfirmAction::confirm_label` is the text of that button, and
+  `is_undoable` decides whether the window says "You can undo this (Ctrl+Z)." or
+  "This can't be undone.". The panel only *opens* the modal (recording a stable id
+  where one exists, else a list index captured while the panel renders); the
+  mutation then runs once, centrally, off the panels' render path. In use for:
+  deleting a snapshot and going back to one (PROJECT), **Apply preview** (PROJECT →
+  Generation), "Clear all overrides" (SUBSECTORS), child + warp-link delete
+  (SEGMENTUM), worlds.toml row delete (PROJECT → World data), the manual-entry /
+  rule deletes in HOOKS, MISSIONS, PERSONAE, SITES and RELATIONS, discarding the
+  wizard (ITERATIVE), opening a recent project over unsaved changes, and closing a
+  segmentum or a workspace that has unsaved changes. Other edits that go through
   `state.run(BuilderCommand::…)` are undoable, so a confirm is optional there.
+- **Looking is not an edit.** Drawing a tab never changes the document. A `DragValue`
+  with a range needs `clamp_existing_to_range(false)` and a `Slider` needs
+  `clamping(SliderClamping::Edits)`, or a number outside the range changes as soon as
+  it is shown. `showing_a_number_does_not_change_it`
+  ([smoke_test.rs](builder/src/builder/smoke_test.rs)) draws every tab and compares.
 - **No `Ui::painter` in panels.** Swatches/badges/previews call a
   [gui-core/src/palette.rs](gui-core/src/palette.rs) helper (e.g.
   `draw_faction_swatch`); `builder/clippy.toml` denies `Ui::painter` /
@@ -2717,34 +2869,39 @@ foundation layer lives in:
 
 | Module | Purpose |
 |---|---|
-| [src/model/sector_model/mod.rs](src/model/sector_model/mod.rs) | `GeneratedSector::empty`, `GeneratedSystem::new_at`, `GeneratedWorld::new` constructors used by the builder when the user creates entities from scratch. |
-| [src/model/sector_model/mutation.rs](src/model/sector_model/mutation.rs) | Canonical mutation API: `add_system`, `remove_system`, `move_system`, `add_world_to_system`, `add_route`, claims, presence, regions, intel, history events, archetype, orbital assets, surface regions, plus `reindex_ids(stable)` (§49 tombstones). Every mutation returns `Result<_, MutationError>`. |
-| [builder/src/builder/state/mod.rs](builder/src/builder/state/mod.rs) | `BuilderState` — the single source of truth for an in-progress builder session: sector + project config + data catalogs + index + command log + snapshots + pinned sets + derivation cache + §39 live-derivation ledger (`derivations`) + dirty flag + validation/invariant reports + pending jobs. Holds the struct definition + `new_blank` constructor + `default_config`; method `impl` blocks are split into sibling modules by concern, and the **transient UI scratch** (§D-S3/D5) is grouped into the `panel_state.rs` sub-structs (`selection`/`map_view`/`drag`/`feedback`/`generation`/`route_bulk`/`hidden_routes`/`region_grow` + per-panel `*_panel`/`*_view`) rather than flat fields. Document state, derivation caches, and overrides stay flat on `BuilderState`. |
+| [src/model/sector_model/mod.rs](src/model/sector_model/mod.rs) | `GeneratedSector::empty`, `GeneratedSystem::new_at`, `GeneratedWorld::new` constructors used by the builder when the user creates entities from scratch. A new world has its tags at once. |
+| [src/model/sector_model/mutation.rs](src/model/sector_model/mutation.rs) | Canonical mutation API, for the builder and the viewer: `add_system`, `remove_system`, `move_system`, `add_world_to_system`, `remove_world`, `add_route` and `move_route` (both refuse a second route between the same two systems), `remove_route`, `remove_faction` and `set_faction_id` (in everything that names the faction), claims, presence, regions, intel, history events, archetype, orbital assets, surface regions, plus `reindex_ids(stable)` (§49 tombstones; new numbers reach everything that names the old ones). Removing a system, world or route returns the `Links` it has cut in the trade figures, the power projection and the history, and `relink` puts them back for an undo. Every mutation returns `Result<_, MutationError>`. `remove_systems` takes many at once and returns `Links`: what named them, for `relink` after an undo. |
+| [builder/src/builder/state/mod.rs](builder/src/builder/state/mod.rs) | `BuilderState` — the single source of truth for an in-progress builder session: sector + project config + data catalogs + index + command log + snapshots + pinned sets + §39 live-derivation ledger (`derivations`) + dirty flag + validation/invariant reports + pending jobs. Holds the struct definition + `new_blank` constructor + `default_config`; method `impl` blocks are split into sibling modules by concern, and the **transient UI scratch** (§D-S3/D5) is grouped into the `panel_state.rs` sub-structs (`selection`/`map_view`/`drag`/`feedback`/`generation`/`route_bulk`/`hidden_routes`/`region_grow` + per-panel `*_panel`/`*_view`) rather than flat fields. Document state, derivation caches, and overrides stay flat on `BuilderState`. |
 | [builder/src/builder/state/panel_state.rs](builder/src/builder/state/panel_state.rs) | §D-S3/D5 transient-scratch sub-structs grouped off `BuilderState` (20 structs; in-memory only, never serialized, never on the undo stack). Each `Default` encodes the exact prior `BuilderState` init value — a pure behavior-identical field-move, not a bus/undo change. |
 | [builder/src/builder/state/types.rs](builder/src/builder/state/types.rs) | UI/dialog types backing `BuilderState`: `BuilderTab`, `MapTool`, `ControlOverlay`, `ModalKind` (incl. the generic `ConfirmDestructive` + its data-only `ConfirmAction` payload — §FRIENDLY_PANEL_PASS transform #7), `HealthLevel`, `PartialRegenRect`, `PendingPlace`/`Rename`/`Collision`, `MapViewCache`, `HistoryWizardState`, `HistoryAnchorKind`, plus `DEFAULT_COMMAND_LOG_CAPACITY` / `DEFAULT_VALIDATION_DEBOUNCE_MS`. Re-exported by `state/mod.rs`. |
 | [builder/src/builder/state/selection.rs](builder/src/builder/state/selection.rs) | §S1/§S4 selection helpers: `focus_system`, `toggle_system_selection`. |
-| [builder/src/builder/state/undo.rs](builder/src/builder/state/undo.rs) | R4 command-bus entry point: `BuilderState::run` + `undo` / `redo` + ring-buffer trim + `snapshot` + `trigger_auto_save`. |
-| [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs) | Heavy derived state on `BuilderState`: `recompute_economy`, `recompute_relations`, `recompute_chronicle`, `mark_validation_dirty`, `pump_validation`, `revalidate_now`, `synthesize_project_input`, `health_level`. Also the §39 live-derivation drivers (LD1..LD4): `derivation_fingerprint`, `invalidate_derivations`, `mark_derivation_fresh`, `ensure_fresh`, `derivation_status`, `pump_derivations`. |
+| [builder/src/builder/state/undo.rs](builder/src/builder/state/undo.rs) | R4 command-bus entry point: `BuilderState::run` + `undo` / `redo` + ring-buffer trim (`truncate_command_log` is the one way to shorten the log) + `snapshot` / `revert_to_snapshot` + `refresh_for_save` + `trigger_auto_save`. |
+| [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs) | Heavy derived state on `BuilderState`: `recompute_economy`, `recompute_relations`, `recompute_chronicle`, `mark_validation_dirty`, `pump_validation`, `revalidate_now`, `synthesize_project_input`, `health_level`. Also the §39 live-derivation drivers (LD1..LD4): `derivation_fingerprint`, `invalidate_derivations`, `mark_derivation_fresh`, `ensure_fresh`, `derivation_status`, `pump_derivations`; for a sector from a file or the generator `adopt_stored_derivations` and `find_deleted_events` (§H6); and `unsaved_work`, which says what is lost when the project closes. |
 | [builder/src/builder/state/regions_ops.rs](builder/src/builder/state/regions_ops.rs) | §REG1..§REG3 warp-region overlay mutators: `add_region`, `remove_region`, `paint_region_hex`, `erase_region_hex`, `update_region`, `next_region_id`. |
-| [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) | §G2..§G5 + §S5 + §W4 wiring on `BuilderState`: `generate_system_here`, `find_world_indices`, `regenerate_world`, `reroll_seed`, `apply_preview`, `regenerate_partial`. |
-| [builder/src/builder/command.rs](builder/src/builder/command.rs) | `BuilderCommand` — apply/revert pattern for every structural mutation. The surface covers system/world/route/faction add/remove/move/rename plus `ReplaceRoutes` for route inspector, bulk, hidden-route, and bridge-connector edits, the §AR1/§AR2 archetype commands (`SetArchetype`, `AutoAssignArchetypes` backed by `ArchetypeApplyFlags`), the §O1/§O2 orbital-asset commands (`SetOrbitalAssets`, `SetBlockadeReport`), and the §SU1 surface-region command (`SetSurfaceRegions`), and the data-catalog command (`EditCatalog`, which snapshots `DataCatalogs` + the economy overrides so the per-tab TOML editors are undoable — §R4); overlay commands land with their panels in later phases. |
-| [builder/src/builder/index.rs](builder/src/builder/index.rs) | `BuilderIndex` — `BTreeMap` lookup table over the sector, rebuilt after every command. |
+| [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) | §G2..§G5 + §S5 + §W4 wiring on `BuilderState`: `generate_system_here`, `find_world_indices`, `regenerate_world`, `reroll_seed`, `apply_preview`, `regenerate_partial`, `regenerate_selected`, and §SR3 `start_search_seed` / `pump_search_seed`. Also the helpers for edits: `edit_world`, `edit_system`, `remove_world`, and `follow_worlds`, which brings up to date what a system sums up from its worlds. |
+| [builder/src/builder/command.rs](builder/src/builder/command.rs) | `BuilderCommand` — apply/revert pattern for every structural mutation. The surface covers system/world/route/faction add/remove/move/rename plus `ReplaceRoutes` for route inspector, bulk, hidden-route, and bridge-connector edits, the §AR1/§AR2 archetype commands (`SetArchetype`, `AutoAssignArchetypes` backed by `ArchetypeApplyFlags`), the §O1/§O2 orbital-asset commands (`SetOrbitalAssets`, `SetBlockadeReport`), and the §SU1 surface-region command (`SetSurfaceRegions`), and the data-catalog command (`EditCatalog`, which snapshots `DataCatalogs` + the economy overrides so the per-tab TOML editors are undoable — §R4). `Several` holds several commands that are one undo step: every operation on a selection, adding or removing a world, and removing a route that needs a new bridge. `RemoveSystems` deletes a selection as one step. |
+| [builder/src/builder/index.rs](builder/src/builder/index.rs) | `BuilderIndex` — `BTreeMap` lookup table over the sector, rebuilt after every command that can change it. |
 | [builder/src/builder/data_catalogs.rs](builder/src/builder/data_catalogs.rs) | In-memory mirrors of `worlds.toml`, `factions.toml`, `relations.toml`, `route_rules.toml`, `regions.toml`, `economy.toml`, `history.toml`, plus name tables. The GUI edits these and the saver writes them back. |
-| [builder/src/builder/derivation_cache.rs](builder/src/builder/derivation_cache.rs) | BLAKE3 cache primitives (`digest_input`) **and** the §39 live-derivation ledger (LD1..LD4): `DerivationKind` (16 overlays), `DepClass` (6 mutation-input classes) + the dependency table, `DerivationLedger` (per-kind fingerprints / stale set / deriving set), `DerivationStatus`. The generic key→value `DerivationCache` is flushed per command; the ledger is invalidated *precisely* by `BuilderCommand::dep_classes` (LD2). |
-| [builder/src/builder/snapshot.rs](builder/src/builder/snapshot.rs) | Named save points tying a `GeneratedSector` clone to a command-log position. |
+| [builder/src/builder/derivation_cache.rs](builder/src/builder/derivation_cache.rs) | BLAKE3 fingerprint helper (`digest_input`) **and** the §39 live-derivation ledger (LD1..LD4): `DerivationKind` (16 overlays), `DepClass` (6 mutation-input classes) + the dependency table, `DerivationLedger` (per-kind fingerprints / stale set / deriving set), `DerivationStatus`. The ledger is invalidated *precisely* by `BuilderCommand::dep_classes` (LD2). |
+| [builder/src/builder/snapshot.rs](builder/src/builder/snapshot.rs) | Named save points: what a snapshot holds, with its position in the command log (U3–U6 below). |
 | [builder/src/builder/session.rs](builder/src/builder/session.rs) | `SessionFile` JSON envelope, in memory only (`from_state` / `into_state`); no `.sgforge` save/load. |
-| [builder/src/builder/errors.rs](builder/src/builder/errors.rs) | `BuilderError` — wraps `MutationError`, validation/invariant failures, IO, parse, stale snapshot, and JSON errors. |
+| [builder/src/builder/errors.rs](builder/src/builder/errors.rs) | `BuilderError` — wraps `MutationError`, IO, parse, and JSON errors. `Refused` holds a sentence that tells the user why something cannot be done. |
 
 `BuilderState::run` routes a command through the bus enforcing the R4
-rails: apply → re-index → flush the generic derivation cache **and** invalidate
+rails: apply → stop when the command has changed nothing (`changed_nothing`) →
+re-index when the command can change the index → invalidate
 the §39 live-derivation ledger by the command's `dep_classes` (LD2) → truncate
-redo tail → push onto the log → mark dirty → re-check invariants (stored in
-`invariant_report`) → trigger auto-save when `auto_save_path` is set.
+redo tail → push onto the log → mark dirty → arm the debounced re-check of rules
+and invariants (§V3) → trigger auto-save when `auto_save_path` is set. Nothing in
+the program sets that path, so auto-save runs only in tests.
 `BuilderState::undo` and `BuilderState::redo` walk the cursor and fire the
-same invariant / invalidation / auto-save tail so the status bar stays accurate.
+same invalidation / re-check / auto-save tail so the status bar stays accurate.
+While a mouse button is held (`drag_step`), a command that `replaces` the last one
+takes its place in the log, so the drag of a slider or number is one undo step. A
+drag back to where it began leaves no step.
 
 `BuilderState::new_blank(id, title, seed, w, h)` constructs the empty
-session used by the new-project wizard. It uses the new
+session used by the new-project wizard. It uses the
 `GeneratedSector::empty` constructor under the hood.
 
 `SessionFile::from_state` stamps `SESSION_VERSION = 1`; nothing reads it back,
@@ -2757,13 +2914,13 @@ since no `.sgforge` file is written or loaded.
 | R1 single source of truth | [builder/src/builder/state/mod.rs](builder/src/builder/state/mod.rs) — direct ownership of `GeneratedSector` behind `&mut BuilderState`; equivalent to the spec's `Rc<RefCell<>>` (GUI thread is sole writer; jobs hold cloned read-only snapshots). |
 | R2 typed IDs only | `BuilderCommand`, `BuilderIndex`, `BuilderState.pinned_*`, `SessionFile.pinned_*` all use `SystemId` / `WorldId` / `RouteId` / `FactionId` — no raw `String` IDs at panel boundaries. |
 | R3 deterministic index | `BuilderIndex` keys every map with `BTreeMap<TypedId, _>`; JSON exports stay byte-stable. |
-| R4 command-bus rails | `BuilderState::run` / `undo` / `redo` perform snapshot/undo stack, auto-save trigger, and derivation-cache invalidation (generic flush + §39 ledger precise invalidation off `dep_classes`). The structural invariant re-check (`check_sector`) is **not** synchronous on the hot path — `run` only arms the debounce and the re-check rides the §V3 `revalidate_now` pump a frame later (export still forces it via the §V6 gate), keeping a single apply well under 1 ms (PERF1 / §42). |
+| R4 command-bus rails | `BuilderState::run` / `undo` / `redo` perform snapshot/undo stack, auto-save trigger, and precise invalidation of the §39 ledger off `dep_classes`. The structural invariant re-check (`check_sector`) is **not** synchronous on the hot path — `run` only arms the debounce and the re-check rides the §V3 `revalidate_now` pump a frame later (export still forces it via the §V6 gate), keeping a single apply well under 1 ms (PERF1 / §42). |
 | R5 BLAKE3 cache | [src/model/rng.rs](src/model/rng.rs) `digest_bytes` + [builder/src/builder/derivation_cache.rs](builder/src/builder/derivation_cache.rs) `digest_input` — hash canonical JSON of the input slice as cache key. |
-| R6 BuilderError variants | [builder/src/builder/errors.rs](builder/src/builder/errors.rs) — `IoFailed`, `ParseFailed`, transparent `Mutation`, and `Serde`. (The spec's `ValidationFailed` / `InvariantViolated` / `EntityNotFound` / `StaleSnapshot` were never constructed and have been removed.) |
-| R7 off-thread runner | [gui-core/src/jobs.rs](gui-core/src/jobs.rs) — `std::thread::spawn` + `mpsc::channel` for results, revision-stamped `JobHandle`s, lock-free `Arc<AtomicU32>` progress (f32 fraction stored via `to_bits`/`from_bits`), `Arc<Mutex<Option<String>>>` status line, `Arc<AtomicBool>` cancel, and `Context::request_repaint` on progress and completion. Builder previews cancel superseded work and discard stale revisions before applying results. |
+| R6 BuilderError variants | [builder/src/builder/errors.rs](builder/src/builder/errors.rs) — `IoFailed`, `ParseFailed`, `Refused`, `FolderTaken`, transparent `Mutation`, and `Serde`. (The spec's `ValidationFailed` / `InvariantViolated` / `EntityNotFound` / `StaleSnapshot` were never constructed and have been removed.) |
+| R7 off-thread runner | [gui-core/src/jobs.rs](gui-core/src/jobs.rs) — `Job` + `start_job` (§4.1): a `std::thread` with an `mpsc::channel` for results on the desktop, a web worker on a web page; revision-stamped `JobHandle`s, lock-free `Arc<AtomicU32>` progress (f32 fraction stored via `to_bits`/`from_bits`), `Arc<Mutex<Option<String>>>` status line, `Arc<AtomicBool>` cancel, and `Context::request_repaint` on progress and completion. Builder previews cancel superseded work and discard stale revisions before applying results. |
 | R8 determinism test | [builder/src/builder/command.rs](builder/src/builder/command.rs) `tests::command_log_determinism_blake3` — replays a fixed log twice and asserts BLAKE3 hex equality. |
-| R9 no new crates | Original builder implementation avoided new deps; after the split, builder deps live in [builder/Cargo.toml](builder/Cargo.toml), shared GUI deps in [gui-core/Cargo.toml](gui-core/Cargo.toml). |
-| R10 panel contract | [builder/src/builder/panels/mod.rs](builder/src/builder/panels/mod.rs) — every panel is `fn show(&mut Ui, &mut BuilderState)`. First concrete instance: [builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs) renders project / dirty / invariant / cmd-cursor / cache / jobs into the status bar. |
+| R9 no new crates | Builder deps live in [builder/Cargo.toml](builder/Cargo.toml), shared GUI deps in [gui-core/Cargo.toml](gui-core/Cargo.toml). |
+| R10 panel contract | [builder/src/builder/panels/mod.rs](builder/src/builder/panels/mod.rs) — every panel is `fn show(&mut Ui, &mut BuilderState)`. Example: [builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs) renders project / dirty / entity counts / health / command cursor / derivations into the status bar. |
 
 #### Live derivations (§39 — LD1 DONE, LD2 DONE, LD3 DONE (background half withdrawn), LD4 DONE)
 
@@ -2779,7 +2936,9 @@ blanket recompute on every edit.
 derivation's input: `GENERATOR_VERSION`, the kind's `key()` (domain separator),
 the serialized sector slice for each `DepClass` the kind reads
 (`DerivationKind::deps()`), and the per-kind catalog/config knobs. A stable
-fingerprint means the cached value is still valid — this is the cache key.
+fingerprint means the cached value is still valid — this is the cache key. An empty
+fingerprint means that the value came with the sector, from its file or from the
+generator.
 
 **LD2 — precise, dependency-table invalidation.**
 Six `DepClass`es model the mutation inputs (`SystemsWorlds`, `Factions`,
@@ -2788,35 +2947,34 @@ Six `DepClass`es model the mutation inputs (`SystemsWorlds`, `Factions`,
 `DerivationKind::deps()` by the `dependency_table_is_consistent_transpose` test.
 `BuilderCommand::dep_classes()` classifies every command; the command bus calls
 `DerivationLedger::invalidate(cmd.dep_classes())`, marking *only* the overlays
-downstream of the touched inputs stale — replacing the old blanket flush. A
-system/world edit fans out to all sixteen; a route edit only to
-`{analytics, economy, hooks}`; a faction edit to the ten faction-reading
-overlays. Full-sector swaps (apply-preview, partial regen, search-seed apply,
-snapshot revert) call `invalidate_all`. Data-catalog edits route through the
-undoable `BuilderCommand::EditCatalog` (§R4 below), classified as `SystemsWorlds`
-so every catalog-fed overlay (briefing / hooks / relations / economy …) re-derives.
-`invalidate` only flags already-derived overlays, so `stale ⊆ derived` always
-holds and the status-bar "stale" count never includes an unopened tab.
+downstream of the touched inputs stale. A
+system/world edit fans out to all sixteen; a faction edit to the eleven
+faction-reading overlays; a route edit to analytics, relations, economy, history,
+hooks, missions, briefing and interestingness; a region edit to regions, economy,
+history, hooks and briefing; an edit of the chronicle to none. Full-sector swaps (apply-preview,
+search-seed apply, snapshot revert) call `invalidate_all`. Data-catalog edits route
+through the undoable `BuilderCommand::EditCatalog` (§R4 below), classified as
+`SystemsWorlds` so every catalog-fed overlay (briefing / hooks / relations /
+economy …) re-derives. `invalidate` only flags already-derived overlays, so
+`stale ⊆ derived` always holds and the status-bar "stale" count never includes an
+unopened tab.
 
 **§R4 detail-editor coverage (FIELD_REVIEW remediation).** The deep entity
-inspectors were historically built with direct `sector_mut()` writes and sat
-*off* the undo log. They now route through five coarse snapshot-replace commands
+inspectors route through five coarse snapshot-replace commands
 in [command.rs](builder/src/builder/command.rs) — `EditWorld`, `EditSystem`,
-`EditChronicle`, `BulkEditWorlds`, and `DeriveBaselineIntel` — each capturing its
-`before` on `apply` so undo/redo restores the prior payload byte-for-byte. The
+`EditEvent`, `BulkEditWorlds`, and `DeriveBaselineIntel` — each holding the prior
+payload, so undo/redo restores it byte-for-byte. The
 WORLD / SYSTEM / CONTROL / INTEL / HISTORY tabs build a mutated *clone* of the
-target entity (or chronicle) and dispatch the matching command; the narrow
+target entity (or event) and dispatch the matching command; the narrow
 single-field edits keep using `RenameWorld` / `SetWorldOrbit` /
-`SetStar` / `SetStarSpectral` / `ReplaceRoutes`. All five coarse commands
-classify as `SystemsWorlds` in `dep_classes()`. This closes the undo-coverage gap
-the FIELD_REVIEW audit flagged across `world.rs`, `system.rs`, `system_map.rs`,
-`control.rs`, `intel.rs`, `history.rs`, `regions.rs`, and `map/context_menu/action.rs`.
+`SetStar` / `SetStarSpectral` / `ReplaceRoutes`. All but `EditEvent`
+classify as `SystemsWorlds` in `dep_classes()`.
 
 **Catalog edits are undoable too (REVIEW.md finding #8).** The per-tab TOML
 editors (`economy.rs`, `relations.rs`, `regions.rs`, `personae.rs`, `hooks.rs`,
-`sites.rs`, `missions.rs`, `prose.rs`, `factions.rs`, `history.rs`) plus the
-economy override side-tables once mutated `data_catalogs.*` off-bus. They now
-route through a sixth coarse snapshot-replace command,
+`sites.rs`, `missions.rs`, `prose.rs`, `factions.rs`, `history.rs`), the route rules
+(`routes.rs`), World data (`worlds_editor.rs`) and the
+economy override side-tables route through a sixth coarse snapshot-replace command,
 `BuilderCommand::EditCatalog { before, after }`, whose payload is a
 `CatalogSnapshot` (the whole `DataCatalogs` + the five economy override maps).
 `apply` / `revert` are no-ops on the *sector*; the catalog swap happens in
@@ -2825,11 +2983,17 @@ route through a sixth coarse snapshot-replace command,
 field edits to one undo entry, a session baseline is captured on the first edit
 of a burst (`begin_catalog_session` / `note_catalog_edit` in
 [state/catalog_session.rs](builder/src/builder/state/catalog_session.rs)) and the
-coalesced diff commits when the burst settles or the tab switches; out-of-session
-modal deletes commit immediately via `edit_catalogs`. Disk persistence still goes
-through `mark_catalog_dirty` (the `inputs.*` path written by a "create starter"
-button is config state, not catalog state, and is intentionally outside the
-snapshot).
+coalesced diff commits when the mouse button is released, the field is left or the
+tab switches; out-of-session
+modal deletes commit immediately via `edit_catalogs`. A typed text reaches the
+catalog when its field is left, so each text is one undo step. Disk persistence still
+goes through `mark_catalog_dirty`. It gives a list that the project did not have its
+usual file in `[inputs]`, so the save writes it. That path is config state, not catalog
+state, and is intentionally outside the snapshot. When an undo has taken the list away,
+a save leaves the path out of the written `sectorforge.toml`; the open settings keep it
+for a redo. A list that was read again from disk takes the place of the old one in every
+undo step and snapshot too (`keep_reload`), so the next save never writes the old list
+over the changed file.
 
 *Clone-mutate-dispatch helpers (review E-S3).* The simple `EditWorld` /
 `EditSystem` call sites that just clone the target, tweak one or two fields, and
@@ -2842,50 +3006,51 @@ the entity up, clones it, runs the closure on the clone, and commits via
 prior payload on `apply`, so this **wraps** the command bus, it is not a §R4
 bypass. The helpers **return** the error rather than surfacing it; each panel
 keeps its own `ModalKind::Message` text (they differ: "Edit failed" / "World edit
-failed" / "System edit failed" / …). 16 of the 26 sites use them; the remaining
-10 stay hand-written because they don't fit a single clone→mutate→dispatch: the
-WORLD-tab classification/environment/society editors and the INTEL editors build
-the draft *across* egui render closures (mutation interleaved with the UI), the
-duplicate-world path grafts a *different* source world's payload, the bulk-ops
-loops carry a no-op-skip filter fused with the clone, and CONTROL's presence-row
-removal touches the transient `dominance_locked` side-table off the edited
-draft.
+failed" / "System edit failed" / …). `edit_world` also renews the tags and the
+control of the world and what its system sums up, so every change of a world's
+profile or factions must go through it. Hand-written are only the INTEL editors, the
+operations on a selection in SYSTEM and the bulk conversion of claims, which touch
+none of these.
 
 **Region edits + chronicle recompute on-bus (IMPROVEMENT_REVIEW D1 / D2 / D11).**
-Warp-region structural edits previously wrote `sector.regions` directly, off the
-undo log (the file comment cited §D3, which is the god-file refactor tag, not a
-carve-out rule). They now route through `AddRegion` / `RemoveRegion` /
+Warp-region structural edits route through `AddRegion` / `RemoveRegion` /
 `EditRegion` in [command.rs](builder/src/builder/command.rs), classified as
 `Regions` in `dep_classes()`. `EditRegion` carries the whole `WarpRegion`, so one
 command covers a paint/erase brush *stroke* (coalesced on drag release — the
 per-frame preview applies live for feedback, then commits once via
 `commit_region_stroke`), the REG1 table edits, and the REG3 seeded-grow hex-list
-replacement. The "Regenerate chronicle" button and the `history_auto_recompute`
-catalog trigger now go through `BuilderState::recompute_chronicle_undoable`, which
-dispatches `EditChronicle` so the recompute lands on the undo stack; the passive
-per-frame LD4 refresh (`recompute_chronicle`) stays off-bus so merely viewing the
-HISTORY tab never evicts the redo tail. Manual chronicle events are preserved on
+replacement. An edit of regions alone keeps the subsectors of the map. The
+"Regenerate chronicle" button goes through
+`BuilderState::recompute_chronicle_undoable`, which dispatches `EditChronicle` so
+the recompute lands on the undo stack; the automatic rebuild
+(`history_auto_recompute`) and the passive per-frame LD4 refresh use
+`recompute_chronicle` and stay off-bus, so merely viewing the HISTORY tab never
+evicts the redo tail. Manual chronicle events are preserved on
 either path.
 
-**Faction power on-bus + `primary_factions` passive carve-out (IMPROVEMENT_REVIEW
-E1 / E2).** The CONTROL tab's "↺ Apply to faction totals" button previously wrote
-`factions[*].power` directly; it now dispatches `ApplyFactionPower`
+**Faction power and system sums on-bus (IMPROVEMENT_REVIEW
+E1 / E2).** The CONTROL tab's "↺ Apply to faction totals" button
+dispatches `ApplyFactionPower`
 ([command.rs](builder/src/builder/command.rs), `dep_classes = [Factions]`,
-`before` captured on `apply`) so the bulk overwrite is undoable. The per-system
-`primary_factions` auto-derive (§C5) previously overwrote the field *every frame*
-off-bus; it now reconciles **only on real change** and marks the project dirty,
-but — mirroring the LD4 chronicle refresh above — deliberately stays **off** the
-undo bus: it is a passive, view-triggered refresh of denormalized document state,
-and dispatching a command during render would inject spurious undo entries on
-mere tab navigation and fight undo (undo → re-derive from unchanged presence →
-re-dispatch). The active "↺ Re-derive" button remains on-bus via `EditSystem`.
+`before` captured on `apply`) so the bulk overwrite is undoable. A system sums up
+its worlds in its control (§C4), its leading factions (`primary_factions`, §C5) and
+its conflict (§CF2). Nothing writes them while a tab is drawn. `edit_world` and
+`remove_world` let them follow in the same undo step (`follow_worlds`): when an edit
+changes one of them, it runs one `EditSystem` instead of the `EditWorld`. What the
+user has set by hand stays: a control state or a dominant faction that differs from
+the sum, leading factions with "Override" or chosen for a selection, and a conflict
+that differs from the sum
+or has "Edit system conflict directly". The "↺ Re-derive" button ranks the factions
+again via `EditSystem`.
 
 **Diagnostics tabs (§V1 / §V2).** The pre-generation `ValidationReport` and
 post-generation `InvariantReport` panels
 ([validation.rs](builder/src/builder/panels/validation.rs) /
-[invariants.rs](builder/src/builder/panels/invariants.rs)) are reachable as the
-two right-most `BuilderTab` entries (`VALIDATION`, `INVARIANTS`); each per-issue
-row is a focus button that jumps the inspector to the offending file or entity.
+[invariants.rs](builder/src/builder/panels/invariants.rs)) are the two `CHECK` tabs of
+the nav rail (`BuilderTab::Validation`, `BuilderTab::Invariants`). A row shows its
+details beside the list. In the details of a validation row, "▸  Open …" opens the
+offending file as text in PROJECT. An invariants row also selects its entity for the
+inspector tabs, and "▸  Jump to entity" in its details opens the tab of that entity.
 The status bar still reads `validation_report` directly for the always-visible
 health pip.
 
@@ -2897,13 +3062,15 @@ yellow `stale M` tag (hover lists the kinds). `DerivationStatus` is `Cold` /
 *Synchronous on view.* `BuilderState::pump_derivations` (called each frame from
 `pump_active_state`) runs `ensure_fresh` on the active tab's overlay, so the
 visible panel paints a live value the same frame. Off-tab overlays stay stale
-until their tab is shown; undo/redo also re-establish the in-sector economy /
-relations / chronicle (`reestablish_persisted_derived`), while
-`save_project_as`, the export bundle and the close-time `flush_auto_save`
-refresh only relations / chronicle (`refresh_for_save`) — a save never applies
-the §E4 stability nudge. The off-thread pre-warm of off-tab
-overlays was withdrawn (2026-10-22), so a throttled mid-edit auto-save writes
-whatever is cached.
+until their tab is shown. Undo, redo and a snapshot revert only mark derived data as
+old. A save, the export bundle, the single reports, the briefing and the close-time
+`flush_auto_save` bring the in-sector economy / relations / chronicle up to date
+first (`refresh_for_save`). That changes no world: the §E4 stability nudge belongs to
+the generator. An economy that came with the sector stays as it is until the first
+change in ECONOMY or "↺  Re-derive economy", because a file of an older version does
+not say which of its figures were set by hand; the tab says "Older than your last changes — click
+Re-derive". There is no off-thread pre-warm of off-tab overlays, so a throttled
+mid-edit auto-save writes whatever is cached.
 
 **LD4 — panels consume the live cache.**
 The eight overlays with a state-level `recompute_*` are kept fresh centrally by
@@ -2924,18 +3091,18 @@ gives).
 | Step | Module |
 |---|---|
 | §P1 scaffold | [src/loading/presets.rs](src/loading/presets.rs) `scaffold_to_dir(preset_id, dest, seed_override)` resolves the default `presets/` directory (or the one next to the binary) and forwards to the existing `scaffold`. |
-| §P1 wizard panel | [builder/src/builder/panels/new_project.rs](builder/src/builder/panels/new_project.rs) drives `ModalKind::NewProject`. Confirm path calls `project_io::new_project`, which (no preset) writes `sectorforge.toml` with `[inputs]` pre-wired to every catalogue, plus `data/worlds/worlds.toml` (copied from `presets/_base/data/worlds/worlds.toml` when that file is reachable, so the world pool is non-empty and "Regenerate this system" works on a fresh project; falls back to an empty `WorldsConfig::default()` if the `_base` preset is unavailable), `data/factions/factions.toml` (7-faction starter roster — Imperial/Mechanicus/Trader/Chaos/Ork/Tyranid/Cult — produced by `default_starter_roster`), `data/factions/relations.toml`, `data/routes/route_rules.toml`, `data/regions/regions.toml`, `data/worlds/economy.toml`, `data/history.toml`, and an empty `out/sector.json`; then reloads through the §P2 path so the in-memory state matches a fresh open. With `preset = Some(id)` it instead delegates to `sectorforge::presets::scaffold_to_dir`. |
-| RANDOM.md random wizard | [builder/src/builder/panels/generate_random.rs](builder/src/builder/panels/generate_random.rs) drives `ModalKind::GenerateRandom` (square size dropdown — `small` 8² · `medium` 16² · `large` 32² · `vast` 48² · `massive` 64² · `huge` 80² — + optional custom dims **locked equal** (sectors are square), each capped at `random_sector::MAX_CUSTOM_DIM` = 80, + a **Theme** dropdown (the baseline: `_full` "Everything — balanced, all features" · `m42-classic` · `embattled-frontier` · `dead-sector` · `mercantile-crossroads` — supplies the content/overlay data tree while the layout still rolls from the seed) + optional seed + folder picker). Confirm dispatches the synthesise→generate→derive→export pipeline to a background worker via [`random_run::RandomGenState`](builder/src/builder/random_run.rs) (RANDOM.md §7.4) — so grids up to **80×80** never freeze the UI — and the same modal turns into a live progress popup driven by `random_sector::RandomProgress` (8 coarse phases; the long generation phase is sub-divided by the inner `SectorProgress`). On completion the wizard reopens the generated `random-<seed>/` project via `project_io::open_project`, a §R4 session boundary that replaces the document and clears undo. Reachable from the **Random sector…** button on the PROJECT tab. |
-| §P2 loader | [builder/src/builder/project_io.rs](builder/src/builder/project_io.rs) `open_project(project_dir)` calls `sectorforge::input::load_project`, populates `BuilderState::data_catalogs` from every catalog the loader returned, and loads `<outputs.directory>/sector.json` when present (empty sector at config dims otherwise). `SectorError::ConfigParse { path, message }` is mapped to `BuilderError::ParseFailed { file, message }` so line numbers from the `toml` crate flow through. |
-| §P2 picker panel | [builder/src/builder/panels/open_project.rs](builder/src/builder/panels/open_project.rs) opens an `rfd::FileDialog::pick_folder` and surfaces failures via `ModalKind::Message`. |
-| §P3 saver | [builder/src/builder/project_io.rs](builder/src/builder/project_io.rs) `save_project` / `save_project_as`. Writes `sectorforge.toml` always; writes each catalog only when `state.config.inputs.<key>` actually references it (mirrors the load path). After every write, updates `state.sector.manifest.input_digests` so the manifest matches the file we just put on disk; the sector + manifest then go under `<outputs.directory>/`. Every file write is atomic via `atomic_write` (writes to `.<name>.tmp.<pid>` then `fs::rename`). |
-| §P3 action panel | [builder/src/builder/panels/save_project.rs](builder/src/builder/panels/save_project.rs) Save + Save-as buttons; "Save" is gated on a known `project_path`, "Save-as" opens the folder picker. |
-| §P4 PROJECT tree | [builder/src/builder/panels/project_tree.rs](builder/src/builder/panels/project_tree.rs) — collapsible directory tree rooted at `state.project_path`, dirty marker ("● " yellow) for files in `state.dirty_files`, click selects `state.selected_file`. |
-| §P5 watcher | [builder/src/builder/file_watcher.rs](builder/src/builder/file_watcher.rs) — mtime-polling thread (1 Hz) + `mpsc` channel + `AtomicBool` cancel (Drop joins). R9 forbids `notify`; polling matches the spec's reload + conflict-resolver behaviour. |
-| §P5 drain | `project_io::drain_watcher_events` — called from the UI loop. Clean buffers reload silently via `reload_catalog`; dirty buffers raise `ModalKind::ConflictResolver`. |
-| §P5 resolver panel | [builder/src/builder/panels/conflict_resolver.rs](builder/src/builder/panels/conflict_resolver.rs) — Reload-from-disk or Keep-in-memory. |
-| §P6 preferences store | [builder/src/builder/preferences.rs](builder/src/builder/preferences.rs) — `Preferences { recent_projects }` persisted at `~/.config/sectorforge/preferences.toml`. Tolerant loader; `push_recent` dedupes + caps to 10. |
-| §P6 preferences panel | [builder/src/builder/panels/preferences.rs](builder/src/builder/panels/preferences.rs) — click-to-open MRU + per-entry remove. |
+| §P1 wizard panel | [builder/src/builder/panels/new_project.rs](builder/src/builder/panels/new_project.rs) drives `ModalKind::NewProject`. The create button asks for the parent folder through `gui_core::dialogs::new_project_parent` (on a web page always `/Projects`) and calls `project_io::new_project`. The project id also names the folder: `/`, `\` and `:` become `_`, leading dots are dropped (`project_id`), and an empty id is refused. `new_project` (no preset) writes `sectorforge.toml` with `[inputs]` pre-wired to every catalogue, plus `data/worlds/worlds.toml` (copied from `presets/_base/data/worlds/worlds.toml` when that file is reachable, otherwise from the copy of it built into the program, so the world pool is non-empty and "Regenerate this system" works on a fresh project), `data/factions/factions.toml` (7-faction starter roster — Imperial/Mechanicus/Trader/Chaos/Ork/Tyranid/Cult — produced by `default_starter_roster`), `data/factions/relations.toml`, `data/routes/route_rules.toml`, `data/regions/regions.toml`, `data/worlds/economy.toml`, `data/history.toml`, and an empty `out/sector.json`; then reloads through the §P2 path so the in-memory state matches a fresh open. With `preset = Some(id)` it instead delegates to `sectorforge::presets::scaffold_to_dir`. |
+| RANDOM.md random wizard | [builder/src/builder/panels/generate_random.rs](builder/src/builder/panels/generate_random.rs) drives `ModalKind::GenerateRandom` (square size dropdown — `small` 8² · `medium` 16² · `large` 32² · `vast` 48² · `massive` 64² · `huge` 80² — + optional custom dims **locked equal** (sectors are square), each capped at `random_sector::MAX_CUSTOM_DIM` = 80, + a **Theme** dropdown (the baseline: `_full` "Everything — balanced, all features" · `m42-classic` · `embattled-frontier` · `dead-sector` · `mercantile-crossroads` — supplies the content/overlay data tree while the layout still rolls from the seed) + optional seed + folder picker, on a web page always `/Projects`). With unsaved work the window warns that it will be lost, as "New project" and "Open project" do (`panels::lost_work`); `BuilderState::unsaved_work` names what closing a project would lose. Confirm starts the synthesise→generate→derive→export pipeline as a `RandomJob` via [`random_run::RandomGenState`](builder/src/builder/random_run.rs) (RANDOM.md §7.4) — so grids up to **80×80** never freeze the UI — and the same modal turns into a live progress popup driven by `random_sector::RandomProgress` (8 coarse phases; the long generation phase is sub-divided by the inner `SectorProgress`). On completion the wizard reopens the generated `random-<seed>/` project via `project_io::open_project`, a §R4 session boundary that replaces the document and clears undo. After a failure the form comes back with what was typed and shows the reason; a cancelled run removes its folder again. Reachable from the **Random sector…** button on the PROJECT tab. |
+| §P2 loader | [builder/src/builder/project_io.rs](builder/src/builder/project_io.rs) `open_project(project_dir)` calls `sectorforge::input::load_project`, populates `BuilderState::data_catalogs` from every catalog the loader returned, and loads `<outputs.directory>/sector.json` when present (empty sector at config dims otherwise; a saved sector without systems and regions takes them too). When the settings ask for a size that no sector can have (`size_fault`: zero, unequal or above `validation::MAX_SECTOR_DIM` = 1024), the project opens with a message, an empty map gets the longer side (8 × 8 hexes if no sector can have that), and PROJECT > Generation shows the fault in red until it is corrected. `SectorError::ConfigParse { path, message }` is mapped to `BuilderError::ParseFailed { file, message }` so line numbers from the `toml` crate flow through. |
+| §P2 picker panel | [builder/src/builder/panels/open_project.rs](builder/src/builder/panels/open_project.rs) warns about unsaved work, asks for the folder through `gui_core::dialogs::open_folder` and surfaces failures via `ModalKind::Message`. |
+| §P3 saver | [builder/src/builder/project_io.rs](builder/src/builder/project_io.rs) `save_project` / `save_project_as`. Writes `sectorforge.toml` always; writes each catalog only when `state.config.inputs.<key>` actually references it (mirrors the load path). A file that already says the same stays as it is, so its comments survive (`write_unless_same`). A project without world data gets the base world data, and each of the two name files holds only its own lists. After every write, updates `state.sector.manifest.input_digests` so the manifest matches the file we just put on disk; the sector + manifest then go under `<outputs.directory>/`. Every file write is atomic via `atomic_write` (writes to `.<name>.tmp.<pid>` then `fs::rename`). A save into the folder of the open project writes nothing if another program or tab has changed one of its files (`refuse_unseen_changes`), or if the settings name an output folder whose sector is not open here. |
+| §P3 action panel | [builder/src/builder/panels/save_project.rs](builder/src/builder/panels/save_project.rs) Save + Save-as buttons; "Save" is gated on a known `project_path`, "Save as…" asks for a folder through `dialogs::save_folder` (on a web page for a name under `/Projects`), and asks again before it overwrites another project. `save_everything` is what `Ctrl-S` and the command palette do: it also saves the files that are open as text, and asks for a folder when the project has none. In SEGMENTUM it also saves that document. |
+| §P4 PROJECT tree | [builder/src/builder/panels/project_tree.rs](builder/src/builder/panels/project_tree.rs) — collapsible directory tree rooted at `state.project_path`, dirty marker ("● " yellow) for files in `state.dirty_files`, click selects `state.selected_file`. The click also opens the section **Files**. Paths have `/` on Windows too. |
+| §P5 watcher | [builder/src/builder/file_watcher.rs](builder/src/builder/file_watcher.rs) — `FileWatcher::next_change` compares the mtimes of the project files at most once a second, from the UI loop, without a thread. R9 forbids `notify`; polling matches the spec's reload + conflict-resolver behaviour. The sector file is watched too, and any other time counts, also an older one. |
+| §P5 drain | `project_io::drain_watcher_events` — called from the UI loop; waits while a window is open. A file that says the same as the tabs is skipped. When nothing is unsaved, a changed file is read without a question (`reload_catalog`); otherwise `ModalKind::ConflictResolver` asks, once for each changed file. Open texts without unsaved lines show the new text (`refresh_open_texts`). A changed sector is taken over with a message and an empty undo list (`take_over`). The builder's own saves and exports are recognised by their content. |
+| §P5 resolver panel | [builder/src/builder/panels/conflict_resolver.rs](builder/src/builder/panels/conflict_resolver.rs) — the window "External change": "Reload from disk" or "Keep in-memory edits". Both buttons note the file as seen, so that the next save is not refused. |
+| §P6 preferences store | [builder/src/builder/preferences.rs](builder/src/builder/preferences.rs) — `Preferences { recent_projects }` persisted at `.config/sectorforge/preferences.toml` in the home folder, on Windows too (on a web page under `/`). A run with `--screenshot` leaves the file alone (`preferences::OFF`). Tolerant loader; `push_recent` dedupes + caps to 10. |
+| §P6 preferences panel | [builder/src/builder/panels/preferences.rs](builder/src/builder/panels/preferences.rs) — click-to-open MRU + per-entry remove. With unsaved work the window "Open project?" asks first. |
 
 Tests in `builder/src/builder/project_io.rs`:
 
@@ -2950,6 +3117,22 @@ Tests in `builder/src/builder/project_io.rs`:
 * `open_project_surfaces_toml_parse_errors_with_line` — feeds invalid TOML
   and asserts the resulting `BuilderError::ParseFailed.message` contains
   the `toml` crate's `line` info.
+* `every_outside_change_gets_its_own_question` — makes two files look changed
+  and asserts that each raises `ModalKind::ConflictResolver` in turn, and that an
+  open question is not replaced.
+* `a_project_with_an_impossible_size_opens_and_can_be_corrected` — tries a size of zero,
+  unequal sides and sides above the limit.
+* `a_save_keeps_the_comments_of_a_file_that_says_the_same`,
+  `each_file_of_names_keeps_its_own_lists`,
+  `a_sector_that_began_on_the_empty_map_opens_again`,
+  `a_list_that_the_project_had_not_is_saved`,
+  `a_list_that_was_undone_does_not_stop_the_project_from_opening` — cover what a save
+  writes and what it leaves alone.
+* `another_file_in_the_settings_is_read_before_a_save_writes_it`,
+  `settings_that_would_not_open_are_not_taken_over`,
+  `settings_do_not_drop_a_list_with_unsaved_changes`,
+  `undo_after_a_reload_keeps_what_was_reloaded` — cover files that are read again while
+  the project is open.
 
 #### PF1–PF6 project + files (DONE)
 
@@ -2963,55 +3146,64 @@ live buffer, and the cached parse error; `is_dirty()` is `buffer != original`.
 
 | Step | Module |
 |---|---|
-| §PF1 tree | [builder/src/builder/panels/project_tree.rs](builder/src/builder/panels/project_tree.rs) (already shipped under §P4) — folders-first tree, "● " dirty marker, click sets `state.selected_file`. |
-| §PF2 raw editor | [builder/src/builder/panels/files.rs](builder/src/builder/panels/files.rs) — `show` opens the `.toml` named by `state.selected_file` as a tab in `state.toml_editor.open`; the strip shows per-tab dirty `●` + invalid tint + close `×`. The body is a `TextEdit::multiline().code_editor()` with a line-based TOML `layouter` (`highlight` colours comments / `[section]` headers / `key =` names / quoted strings). Every keystroke calls `OpenTomlBuffer::revalidate` (→ `state::validate_toml`, parses as `toml::Table`). |
-| §PF2 save | `files::save_one(state, rel)` — refuses to write a buffer that fails `validate_toml`, then `project_io::atomic_write` + `project_io::reload_catalog` (so the typed panels mirror the hand edit) + `OpenTomlBuffer::mark_saved` + `project_io::refresh_watcher_baseline`. |
-| §PF3 worlds editor | [builder/src/builder/panels/worlds_editor.rs](builder/src/builder/panels/worlds_editor.rs) — typed editor over `state.data_catalogs.worlds` (`WorldsConfig`). Per-`GenerationRow` enum `ComboBox`es over `Enum::VARIANTS` + `DragValue<f64>` weight; per-row insert-above (`＋`) / delete (`✕`) + append "+ Add row" (§PF3 extensions). `validate` round-trips (serialise → re-parse) and gates "Save worlds.toml" (`save` → `atomic_write` + mirror into any open §PF2 tab + watcher refresh). Parity with the viewer's §WD4 editor, kept in the builder per WD4. |
+| §PF1 tree | [builder/src/builder/panels/project_tree.rs](builder/src/builder/panels/project_tree.rs) (the same as §P4) — folders-first tree, "● " dirty marker, click sets `state.selected_file`. |
+| §PF2 raw editor | [builder/src/builder/panels/files.rs](builder/src/builder/panels/files.rs) — `show` opens the `.toml` named by `state.selected_file` as a tab in `state.toml_editor.open`; the strip shows per-tab dirty `●` + invalid tint + close `×`, which waits until the tab has no unsaved lines. "↩  Revert" reads the file from the disk again. The body is a `TextEdit::multiline().code_editor()` with a line-based TOML `layouter` (`highlight` colours comments / `[section]` headers / `key =` names / quoted strings). Every keystroke calls `OpenTomlBuffer::revalidate` (→ `state::validate_toml`, parses as `toml::Table`). |
+| §PF2 save | `files::save_one(state, rel)` — refuses a buffer that fails `validate_toml`, and one whose file was also changed in another tab or by another program (`project_io::reload_changes`). Then `project_io::reload_catalog` (so the typed panels mirror the hand edit; a text that it cannot read is refused, and so is a `sectorforge.toml` whose paths could not be opened) + `project_io::atomic_write` + `OpenTomlBuffer::mark_saved` + `project_io::refresh_watcher_baseline`. Files that a changed `sectorforge.toml` newly names are read at once. It is refused while a list that it drops has unsaved changes. |
+| §PF3 worlds editor | [builder/src/builder/panels/worlds_editor.rs](builder/src/builder/panels/worlds_editor.rs) — typed editor over `state.data_catalogs.worlds` (`WorldsConfig`). Per-`GenerationRow` enum `ComboBox`es over `Enum::VARIANTS` + `DragValue<f64>` weight; per-row insert-above (`➕`) / delete (`✖`) + append "➕  Add row" (§PF3 extensions). Edits go through the catalog session (§R4), so they can be undone. `validate` round-trips (serialise → re-parse) and gates "Save worlds.toml" (`save` → `project_io::save_worlds`, which leaves a file alone that already says the same, + refresh of an open §PF2 tab without unsaved lines + watcher refresh). Parity with the viewer's §WD4 editor, kept in the builder per WD4. |
 | §PF4 dirty markers | `OpenTomlBuffer::is_dirty` drives the per-tab `●`; both editors also write `state.dirty_files`, which the §P4 tree + status footer read. |
-| §PF5 save all | `files::save_all` — flushes every dirty editor buffer via `save_one`, runs `project_io::save_project`, then re-reads the open buffers (`resync_open_buffers`) so the editor mirrors the canonical post-save bytes. Button lives in the PROJECT row beside Save / Save-as. |
+| §PF5 save all | `files::save_all` — flushes every dirty editor buffer via `save_one`, then runs `project_io::save_project`, which reads the open texts again so the editor mirrors the saved bytes. A text with unsaved lines stays as it is and marked: after "Save all" that is one that `save_one` refused. Button lives in the PROJECT row beside Save / Save-as. |
 | §PF6 atomic write | `project_io::atomic_write` (`.<name>.tmp.<pid>` + `fs::rename`). R9 forbids the `tempfile::NamedTempFile::persist` dependency the spec names; the strategy is identical and shared with §P3 / §SG1. |
 
 Wiring: `panels/files.rs` + `panels/worlds_editor.rs` are added to
 [builder/src/builder/panels/mod.rs](builder/src/builder/panels/mod.rs);
 [builder/src/builder/panels/project.rs](builder/src/builder/panels/project.rs)
-hosts them under the "Files (§PF2)" and "World data (§PF3)" collapsing headers
+hosts them under the "Files" and "World data" collapsing headers
 and adds the "Save all" button. Tests: `worlds_editor::tests`
-(`validate_round_trips_default_config`, `worlds_rel_uses_config_dir`) and
-`files::tests` (`is_toml_*`, `file_name_takes_leaf`, `highlight_emits_full_text`
+(`validate_round_trips_default_config`, `worlds_rel_uses_config_dir`,
+`a_save_keeps_the_comments_and_the_unsaved_lines_of_an_open_text`) and
+`files::tests` (`a_text_does_not_take_back_a_change_from_elsewhere`,
+`a_line_typed_into_any_file_of_a_project_is_saved`, `no_save_loses_an_open_text`,
+`an_open_text_shows_what_another_program_wrote`,
+`is_toml_*`, `file_name_takes_leaf`, `highlight_emits_full_text`
 — the highlighter reproduces its input byte-for-byte).
 
 #### U1–U2 undo / redo (DONE)
 
 | Piece | Where it lives |
 |---|---|
-| U1 command pattern | [builder/src/builder/command.rs](builder/src/builder/command.rs) — every structural mutation is a `BuilderCommand` variant with `apply` (records inverse data such as `before`, `removed_routes`, `result_id`) and `revert`. Round-trip tests: `add_system_round_trip`, `remove_system_round_trip`. |
-| U2 ring buffer | [builder/src/builder/state/undo.rs](builder/src/builder/state/undo.rs) — `BuilderState::command_log_capacity` (default `DEFAULT_COMMAND_LOG_CAPACITY = 200`, `0` disables the cap). `BuilderState::run` calls `enforce_command_log_capacity`, which drains the oldest commands and shifts `command_cursor` plus every `Snapshot::command_log_position` by the drop-count so undo/redo and snapshot references stay coherent. |
-| U2 keyboard shortcuts | [builder/src/builder/panels/shortcuts.rs](builder/src/builder/panels/shortcuts.rs) — `handle(ctx, state)` consumes `Ctrl-Z` (undo), `Ctrl-Y` and `Ctrl-Shift-Z` (redo) via `ctx.input_mut(\|i\| i.consume_shortcut(...))`. Failures surface as `ModalKind::Message`. |
+| U1 command pattern | [builder/src/builder/command.rs](builder/src/builder/command.rs) — every structural mutation is a `BuilderCommand` variant with `apply` (records inverse data such as `before`, `removed_routes`, `result_id`) and `revert`. A deleted entry comes back at its old place in the list, with its trade figures, power projection and links from the chronicle. Round-trip tests: `add_system_round_trip`, `remove_system_round_trip`. |
+| U2 ring buffer | [builder/src/builder/state/undo.rs](builder/src/builder/state/undo.rs) — `BuilderState::command_log_capacity` (default `DEFAULT_COMMAND_LOG_CAPACITY = 200`, `0` disables the cap). `BuilderState::run` calls `enforce_command_log_capacity`, which drains the oldest commands and shifts `command_cursor` plus every `Snapshot::command_log_position` by the drop-count so undo/redo and snapshot references stay coherent. A snapshot from before the oldest command has no position (`None`). |
+| U2 keyboard shortcuts | [builder/src/builder/panels/shortcuts.rs](builder/src/builder/panels/shortcuts.rs) — `handle(ctx, state)` takes `Ctrl-Z` (undo), `Ctrl-Y` and `Ctrl-Shift-Z` (redo), `Ctrl-S`, `Ctrl-K`, `Alt-←` and `Alt-→` out of the input. The modifiers must match exactly: AltGr, which Windows reports as Ctrl+Alt, writes letters. A text field with the cursor keeps `Ctrl-Z`, `Ctrl-Y` and `Ctrl-Shift-Z` for its own text (`is_writing`). While a window or a question on the map is open, only `Ctrl-K` works, and only to close the palette. A save and the steps back and forward are returned as `Later`; [app.rs](builder/src/app.rs) runs them after every field has stored its text, and then gives the cursor back to the field. For the same reason `BuilderApp::raw_input_hook` moves a release into the next picture when it came together with its press. Failures surface as `ModalKind::Message`. None of them works while a mouse button is down: an undo in the middle of a stroke would be put back at its end. |
 
 Tests in [builder/src/builder/state/tests.rs](builder/src/builder/state/tests.rs):
 
 * `ring_buffer_caps_command_log` — 12 commands into a cap of 5 leaves a 5-entry log with the cursor pinned at 5.
-* `ring_buffer_shifts_snapshot_positions` — a snapshot taken at log-position 2 falls to position 0 once the buffer rolls past it.
+* `ring_buffer_shifts_snapshot_positions` — a snapshot taken at log-position 2 moves to 1 when the buffer drops one command, and has no position once the buffer has rolled past it.
 * `unbounded_capacity_zero_keeps_all_commands` — `command_log_capacity = 0` disables the cap.
 * `default_capacity_is_200` — `new_blank` sessions get `DEFAULT_COMMAND_LOG_CAPACITY = 200`.
 * `undo_redo_basic_round_trip` — three `AddSystem`s, undo, redo round-trips the sector and cursor.
 * `undo_clamps_at_zero` — undoing past the start of the log is a no-op.
+* `a_drag_on_a_world_is_one_step`, `an_edit_without_a_change_is_no_step` — what one undo step is. What it gives back is under [§4 Determinism](#4-determinism).
 
 #### U3–U6 named snapshots (DONE)
 
-Snapshots are named save points tying a `GeneratedSector` clone to a command-log
-position ([builder/src/builder/snapshot.rs](builder/src/builder/snapshot.rs)),
-created from the PROJECT tab's "Snapshot" button and listed in the history
-surface (U3). They are session state, not document state.
+Snapshots are named save points
+([builder/src/builder/snapshot.rs](builder/src/builder/snapshot.rs)). Each holds the
+sector, its seed, the data lists, the changes made in SUBSECTORS and the position in
+the command log. "📸  Take snapshot" in PROJECT makes one and lists it below (U3); a
+name that is taken gets `-2`, `-3`, …. They are session state, not document state: a
+save does not write them. They stay when a preview or a found seed replaces the sector.
 
 | Piece | Where it lives |
 |---|---|
-| U4 revert + confirmation | [builder/src/builder/panels/project.rs](builder/src/builder/panels/project.rs) — the REVERT button opens a `ConfirmDestructive` modal carrying `ConfirmAction::RevertToSnapshot(name)` (sibling of `DeleteSnapshot`) rather than reverting immediately; `ConfirmAction::confirm_label()` ([state/types.rs](builder/src/builder/state/types.rs)) makes the shared dialog read "↩ Revert" vs "🗑 Delete". On confirm, `panels::project::revert_snapshot` calls `state.revert_to_snapshot` (rewinds `command_cursor`, discards later commands) and surfaces a not-found `Message`. The `apply_confirm_action` arm in [app.rs](builder/src/app.rs) dispatches it. |
+| U4 revert + confirmation | [builder/src/builder/panels/project.rs](builder/src/builder/panels/project.rs) — "↩ revert" opens a `ConfirmDestructive` modal carrying `ConfirmAction::RevertToSnapshot(name)` (sibling of `DeleteSnapshot`) rather than reverting immediately. On confirm, `panels::project::revert_snapshot` calls `state.revert_to_snapshot` and surfaces a not-found `Message`. That puts back all that the snapshot holds and discards the later commands, or all of them when the log no longer leads to the snapshot. The `apply_confirm_action` arm in [app.rs](builder/src/app.rs) dispatches it. |
 | U5 snapshot diff | Diff vs. current reuses the §27 sector-diff machinery (the DIFF tab). |
-| U6 auto-snapshot on batch ops | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) — `recluster` and `clear_all_overrides` take an `"auto: …"`-prefixed snapshot *before* mutating. These two batch ops bypass the undo command bus (they touch transient overrides + a derived map recompute, so nothing on the undo log can reverse them); the `"auto:"` prefix distinguishes them from manual snapshots. Batch ops that already route through `state.run(BuilderCommand::...)` (bulk faction/control reassignment, `BulkEditWorlds`, `AutoAssignArchetypes`, `ReplaceRoutes`, `AdvanceConflictTicks`) are fully undoable and deliberately *not* auto-snapshotted. |
+| U6 auto-snapshot on batch ops | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) — `recluster` and `clear_all_overrides` take an `"auto: …"`-prefixed snapshot *before* mutating. These two batch ops bypass the undo command bus (they touch transient overrides + a derived map recompute, so nothing on the undo log can reverse them); going back to that snapshot brings the old groups and overrides back. The `"auto:"` prefix distinguishes them from manual snapshots. Batch ops that already route through `state.run(BuilderCommand::...)` (bulk faction/control reassignment, `BulkEditWorlds`, `AutoAssignArchetypes`, `ReplaceRoutes`, `AdvanceConflictTicks`) are fully undoable and deliberately *not* auto-snapshotted. |
 
 Tests: `revert_snapshot_rolls_sector_back`,
 `revert_missing_snapshot_surfaces_message` (in `panels/project.rs`);
+`a_revert_gives_the_document_of_the_snapshot`,
+`snapshots_with_the_same_name_are_told_apart` (in `state/tests.rs`);
 `recluster_captures_auto_snapshot`, `clear_all_overrides_captures_auto_snapshot`
 (in `panels/subsectors.rs`).
 
@@ -3022,10 +3214,10 @@ pass. The status bar combines them into a single tri-coloured health pip.
 
 | Piece | Where it lives |
 |---|---|
-| V1 validation panel | [builder/src/builder/panels/validation.rs](builder/src/builder/panels/validation.rs) — groups `ValidationReport.errors` / `warnings` under collapsing per-file buckets keyed by the issue `path` prefix (`factions` → `state.config.inputs.factions`, `routes` → `route_rules`, `relations`, `regions`, `economy`, `history`, `names`, otherwise `sectorforge.toml`). Each leaf is a button that sets `BuilderState::selected_file` so the §P4 project tree and the §PF2 TOML editor tabs route the user to the file (the editor opens whichever `.toml` `selected_file` names). The footer renders `WorldWorkbookValidation` (row count, usable candidates, exclusion reasons, key tables). A "Re-validate now" button forces an immediate `BuilderState::revalidate_now` flush. **§V4 strict toggle** — a "Strict" checkbox in the header flips `BuilderState::validation_strict`; when on, validation *warnings* are promoted to errors for the status-bar health pip (`health_level` returns `Red`) and the §V6 pre-export gate, matching `sectorforge generate --strict`. `render_summary` shows a "strict: warnings count as errors" note and flips the headline to "✗ warnings (strict)" when only warnings fire. |
-| V2 invariants panel + V5 catalogue | [builder/src/builder/panels/invariants.rs](builder/src/builder/panels/invariants.rs) — groups `InvariantReport.violations` by stratum (`systems` / `worlds` / `routes` / `factions` / `regions` / `economy` / `manifest` / `other`) using the invariant `path` prefix. Each row is a button that writes typed IDs into the selection mailbox (`BuilderState::selected_system_id`, `selected_world_id`, `selected_route_id`, `selected_faction_id`, `selected_region_id`) so the inspector tabs can focus the entity. A "Re-check now" button re-runs `sectorforge::invariants::check_sector`. **§V5** — `render_catalogue` renders the shared [`sectorforge::invariants::INVARIANT_CODES`](src/validate/invariants.rs) const (`&[(code, description)]`, the same module the checker emits from, 32 codes) as a read-only collapsing list, so the audit list can never drift from the live codes; guarded by `invariant_catalogue_is_consistent`. |
+| V1 validation panel | [builder/src/builder/panels/validation.rs](builder/src/builder/panels/validation.rs) — groups `ValidationReport.errors` / `warnings` under collapsing per-file buckets keyed by the issue `path` prefix (`factions` → `state.config.inputs.factions`, `routes` → `route_rules`, `relations`, `regions`, `economy` and `resources` → `economy`, `history`, `names`, otherwise `sectorforge.toml`). Each leaf shows the whole message with its `path` and, dimmed, the rule code; a click shows the details beside the list. There, "▸  Open …" sets `BuilderState::selected_file`, unfolds "Files" (`ui_kit::open_section`) and goes to PROJECT, where the §PF2 editor opens that file. The footer renders `WorldWorkbookValidation` (row count, usable candidates, exclusion reasons, key tables). The "🔄  Re-validate" button forces an immediate `BuilderState::revalidate_now` flush; it and "Strict" stand on top, also before the first check. **§V4 strict toggle** — the "Strict" checkbox flips `BuilderState::validation_strict`; when on, validation *warnings* are promoted to errors for the status-bar health pip (`health_level` returns `Red`) and the §V6 pre-export gate, matching `sectorforge validate --strict`. `render_summary` shows a "strict: warnings count as errors" note and flips the headline to "✖  Warnings block (strict mode)" when only warnings fire. |
+| V2 invariants panel + V5 catalogue | [builder/src/builder/panels/invariants.rs](builder/src/builder/panels/invariants.rs) — groups `InvariantReport.violations` by stratum (`systems` / `worlds` / `routes` / `factions` / `regions` / `economy` / `manifest` / `other`) using the invariant `path` prefix. Each row is a button that writes typed IDs into the selection mailbox (`BuilderState::selection`: `system_id`, `world_id`, `route_id`, `faction_id`, `region_id`) so the inspector tabs can focus the entity; "▸  Jump to entity" in its details goes to that tab. "🔄  Re-run checks" ("🔄  Run checks" before the first report) runs `sectorforge::invariants::check_sector`. **§V5** — `render_catalogue` renders the shared [`sectorforge::invariants::INVARIANT_CODES`](src/validate/invariants.rs) const (`&[(code, description)]`, the same module the checker emits from, 32 codes) as a read-only collapsing list, so the audit list can never drift from the live codes; guarded by `invariant_catalogue_is_consistent`. |
 | V3 debounced live validation | [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs) — `BuilderState::run` / `undo` / `redo` call `mark_validation_dirty()` which stamps `Instant::now()` into `validation_dirty_since`. Per-frame the UI calls `BuilderState::pump_validation()`; once `validation_debounce` (default 200 ms, `DEFAULT_VALIDATION_DEBOUNCE_MS`) elapses, `revalidate_now()` runs `sectorforge::validation::validate` against a synthetic `ProjectInput` built by `synthesize_project_input()` (worlds catalog mandatory; other catalogs default-fall-through). The debounce timer is cleared regardless of catalog completeness so we don't re-arm every tick. |
-| V3 health pip | [builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs) — calls `BuilderState::health_level()` which returns `HealthLevel::Red` when any validation error or invariant violation is present, `Yellow` when warnings exist or either report has not run yet, and `Green` only when both reports are present and clean. The pip displays `validation: N err / M warn · invariants: K`. |
+| V3 health pip | [builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs) — calls `BuilderState::health_level()` which returns `HealthLevel::Red` when any validation error or invariant violation is present, `Yellow` when warnings exist or either report has not run yet, and `Green` only when both reports are present and clean. The pip displays `validation: N err / M warn · invariants: K` after a `✔`, `!` or `✖`. Before the first check it is a grey `○`, and "not checked yet" stands in the place of the numbers. |
 
 Tests in [builder/src/builder/state/tests.rs](builder/src/builder/state/tests.rs):
 
@@ -3042,17 +3234,16 @@ Tests in the panel modules cover the path-bucket logic without touching `egui`:
 
 #### N1–N4 UI routing / nav (DONE)
 
-The builder ships a single top-tab router plus a status bar wired to the
-shared health pip. The viewer `sectorforge_viewer::App` continues to own its own
-navigation; the §N router is the entry point for the upcoming builder shell
-that adopts `BuilderState` as root state.
+The builder has a cluster nav rail on the left, a slim top bar, and a status bar
+wired to the shared health pip. The viewer `sectorforge_viewer::App` owns its own
+navigation.
 
 | Piece | Where it lives |
 |---|---|
 | N1 tab enum | [builder/src/builder/state/types.rs](builder/src/builder/state/types.rs) — `BuilderTab` enumerates the 27 §N1 tabs in canonical order via `BuilderTab::ALL`. `BuilderState::active_tab` (default `Project`) holds the selection. Tests `default_tab_is_project`, `builder_tab_all_is_full_n1_set`, `builder_tab_labels_are_uppercase_words` pin the contract. |
-| N2 router | [builder/src/builder/panels/nav.rs](builder/src/builder/panels/nav.rs) — `show_top_bar` renders the slim top bar (☰ rail toggle + back/forward chevrons + CLUSTER / Tab breadcrumb) and `show_nav_rail` renders the left cluster nav rail (the `TAB_CLUSTERS` groups as collapsible sections); `show_active_panel` dispatches `BuilderTab` → matching panel module. PROJECT composes the §P1..§P6 surfaces ([builder/src/builder/panels/project.rs](builder/src/builder/panels/project.rs)); MAP renders the live hex grid + toolbox + §35 theme/heatmap controls ([builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) + [map/theme.rs](builder/src/builder/panels/map/theme.rs), §S1 / §R2 / §T1..§T4); SYSTEM hosts the §S2..§S6 inspector + §35 T5 bitmap preview + §AR1..§AR3 archetype editor ([builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs)) + §O1/§O2 orbital + blockade editor ([builder/src/builder/panels/orbital.rs](builder/src/builder/panels/orbital.rs)); WORLD hosts §W1..§W7; ROUTES hosts §R1..§R7; FACTIONS hosts §F1..§F7; CONTROL hosts §C1..§C8 + §CL1..§CL4; REGIONS hosts §REG1..§REG7; SUBSECTORS hosts §SUB1..§SUB5; ECONOMY hosts §E1..§E7; RELATIONS hosts §REL1..§REL9; SEARCH hosts §SR1..§SR5 ([builder/src/builder/panels/search.rs](builder/src/builder/panels/search.rs)); DIFF hosts §DF1..§DF5 ([builder/src/builder/panels/diff.rs](builder/src/builder/panels/diff.rs)); ANALYTICS hosts §A1..§A4 ([builder/src/builder/panels/analytics.rs](builder/src/builder/panels/analytics.rs)); SEGMENTUM hosts §SG1..§SG5 ([builder/src/builder/panels/segmentum.rs](builder/src/builder/panels/segmentum.rs)); EXPORT hosts §EX1..§EX8 ([builder/src/builder/panels/export.rs](builder/src/builder/panels/export.rs)). All 27 tabs now ship a real panel; `show_active_panel` matches every `BuilderTab` variant exhaustively, so adding a tab to the enum without wiring its panel is a compile error rather than a silent placeholder. |
-| N3 map toolbox | [builder/src/builder/state/types.rs](builder/src/builder/state/types.rs) — `MapTool` enumerates Select / AddSystem / DeleteSystem / MoveSystem / AddRoute / RegionPaint. `BuilderState::map_tool` (default `Select`) holds the armed tool. [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `show_toolbox` renders the selectable-label strip; the click + drag dispatcher branches on `state.map_tool` to run `BuilderCommand::{AddSystem, RemoveSystem, MoveSystem, RenameSystem, SwapSystems, AddRoute}`. |
-| N4 status bar | [builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs) — project label, `dirty` flag, tri-coloured §V3 health pip (`BuilderState::health_level()`), command-cursor position, derivation-cache entry count, and pending-job spinner. |
+| N2 router | [builder/src/builder/panels/nav.rs](builder/src/builder/panels/nav.rs) — `show_top_bar` renders the slim top bar (☰ rail toggle + back/forward chevrons + CLUSTER / Tab breadcrumb) and `show_nav_rail` renders the left cluster nav rail (the `TAB_CLUSTERS` groups as collapsible sections); `show_active_panel` dispatches `BuilderTab` → matching panel module. PROJECT composes the §P1..§P6 surfaces ([builder/src/builder/panels/project.rs](builder/src/builder/panels/project.rs)); MAP renders the live hex grid + toolbox + §35 theme/heatmap controls ([builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) + [map/theme.rs](builder/src/builder/panels/map/theme.rs), §S1 / §R2 / §T1..§T4); SYSTEM hosts the §S2..§S6 inspector + §35 T5 bitmap preview + §AR1..§AR3 archetype editor ([builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs)) + §O1/§O2 orbital + blockade editor ([builder/src/builder/panels/orbital.rs](builder/src/builder/panels/orbital.rs)); WORLD hosts §W1..§W7; ROUTES hosts §R1..§R7; FACTIONS hosts §F1..§F7; CONTROL hosts §C1..§C8 + §CL1..§CL4; REGIONS hosts §REG1..§REG7; SUBSECTORS hosts §SUB1..§SUB5; ECONOMY hosts §E1..§E7; RELATIONS hosts §REL1..§REL9; SEARCH hosts §SR1..§SR5 ([builder/src/builder/panels/search.rs](builder/src/builder/panels/search.rs)); DIFF hosts §DF1..§DF5 ([builder/src/builder/panels/diff.rs](builder/src/builder/panels/diff.rs)); ANALYTICS hosts §A1..§A4 ([builder/src/builder/panels/analytics.rs](builder/src/builder/panels/analytics.rs)); SEGMENTUM hosts §SG1..§SG5 ([builder/src/builder/panels/segmentum.rs](builder/src/builder/panels/segmentum.rs)); EXPORT hosts §EX1..§EX8 ([builder/src/builder/panels/export.rs](builder/src/builder/panels/export.rs)). All 27 tabs have a panel; `show_active_panel` matches every `BuilderTab` variant exhaustively, so adding a tab to the enum without wiring its panel is a compile error rather than a silent placeholder. |
+| N3 map toolbox | [builder/src/builder/state/types.rs](builder/src/builder/state/types.rs) — `MapTool` enumerates Select / AddSystem / DeleteSystem / MoveSystem / AddRoute / RegionPaint. `BuilderState::map_view.tool` (default `Select`) holds the armed tool. [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `show_toolbox` renders the selectable-label strip; the click + drag dispatcher branches on it to run `BuilderCommand::{AddSystem, RemoveSystem, MoveSystem, RenameSystem, SwapSystems, AddRoute}`. |
+| N4 status bar | [builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs) — `dirty` flag (`BuilderState::has_unsaved_changes`, as for the `*` of a workspace tab: it also counts files that are not saved), entity counts, tri-coloured §V3 health pip (`BuilderState::health_level()`), command-cursor position, `deriv N` / `stale M` (§39), the last context-menu action, the last failed save, reload or subsector build, and at the right end the project path, cut when it is long. |
 
 #### N5 command palette — Ctrl-K (DONE)
 
@@ -3061,11 +3252,11 @@ is a fuzzy-search palette over every builder action.
 
 | Piece | Where it lives |
 |---|---|
-| Deterministic catalog | `catalog()` builds, in stable order: every tab in canonical `BuilderTab::ALL` order as `"Go to <LABEL>"`, then a tail of app-actions + run-commands + the argument-taking `BuilderCommand` *name* routes, `sort_by` label — never `FxHashMap`-iterated. `fuzzy_score` is a case-insensitive subsequence test (contiguous runs and early starts score lower/tighter); `filter` stable-sorts by `(score, original_index)`. |
-| Action dispatch | `PaletteAction::SwitchTab(BuilderTab)` (every tab *and* each argument-taking command name → route to the owning tab where the user completes it, via transient `set_active_tab`); `RunCommand` for the two parameterless sector-wide commands `AutoAssignArchetypes` (§AR2) / `DeriveBaselineIntel` (§I3), executed through `state.run(...)`; `AppAction` for `Undo` / `Redo` / `Save` / `TakeSnapshot`. |
-| Ctrl-K wiring | [builder/src/builder/panels/shortcuts.rs](builder/src/builder/panels/shortcuts.rs) — `KeyboardShortcut::new(Modifiers::COMMAND, Key::K)` opens the palette when no modal is open, closes it when already open, no-ops when another modal owns the screen. Query / highlight / open-close live on `ModalKind::CommandPalette { query, selected }` (transient UI, §R4 carve-out); Esc / scrim-click / row-click close. Rendered from `show_modal` in [app.rs](builder/src/app.rs). |
+| Deterministic catalog | `catalog()` builds, in stable order: every tab in canonical `BuilderTab::ALL` order as `"Go to <LABEL>"`, then a tail of app-actions + run-commands + the argument-taking `BuilderCommand` *name* routes, `sort_by` label — never `FxHashMap`-iterated. `fuzzy_score` is a case-insensitive subsequence test (entries with a word that starts with the typed text come first, then those that contain it, then those that only have its letters in order); `filter` stable-sorts by `(score, original_index)`. |
+| Action dispatch | `PaletteAction::SwitchTab(BuilderTab)` (every tab *and* each argument-taking command name → route to the owning tab where the user completes it, via transient `set_active_tab`); `RunCommand` for the two parameterless sector-wide commands `AutoAssignArchetypes` (§AR2) / `DeriveBaselineIntel` (§I3), executed through `state.run(...)`; `AppAction` for `Undo` / `Redo` / `Save` (the same as `Ctrl-S`) / `TakeSnapshot`. An action that fails shows its message. |
+| Ctrl-K wiring | [builder/src/builder/panels/shortcuts.rs](builder/src/builder/panels/shortcuts.rs) — `Ctrl-K` opens the palette when no modal and no question on the map is open (`prompt_is_open` in [map/dialogs.rs](builder/src/builder/panels/map/dialogs.rs)), closes it when already open, no-ops when another modal owns the screen. Query / highlight / open-close live on `ModalKind::CommandPalette { query, selected }` (transient UI, §R4 carve-out); Esc / row-click close. Rendered from `show_modal` in [app.rs](builder/src/app.rs). |
 
-Nine tests in `command_palette::tests`, incl.
+Ten tests in `command_palette::tests`, incl.
 `catalog_is_deterministic_and_tabs_lead`,
 `invoke_run_command_dispatches_through_bus`,
 `invoke_take_snapshot_records_snapshot`.
@@ -3073,17 +3264,17 @@ Nine tests in `command_palette::tests`, incl.
 #### G1–G6 generation panel (DONE)
 
 First Phase B workflow on top of the Phase A foundation. The Generation
-panel hosts five sub-headers inside the PROJECT tab so the §N1 27-tab
-strip stays stable.
+panel hosts five sub-headers inside the PROJECT tab, so the §N1 list of
+27 tabs stays as it is.
 
 | Piece | Where it lives |
 |---|---|
-| G1 `[generation]` parity | [builder/src/builder/panels/generation.rs](builder/src/builder/panels/generation.rs) `show_g1_parameters` — typed widgets over every field of `GenerationConfig` / `PlacementConfig` / `WorldSelectionConfig` / `RouteGenerationConfig` / `RelationsGenerationConfig`. DragValue for integers; Slider for fractions (`cluster_bias`, `route_density`, `same_star_colour_bias`); checkboxes/combos for the remaining typed fields. Any change schedules a §G3 preview. |
-| G2 seed lock + Re-roll | [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::{seed_locked, seed_reroll_counter, reroll_seed}`. When unlocked, `reroll_seed` advances the counter and replaces `config.generation.seed` with `blake3("sectorforge:{seed}:reroll:{n}")` (computed by [builder/src/builder/preview.rs](builder/src/builder/preview.rs) `derive_reroll_seed`). When locked, the call is a no-op. Tests `reroll_locked_keeps_seed`, `reroll_unlocked_advances_seed_and_counter`, and `derive_reroll_seed_is_deterministic_and_counter_sensitive` pin the contract. |
-| G3 live preview | [builder/src/builder/preview.rs](builder/src/builder/preview.rs) `PreviewState` — scratch sector + in-flight `JobHandle` + debounce timer (`DEFAULT_DEBOUNCE_MS = 200`) + revision counter. `schedule` cancels any in-flight job, bumps the revision, and clears the scratch sector; `pump` checks the timer each frame and dispatches `sectorforge::generation::generate_with_progress_and_cancel` through `sectorforge_gui_core::jobs::spawn_job`. Stale revisions are discarded by `apply_result`. The panel shows a coloured "PREVIEW READY" badge with system / route counts when the worker completes. |
-| G4 Apply preview | [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::apply_preview` — promotes the scratch sector into `state.sector`, then overlays every system whose `SystemId` is in `pinned_systems` with its pre-preview snapshot (or re-inserts it if the preview dropped the slot), then rebuilds the index, clears the derivation cache, marks dirty, and re-runs invariants. Pinning lives in the side-table per Q1; no new field on `GeneratedSystem`. |
-| G5 partial regen | [builder/src/builder/state/types.rs](builder/src/builder/state/types.rs) `PartialRegenRect::{from_corners, contains}` + [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::{partial_regen_rect, regenerate_partial}`. The panel exposes min / max q / r DragValues; on apply, every non-pinned in-rect system is replaced by a fresh `sectorforge::generate_system_standalone` call keyed by its existing index, then the systems list is re-sorted and the index rebuilt. Errors bubble up as `BuilderError::ParseFailed`. §CTX1 Phase 4 adds a right-click flow: the MAP empty-hex menu's `START PARTIAL REGEN HERE` row sets `BuilderState::partial_regen_anchor: Option<HexCoord>` (in-memory only); the next primary click on any sector hex is consumed by `panels/map/mod.rs::apply_partial_regen_anchor_click`, which normalises the rect anchor → click and writes it to `partial_regen_rect`. The MAP toolbox surfaces the live anchor as a coloured chip with a `cancel anchor` button, and the GENERATION tab shows a matching hint above the q/r DragValues. |
-| G6 New from preset (new tab) | [builder/src/builder/workspace.rs](builder/src/builder/workspace.rs) `BuilderWorkspace` — owns `Vec<BuilderState>` plus an active index; `push` focuses the new state, `switch_to` re-points the cursor, `close_active` drops the focused state. The panel collects (preset id, destination, seed) into `ModalKind::NewFromPreset`, calls `project_io::new_project(opts)` with `preset = Some(id)`, and pushes the resulting state into the `BuilderApp` workspace. Library/test callers can still use the fallback replacement path, but the shipping `sectorforge-builder` app always wires a workspace. |
+| G1 `[generation]` parity | [builder/src/builder/panels/generation.rs](builder/src/builder/panels/generation.rs) `show_g1_parameters` — typed widgets over every field of `GenerationConfig` / `PlacementConfig` / `WorldSelectionConfig` / `RouteGenerationConfig` / `RelationsGenerationConfig`. DragValue for integers (the fewest and the most worlds per system follow each other); Slider for fractions (`cluster_bias`, `route_density`, `same_star_colour_bias`); checkboxes/combos for the remaining typed fields. Any change schedules a §G3 preview and marks `sectorforge.toml` unsaved. |
+| G2 seed lock + Re-roll | [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::reroll_seed`, with `seed_locked` and `seed_reroll_counter` in `BuilderState::generation`. When unlocked, `reroll_seed` advances the counter and replaces `config.generation.seed` with `blake3("sectorforge:{seed}:reroll:{n}")` (computed by [builder/src/builder/preview.rs](builder/src/builder/preview.rs) `derive_reroll_seed`), and marks `sectorforge.toml` unsaved. When locked, the call is a no-op. Tests `reroll_locked_keeps_seed`, `reroll_unlocked_advances_seed_and_counter`, and `derive_reroll_seed_is_deterministic_and_counter_sensitive` pin the contract. |
+| G3 live preview | [builder/src/builder/preview.rs](builder/src/builder/preview.rs) `PreviewState` — scratch sector + in-flight `JobHandle` + debounce timer (`DEFAULT_DEBOUNCE_MS = 200`) + revision counter. `schedule` cancels any in-flight job, bumps the revision, and clears the scratch sector; `pump` checks the timer each frame and starts a `PreviewJob` through `sectorforge_gui_core::jobs::start_job`, which runs `sectorforge::generate_sector_with_progress_and_cancel`. Stale revisions are discarded by `apply_result`. The panel shows a coloured "PREVIEW READY" badge with system / route counts when the worker completes. |
+| G4 Apply preview | [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::apply_preview` — promotes the scratch sector into `state.sector`, then overlays every pinned system (its `SystemId` is in `pinned_systems`, or one of its worlds in `pinned_worlds`) with its pre-preview snapshot (or re-inserts it if the preview dropped the slot), which also replaces what the preview put on its hex, then rebuilds the index, invalidates the derivations, marks dirty, re-runs invariants, and empties the undo history. The snapshots stay. When the history is not empty, the window "Replace your sector?" asks first. Pinning lives in the side-table per Q1; no new field on `GeneratedSystem`. Own values, pins and locks stay only with what has the same number and name in both sectors. |
+| G5 partial regen | [builder/src/builder/state/types.rs](builder/src/builder/state/types.rs) `PartialRegenRect::{from_corners, contains}` + [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::{map_view.partial_regen_rect, regenerate_partial}`. The panel exposes min / max q / r DragValues; "🔄  Rebuild these hexes" replaces every in-rect system by a fresh one from `sectorforge::generate_systems_standalone`, keyed by its existing index, and says how many it rebuilt. All of them are one undo step (`BuilderCommand::ReplaceSystems`). Pinned systems and systems with a pinned world stay. As in a generated sector, the new systems have orbital assets, conflict, intel and archetypes, and stand in the lists of their factions (`place_systems`). Errors are `BuilderError::Refused` with the reason. §CTX1 Phase 4 adds a right-click flow: the MAP empty-hex menu's `START PARTIAL REGEN HERE` row sets `BuilderState::map_view.partial_regen_anchor: Option<HexCoord>` (in-memory only); the next primary click on any sector hex is consumed by `panels/map/interactions.rs::apply_partial_regen_anchor_click`, which normalises the rect anchor → click and writes it to `partial_regen_rect`. The MAP toolbox names the live anchor and has a "Cancel" button for it; "Rebuild part of the map" in PROJECT shows a matching hint above the q/r DragValues. New systems get names that no other system of the sector has. |
+| G6 New from preset (new tab) | [builder/src/builder/workspace.rs](builder/src/builder/workspace.rs) `BuilderWorkspace` — owns `Vec<BuilderState>` plus an active index; `push` focuses the new state, `switch_to` re-points the cursor, `close_active` drops the focused state. "🚀  Open preset launcher" opens the window `ModalKind::NewFromPreset` (`generation::show_preset_launcher`, drawn by `show_modal` in [app.rs](builder/src/app.rs)), which asks for preset id, destination and seed. "🚀  Create and open" calls `project_io::new_project(opts)` with `preset = Some(id)` and pushes the resulting state into the `BuilderApp` workspace. A failed try leaves the form open and shows the reason in it. |
 
 Tests in `builder/src/builder/panels/generation.rs`:
 
@@ -3092,7 +3283,12 @@ Tests in `builder/src/builder/panels/generation.rs`:
 * `reroll_unlocked_advances_seed_and_counter` — two re-rolls produce distinct seeds and counter `= 2`.
 * `apply_preview_with_no_scratch_returns_false` — Apply is a no-op when no preview is queued.
 * `partial_regen_without_input_errors` — synthesising a `ProjectInput` requires a worlds catalog.
-* `partial_regen_skips_when_no_rect` — missing rect yields `ParseFailed`.
+* `partial_regen_skips_when_no_rect` — missing rect is an error.
+
+Tests in `builder/src/builder/state/tests.rs`:
+
+* `a_rebuilt_part_of_the_map_can_be_exported_and_taken_back`,
+  `an_applied_preview_keeps_pinned_systems_and_can_be_exported`.
 
 Tests in `builder/src/builder/preview.rs`:
 
@@ -3104,32 +3300,34 @@ Tests in `builder/src/builder/workspace.rs`:
 
 #### S1–S6 system panel (DONE)
 
-Phase B §7. The MAP tab now renders the live hex grid and dispatches edits
+Phase B §7. The MAP tab renders the live hex grid and dispatches edits
 through the command bus; the SYSTEM tab owns the inspector + bulk-ops surface.
 
 | Piece | Where it lives |
 |---|---|
-| S1 toolbox + click handlers | [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) — `show_hex_map` + `handle_click` + `handle_drag_drop`. Rendering is delegated to the shared `sectorforge_gui_core::sector_view::SectorView` so the MAP tab matches the main viewer pixel-for-pixel (region tints, subsector borders + capital markers, route control glyphs, viewport culling, pip-disc backgrounds). Builder-only overlays (`drag_override`, `pending_route_preview`, `rect_select`, `multi_selected`, `pinned`) are passed in as optional fields; click dispatch is handled by the panel via `SectorGeom::{hit_system, pick_hex}` instead of `SectorView`'s built-in one. ADD SYSTEM opens an inline placement dialog (`BuilderState::pending_place`); DELETE / MOVE run `BuilderCommand::{RemoveSystem, MoveSystem}`; double-click opens the rename dialog (`pending_rename`) which commits `BuilderCommand::RenameSystem`. Subsector + per-hex lookup is memoised in [`BuilderState::map_view_cache`](builder/src/builder/state/mod.rs) (`MapViewCache { digest, subsectors, lookup }` in [state/types.rs](builder/src/builder/state/types.rs)); the digest is BLAKE3 over the system/route/region slice and refreshed by `refresh_map_cache` on entry. |
+| S1 toolbox + click handlers | [builder/src/builder/panels/map/interactions.rs](builder/src/builder/panels/map/interactions.rs) — `show_hex_map` + `handle_click` + `handle_drag_drop`. Rendering is delegated to the shared `sectorforge_gui_core::sector_view::SectorView` so the MAP tab matches the main viewer pixel-for-pixel (region tints, subsector borders + capital markers, route control glyphs, viewport culling, pip-disc backgrounds). Builder-only overlays (`drag_override`, `pending_route_preview`, `rect_select`, `multi_selected`, `pinned`) are passed in as optional fields; click dispatch is handled by the panel via `SectorGeom::{hit_system, pick_hex}` instead of `SectorView`'s built-in one. ADD SYSTEM opens an inline placement dialog (`BuilderState::drag.pending_place`); DELETE / MOVE run `BuilderCommand::{RemoveSystem, MoveSystem}`; double-click opens the rename dialog (`pending_rename`) which commits `BuilderCommand::RenameSystem`. Subsector + per-hex lookup is memoised in `BuilderState::map_view.cache` (`MapViewCache { sector, subsectors, lookup, tint }` in [state/types.rs](builder/src/builder/state/types.rs)), which MAP and SUBSECTORS share; `tint` holds the colours of the CONTROL overlay that MAP shows. `sector` is a `Weak` pointer to the sector of the cache. Every edit gives the live sector a new address, so `refresh_map_cache` ([map/cache.rs](builder/src/builder/panels/map/cache.rs)) sees on entry when to rebuild. A change outside the sector (subsector target, overrides) has to set the cache to `None`. |
 | S2 inspector | [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs) — collapsing sections for In-system map (§CTX0) / Identity / Star / Tags + Notes / Worlds (deep-link) / Routes (deep-link) / Primary factions / Control / Overlays. Every `GeneratedSystem` field is reachable; sibling panels manage the structured fields (§8 worlds, §10 factions, §11 control, §28..§32 overlays) and the SYSTEM tab provides "→" jumps via `BuilderState::active_tab`. |
-| CTX0 in-system map | [builder/src/builder/panels/system/preview.rs](builder/src/builder/panels/system/preview.rs) `show_system_map_section` — embeds the shared `sectorforge_gui_core::system_view::SystemView` widget at the top of the SYSTEM tab. Click on a planet routes through `handle_system_view_click` and writes `BuilderState::selected_world_id`; click on the central star sets `BuilderState::scroll_target = Some("sys_star_grid")`, which `show()` consumes on the same frame via `Response::scroll_to_me` on the Star section's header so it scrolls into view. Phase 0 of §CTX1 — prerequisite for the Phase 6 system-view context menus. |
-| System-view layout toggle | [gui-core/src/system_view.rs](gui-core/src/system_view.rs) `SystemLayout::{Orbital, Horizontal}` plus the `layout` field on `SystemView`. `Horizontal` is the default (star at left, planets arrayed rightward in orbit order, axis ticks for empty slots); `Orbital` keeps the concentric-rings behaviour. The internal `SystemGeom::new(side, height, sys, layout)` (private to `system_view.rs`) backs the public `pick_world(side, height, sys, layout, local_pos)`; both are layout-aware so hit-testing matches whichever layout is being painted. Builder stores the selected layout in [`BuilderState::system_layout`](builder/src/builder/state/mod.rs) (in-memory only — never serialised); the SYSTEM-tab `show_system_map_section` renders Horizontal/Orbital `selectable_label`s above the embedded widget and passes the choice through to both `SystemView::show` and `panels/system_map.rs::arm_system_context_menu` so right-click empty-orbit picks land on the same slot the user sees. The viewer mirrors the toggle on its System-view bottom controls via `App::system_layout`. |
-| CTX1 sector right-click menu (plumbing) | [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `resolve_sector_context` + `show_sector_context_menu`. On `Response::secondary_clicked` the panel resolves the target (System / MultiSelection / EmptyHex) into `BuilderState::sector_context_menu = Some(SectorContextMenu { screen_pos, target })`. `SectorContextMenu` + `SectorMenuTarget` live in [state/types.rs](builder/src/builder/state/types.rs); the field is initialised `None` in both `BuilderState::new_blank` and `session.rs::default_builder_state` and never serialised. The renderer is an `egui::Area` + `Frame::menu` floating at `screen_pos`. Dismissal: Escape / focus loss / outside primary click / item activation. Guards: drag in progress / live rect-select / open collision dialog suppress the menu entirely; `MapTool::RegionPaint` keeps its existing secondary-click paint-erase binding unless `Ctrl` is held (the `Ctrl` branch opens the menu). While the menu is open the panel paints a yellow `paint_system_rings` overlay around the context system. Phase 1 of §CTX1. |
-| CTX1 sector menu items | [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `SectorMenuAction` + `OpenInTarget` + `apply_sector_menu_action` + `render_empty_hex_menu` + `render_system_menu`. Phase 2 wires the §6.1 (empty hex) and §6.2 (single system) schemas. Each menu row calls `apply_sector_menu_action(state, …)` which is the pure-state-mutation side of every item — render fns own the UI, action fn owns the side-effect, tests call the action fn directly without an egui context. Empty-hex items: `PLACE SYSTEM HERE…` (arms `pending_place`), `PAINT REGION HERE` (gated on `selected_region_id`), `ERASE REGION HERE` (gated on the hex belonging to a region — scanned inline until Phase 5 plumbs the `SectorMapCache::region_for_hex` lookup), `COPY COORD`. System items: `FOCUS SYSTEM`, `RENAME…` (arms `pending_rename` with the current name), `DELETE` (`BuilderCommand::RemoveSystem`), `ADD ROUTE FROM HERE…` (arms `MapTool::AddRoute` + `pending_route_start`), `ADD WORLD` (`BuilderCommand::AddWorld` with a `World-N` default where N is the system's current world count + 1), `REGENERATE SYSTEM` (disabled for pinned, calls `BuilderState::generate_system_here`), `TOGGLE PIN` (flips `pinned_systems` membership), `Open in ▸` flat-indented submenu wired to System / World / Routes destinations (the Conflict / Orbital / Archetype / Intel destinations from the spec wait on a per-section scroll-anchor refactor under SYSTEM-tab sub-panels — deferred to a polish phase that touches conflict.rs / orbital.rs / intel.rs), `COPY ID`, `COPY COORD`. Phase 5 lights up the `Route` and `RegionHex` variants (see the next row). Phase 2 of §CTX1. |
-| CTX1 sector route + region-hex menus | [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `render_route_menu` + `render_region_hex_menu` + `show_region_rename_dialog` + the §6.4 / §6.5 variants of `SectorMenuAction` (`FocusRoute`, `RemoveRoute`, `SetRouteType { id, value }`, `SetRouteStability { id, value }`, `FocusRegion`, `EraseRegionHex`, `SetRegionKind { region, value }`, `RenameRegionOpen`). Phase 5 of §CTX1 wires the route + region-hex schemas. Hit-tests funnel through two new gui-core helpers: `SectorGeom::hit_route(&sector, screen_pos) -> Option<RouteId>` in [gui-core/src/sector_view/render.rs](gui-core/src/sector_view/render.rs) (point-to-segment via `point_segment_distance`, threshold `hex_size * 0.18`, lex-id tie-break) and `SectorMapCache::region_for_hex(coord) -> Option<&str>` (O(1) over the existing `hex_region` table). `resolve_sector_context` now picks `Route` before falling through to the hex pick, and consults the cache so the empty-hex schema only fires when no region owns the hex. Mutations flow through four new `BuilderCommand` variants in [builder/src/builder/command.rs](builder/src/builder/command.rs) — `SetRouteType { id, before, after }`, `SetRouteStability { id, before, after }`, `SetRegionKind { region, before, after }` (renamed from the spec's `SetRegionColor` because the overlay colour is derived from `kind`), `RenameRegion { region, before, after }` — each with an `apply` / `revert` pair that the command bus undoes byte-for-byte. The route menu surfaces `CYCLE ROUTE TYPE ▸` / `CYCLE STABILITY ▸` as real nested submenus (resolves §14 Q14.1 in favour of the submenu — every variant is a 1-click row, the active one bullet-marked); the region menu surfaces `RECOLOR ▸` over `RegionConditionKind::ALL`. Same-value cycles short-circuit before reaching the bus so the command log stays clean. `RENAME REGION…` arms `BuilderState::pending_region_rename: Option<PendingRegionRename>` (in [state/types.rs](builder/src/builder/state/types.rs)); the modal is `show_region_rename_dialog` and commits via `BuilderCommand::RenameRegion`. Like every other transient dialog the field is in-memory only and not serialised by `session.rs`. |
-| CTX1 in-system right-click menu | [builder/src/builder/panels/system_map.rs](builder/src/builder/panels/system_map.rs) — Phase 6 of §CTX1. On `Response::secondary_clicked` from the embedded `SystemView`, `arm_system_context_menu` projects the screen coord into a widget-local `Pos2`, calls `sectorforge_gui_core::system_view::pick_world` (also new) to classify the click as `SystemPick::{Star, World(idx), EmptyOrbit(u8), Background}`, then writes `BuilderState::system_context_menu = Some(SystemContextMenu { screen_pos, target })`. `SystemContextMenu` + `SystemMenuTarget` live in [state/types.rs](builder/src/builder/state/types.rs); the field initialises `None` in both `BuilderState::new_blank` and `session.rs::default_builder_state` and never serialises. `show_system_context_menu` renders the floating `egui::Area` + `Frame::menu`; dismissal mirrors the MAP-tab menu (Escape / focus-loss / outside primary click / item activation). Schemas: `Star` (`FOCUS STAR DETAILS` arms `scroll_target = "sys_star_grid"`, `CYCLE SPECTRAL CLASS` cycles the `O→B→A→F→G→K→M` sequence keyed off the first letter of the current spectral string, `REMOVE STAR` / `ADD STAR` toggle the star via `BuilderCommand::SetStar`); `World` (`FOCUS WORLD`, `RENAME…` arms `BuilderState::pending_world_rename: Option<PendingWorldRename>` rendered by `show_world_rename_dialog` and committed as `BuilderCommand::RenameWorld`, `MOVE ORBIT ▸` nested submenu over `1..=max+4` rows dispatching `BuilderCommand::SetWorldOrbit` with the active orbit bullet-marked, `DUPLICATE WORLD` runs `BuilderCommand::AddWorld` + an inline payload mirror, `✕ REMOVE WORLD` runs `BuilderCommand::RemoveWorld`, `Open in WORLD tab`, `COPY ID`); `EmptyOrbit` (`ADD WORLD AT ORBIT N` runs `BuilderCommand::AddWorld` + pins `orbit = N`); `Background` (`ADD WORLD` lands on `max+1`, `REGENERATE SYSTEM` disabled-for-pinned with tooltip, `DERIVE ORBITAL ASSETS` calls the new `panels::orbital::derive_and_apply_orbital_assets` `pub(crate)` helper which dispatches `BuilderCommand::SetOrbitalAssets` + `SetBlockadeReport`). Phase 6 adds four `BuilderCommand` variants — `SetStar { system, before, after: Option<GeneratedStar> }`, `SetStarSpectral { system, before, after }`, `RenameWorld { world, before, after }`, `SetWorldOrbit { world, before, after }` — each with apply/revert round-tripped through the bus. `Open in ORBITAL section` is deferred to a polish pass (the SYSTEM tab already renders the orbital section inline below the map widget). |
-| CTX1 Phase 7 polish | [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `menu_anchor_pivot` + `sector_menu_action_label`, [builder/src/builder/panels/system_map.rs](builder/src/builder/panels/system_map.rs) `menu_selection_override` + `system_menu_action_label`, [builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs) telemetry tail, and [`BuilderState::last_menu_action`](builder/src/builder/state/mod.rs). Phase 7 of §CTX1. **Viewport clamping**: `menu_anchor_pivot(cursor, screen)` returns `Align2::{LEFT,RIGHT}_{TOP,BOTTOM}` keyed off cursor quadrant; both `show_sector_context_menu` and `show_system_context_menu` build their `egui::Area` with `.pivot(menu_anchor_pivot(pos, screen_rect)).fixed_pos(pos).constrain(true)` so the menu grows away from the nearer screen edge and never extends past the viewport (egui's `constrain(true)` is the final safety net). **Hover ring on the SYSTEM tab**: `menu_selection_override(state, sys_idx)` returns `Some(SystemSelection::Star)` / `Some(SystemSelection::World(idx))` for the matching `SystemMenuTarget` while the menu is open, so `panels/system/preview.rs::show_system_map_section` hands the override into `SystemView::show` and the existing SELECTION ring lights up the contextual entity — no separate painter overlay needed. `Background` / `EmptyOrbit` targets and "menu targets a different system" cases fall through to the user's normal `selected_world_id`. **Telemetry tail**: `apply_sector_menu_action` and `apply_system_menu_action` populate `BuilderState::last_menu_action` via the new `sector_menu_action_label` / `system_menu_action_label` helpers (one `&'static str` per variant, exhaustively matched so future additions can't drift), and `panels/status.rs::show` tails it as `ctx_menu: <schema> :: <item>`. The field is in-memory only — dropped by `session::SessionFile` round-trip (verified by `ctx_menu_telemetry_resets_through_session_round_trip`). Deviations vs. spec draft: arrow-key traversal stays as future work (egui 0.29's focus chain handles Tab/Enter/Escape natively but does not implement arrow-step on `SelectableLabel`s), and telemetry routes through the status panel instead of the CLI `log_*progress` channel because the builder has no stderr surface. |
-| CTX1 sector multi-selection menu | [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `render_multi_selection_menu` + `Multi*` variants of `SectorMenuAction` + `show_bulk_rename_dialog`. Phase 3 of §CTX1 wires the §6.3 schema for `SectorMenuTarget::MultiSelection` (raised by `resolve_sector_context` when the right-click lands on a system already in `BuilderState::selected_systems` with `len >= 2`). Items: `FOCUS FIRST` (focuses the first selected id), `BULK RENAME…` (arms `BuilderState::pending_bulk_rename: Option<PendingBulkRename>` — the floating dialog re-uses the `show_rename_dialog` pattern with the same `{n}`/`{id}`/`{name}` token grammar as §S4), `PIN ALL` / `UNPIN ALL` (enabled only when at least one selected system is unpinned / pinned, with `on_hover_text` tooltips when greyed out), `✕ DELETE ALL (N)` (inline two-step confirm — the first click flips `SectorContextMenu::bulk_delete_confirm` on the open menu without closing it; the row re-renders as `Confirm DELETE ALL? [Yes] [No]`, only the [Yes] branch dispatches `BuilderCommand::RemoveSystem` per id and clears `selected_systems` — no global modal, the menu owns the confirmation surface), `ASSIGN PRIMARY FACTION ▸` (real `egui::menu_button` submenu, one row per `state.sector.factions`, disabled with tooltip when no factions exist), `FLIP CONTROL STATE ▸` (real submenu over `Option<SystemState>` palette incl. an explicit `(none)` clear entry), `RESEED WORLDS` (disabled when every selection is pinned), `CLEAR SELECTION`. The bulk dispatch path delegates to the `pub(crate)` `apply_bulk_primary_faction` / `apply_bulk_control_state` / `apply_bulk_reseed` / `apply_bulk_rename` helpers in [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs) so the §S4 inspector bulk-ops dialog and the right-click menu both feed the same code path. |
-| S3 pinned toggle | [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs) Identity section + [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) coral outline. Backed by `BuilderState::pinned_systems` per Q1; honoured by §G5 partial regen, §S5 regen, and §S4 reseed. |
-| S4 bulk ops | [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs) `show_bulk_ops` — drives `BuilderState::selected_systems` (shift-click + rect-drag from the MAP panel). Operations: rename pattern (`{n}` / `{id}` / `{name}` substitution), reassign primary faction, clear primary factions, flip control state (`SystemState` palette), pin/unpin, reseed worlds (re-runs §S5 per slot). |
-| S5 generate-one-here | [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::generate_system_here(coord, index, seed_override)` — synthesises a `ProjectInput` from in-memory catalogs, optionally swaps the seed, calls `sectorforge::generate_system_standalone`, and runs the result through the bus as `BuilderCommand::ReplaceSystem`. Pinned occupants refuse the op. The user-set `name` of an existing occupant at `coord` is preserved across the regenerate (only the star + worlds payload is replaced). `SectorError::NoWorldCandidates` (empty world pool) is unwrapped into a `BuilderError::ParseFailed { file: "data/worlds/worlds.toml", … }` with a workbook-specific message rather than a generic "parse error in generate-system-here", so the user sees the actual problem (missing `[[generation]]` rows). Inspector form lives under the `§S5 — Generate one system here` collapse. The Identity-section name field persists its in-flight buffer in `ui.data_mut` keyed by system id, so typed chars survive between frames; the temp is cleared after a successful rename. The same persistence pattern is centralised in [builder/src/builder/panels/text_buf.rs](builder/src/builder/panels/text_buf.rs) (`persistent_singleline`, `persistent_multiline`, `persistent_text_clear`) and reused by every commit-on-`lost_focus` text edit in SYSTEM (name / star.colour_code / colour_name / spectral_type / tags / notes / §S5 seed), WORLD (name / tags / notes), REGIONS (region name + region-cfg label), and the ECONOMY new-world-type buffer — all of which previously dropped typed characters because their local `String` was re-derived from canonical state every frame. |
-| S6 coord validity | [src/model/sector_model/mutation.rs](src/model/sector_model/mutation.rs) `swap_systems` plus [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `show_collision_dialog`. Out-of-bounds coords land a `ModalKind::Message` reject; collisions arm `BuilderState::pending_collision`, the modal offers Swap (runs `BuilderCommand::SwapSystems`) or Cancel. The inspector "Apply coord" button shares the same path. |
+| CTX0 in-system map | [builder/src/builder/panels/system/preview.rs](builder/src/builder/panels/system/preview.rs) `show_system_map_section` — embeds the shared `sectorforge_gui_core::system_view::SystemView` widget at the top of the SYSTEM tab. Click on a planet routes through `handle_system_view_click` and writes `BuilderState::selection.world_id`; click on the central star sets `BuilderState::selection.scroll_target = Some("sys_star_grid")`, which `show()` consumes on the same frame via `Response::scroll_to_me` on the Star section's header so it scrolls into view. Phase 0 of §CTX1 — prerequisite for the Phase 6 system-view context menus. |
+| System-view layout toggle | [gui-core/src/system_view.rs](gui-core/src/system_view.rs) `SystemLayout::{Orbital, Horizontal}` plus the `layout` field on `SystemView`. `Horizontal` is the default (star at left, planets arrayed rightward in orbit order, axis ticks for empty slots); `Orbital` keeps the concentric-rings behaviour. The internal `SystemGeom::new(side, height, sys, layout)` (private to `system_view.rs`) backs the public `pick_world(side, height, sys, layout, local_pos)`; both are layout-aware so hit-testing matches whichever layout is being painted. Builder stores the selected layout in [`BuilderState::system_view.layout`](builder/src/builder/state/mod.rs) (in-memory only — never serialised); the SYSTEM-tab `show_system_map_section` renders Horizontal/Orbital `selectable_label`s above the embedded widget and passes the choice through to both `SystemView::show` and `panels/system_map.rs::arm_system_context_menu` so right-click empty-orbit picks land on the same slot the user sees. The viewer mirrors the toggle on its System-view bottom controls via `App::system_layout`. From 8 orbits on the planets of `Horizontal` get smaller, so that all stay in the picture. |
+| CTX1 sector right-click menu (plumbing) | [builder/src/builder/panels/map/context_menu/mod.rs](builder/src/builder/panels/map/context_menu/mod.rs) `show_sector_context_menu` + [resolve.rs](builder/src/builder/panels/map/context_menu/resolve.rs) `resolve_sector_context`. On `Response::secondary_clicked` the panel resolves the target (System / MultiSelection / EmptyHex) into `BuilderState::map_view.sector_context_menu = Some(SectorContextMenu { screen_pos, target })`. `SectorContextMenu` + `SectorMenuTarget` live in [state/types.rs](builder/src/builder/state/types.rs); the field is initialised `None` in `BuilderState::new_blank` and never serialised. The renderer is an `egui::Area` + `Frame::menu` floating at `screen_pos`. Dismissal: Escape / focus loss / outside primary click / item activation. Guards: drag in progress / live rect-select / open collision dialog suppress the menu entirely; `MapTool::RegionPaint` keeps its existing secondary-click paint-erase binding unless `Ctrl` is held (the `Ctrl` branch opens the menu). While the menu is open the panel paints a yellow `paint_system_rings` overlay around the context system. Phase 1 of §CTX1. |
+| CTX1 sector menu items | [builder/src/builder/panels/map/context_menu/action.rs](builder/src/builder/panels/map/context_menu/action.rs) `SectorMenuAction` + `OpenInTarget` + `apply_sector_menu_action`, and [render.rs](builder/src/builder/panels/map/context_menu/render.rs) `render_empty_hex_menu` + `render_system_menu`. Phase 2 wires the §6.1 (empty hex) and §6.2 (single system) schemas. Each menu row calls `apply_sector_menu_action(state, …)` which is the pure-state-mutation side of every item — render fns own the UI, action fn owns the side-effect, tests call the action fn directly without an egui context. Empty-hex items: `PLACE SYSTEM HERE…` (arms `pending_place`), `PAINT REGION HERE` (gated on a selected region), `ERASE REGION HERE` (gated on the hex belonging to a region — scanned inline until Phase 5 plumbs the `SectorMapCache::region_for_hex` lookup), `COPY COORD`. System items: `FOCUS SYSTEM`, `RENAME…` (arms `pending_rename` with the current name), `DELETE` (`BuilderCommand::RemoveSystem`), `ADD ROUTE FROM HERE…` (arms `MapTool::AddRoute` + `pending_route_start`), `ADD WORLD` (`panels::system_map::add_world`: a world on the first orbit outside the others, with the name of the system and the number of the orbit), `REGENERATE SYSTEM` (disabled for pinned, calls `BuilderState::generate_system_here`), `TOGGLE PIN` (flips `pinned_systems` membership), `Open in ▸` flat-indented submenu wired to System / World / Routes destinations (the Conflict / Orbital / Archetype / Intel destinations from the spec wait on a per-section scroll-anchor refactor under SYSTEM-tab sub-panels — deferred to a polish phase that touches conflict.rs / orbital.rs / intel.rs), `COPY ID`, `COPY COORD`. Phase 5 lights up the `Route` and `RegionHex` variants (see the next row). Phase 2 of §CTX1. |
+| CTX1 sector route + region-hex menus | [builder/src/builder/panels/map/context_menu/render.rs](builder/src/builder/panels/map/context_menu/render.rs) `render_route_menu` + `render_region_hex_menu`, [map/dialogs.rs](builder/src/builder/panels/map/dialogs.rs) `show_region_rename_dialog`, and the §6.4 / §6.5 variants of `SectorMenuAction` (`FocusRoute`, `RemoveRoute`, `SetRouteType { id, value }`, `SetRouteStability { id, value }`, `FocusRegion`, `EraseRegionHex`, `SetRegionKind { region, value }`, `RenameRegionOpen`). Phase 5 of §CTX1 wires the route + region-hex schemas. Hit-tests funnel through two gui-core helpers: `SectorGeom::hit_route(&sector, screen_pos) -> Option<RouteId>` in [gui-core/src/sector_view/render.rs](gui-core/src/sector_view/render.rs) (point-to-segment via `point_segment_distance`, threshold `hex_size * 0.18`, lex-id tie-break) and `SectorMapCache::region_for_hex(coord) -> Option<&str>` (O(1) over the existing `hex_region` table). `resolve_sector_context` picks `Route` before falling through to the hex pick, and consults the cache so the empty-hex schema only fires when no region owns the hex. Mutations flow through four `BuilderCommand` variants in [builder/src/builder/command.rs](builder/src/builder/command.rs) — `SetRouteType { id, before, after }`, `SetRouteStability { id, before, after }`, `SetRegionKind { region, before, after }` (renamed from the spec's `SetRegionColor` because the overlay colour is derived from `kind`), `RenameRegion { region, before, after }` — each with an `apply` / `revert` pair that the command bus undoes byte-for-byte. The route menu surfaces `CYCLE ROUTE TYPE ▸` / `CYCLE STABILITY ▸` as real nested submenus (resolves §14 Q14.1 in favour of the submenu — every variant is a 1-click row, the active one bullet-marked); the region menu surfaces `RECOLOR ▸` over `RegionConditionKind::ALL`. Same-value cycles short-circuit before reaching the bus so the command log stays clean. `RENAME REGION…` arms `BuilderState::drag.pending_region_rename: Option<PendingRegionRename>` (in [state/types.rs](builder/src/builder/state/types.rs)); the modal is `show_region_rename_dialog` and commits via `BuilderCommand::RenameRegion`. Like every other transient dialog the field is in-memory only and not serialised by `session.rs`. |
+| CTX1 in-system right-click menu | [builder/src/builder/panels/system_map.rs](builder/src/builder/panels/system_map.rs) — Phase 6 of §CTX1. On `Response::secondary_clicked` from the embedded `SystemView`, `arm_system_context_menu` projects the screen coord into a widget-local `Pos2`, calls `sectorforge_gui_core::system_view::pick_world` to classify the click as `SystemPick::{Star, World(idx), EmptyOrbit(u8), Background}`, then writes `BuilderState::map_view.system_context_menu = Some(SystemContextMenu { screen_pos, target })`. `SystemContextMenu` + `SystemMenuTarget` live in [state/types.rs](builder/src/builder/state/types.rs); the field initialises `None` in `BuilderState::new_blank` and never serialises. `show_system_context_menu` renders the floating `egui::Area` + `Frame::menu`; dismissal mirrors the MAP-tab menu (Escape / focus-loss / outside primary click / item activation). Schemas: `Star` (`FOCUS STAR DETAILS` arms `scroll_target = "sys_star_grid"`, `CYCLE SPECTRAL CLASS` cycles the `O→B→A→F→G→K→M` sequence keyed off the first letter of the current spectral string, `REMOVE STAR` / `ADD STAR` toggle the star via `BuilderCommand::SetStar`); `World` (`FOCUS WORLD`, `RENAME…` arms `BuilderState::drag.pending_world_rename: Option<PendingWorldRename>` rendered by `show_world_rename_dialog` and committed as `BuilderCommand::RenameWorld`, `MOVE ORBIT ▸` nested submenu over `1..=max+4` rows dispatching `BuilderCommand::SetWorldOrbit` with the active orbit bullet-marked, `DUPLICATE WORLD` copies all that the world has, `✖ REMOVE WORLD` runs `BuilderState::remove_world`, `Open in WORLD tab`, `COPY ID`); `EmptyOrbit` (`ADD WORLD AT ORBIT N`); `Background` (`ADD WORLD` lands on `max+1`, `REGENERATE SYSTEM` disabled-for-pinned, `DERIVE ORBITAL ASSETS` calls the `panels::orbital::derive_and_apply_orbital_assets` `pub(crate)` helper which sets the assets and the blockade report). Each item is one undo step. Phase 6 adds four `BuilderCommand` variants — `SetStar { system, before, after: Option<GeneratedStar> }`, `SetStarSpectral { system, before, after }`, `RenameWorld { world, before, after }`, `SetWorldOrbit { world, before, after }` — each with apply/revert round-tripped through the bus. `Open in ORBITAL section` is deferred to a polish pass (the SYSTEM tab already renders the orbital section inline below the map widget). |
+| CTX1 Phase 7 polish | [map/context_menu/resolve.rs](builder/src/builder/panels/map/context_menu/resolve.rs) `menu_anchor_pivot` + [action.rs](builder/src/builder/panels/map/context_menu/action.rs) `sector_menu_action_label`, [builder/src/builder/panels/system_map.rs](builder/src/builder/panels/system_map.rs) `menu_selection_override` + `system_menu_action_label`, [builder/src/builder/panels/status.rs](builder/src/builder/panels/status.rs) telemetry tail, and [`BuilderState::feedback.last_menu_action`](builder/src/builder/state/mod.rs). Phase 7 of §CTX1. **Viewport clamping**: `menu_anchor_pivot(cursor, screen)` returns `Align2::{LEFT,RIGHT}_{TOP,BOTTOM}` keyed off cursor quadrant; both `show_sector_context_menu` and `show_system_context_menu` build their `egui::Area` with `.pivot(menu_anchor_pivot(pos, screen_rect)).fixed_pos(pos).constrain(true)` so the menu grows away from the nearer screen edge and never extends past the viewport (egui's `constrain(true)` is the final safety net). **Hover ring on the SYSTEM tab**: `menu_selection_override(state, sys_idx)` returns `Some(SystemSelection::Star)` / `Some(SystemSelection::World(idx))` for the matching `SystemMenuTarget` while the menu is open, so `panels/system/preview.rs::show_system_map_section` hands the override into `SystemView::show` and the existing SELECTION ring lights up the contextual entity — no separate painter overlay needed. `Background` / `EmptyOrbit` targets and "menu targets a different system" cases fall through to the user's normal `selection.world_id`. **Telemetry tail**: `apply_sector_menu_action` and `apply_system_menu_action` populate `BuilderState::feedback.last_menu_action` via the `sector_menu_action_label` / `system_menu_action_label` helpers (one `&'static str` per variant, exhaustively matched so future additions can't drift), and `panels/status.rs::show` tails it as `ctx_menu: <schema> :: <item>`. The field is in-memory only — dropped by `session::SessionFile` round-trip (verified by `ctx_menu_telemetry_resets_through_session_round_trip`). Deviations vs. spec draft: arrow-key traversal stays as future work (egui 0.29's focus chain handles Tab/Enter/Escape natively but does not implement arrow-step on `SelectableLabel`s), and telemetry routes through the status panel instead of the CLI `log_*progress` channel because the builder has no stderr surface. |
+| CTX1 sector multi-selection menu | [builder/src/builder/panels/map/context_menu/render.rs](builder/src/builder/panels/map/context_menu/render.rs) `render_multi_selection_menu` + `Multi*` variants of `SectorMenuAction` + [map/dialogs.rs](builder/src/builder/panels/map/dialogs.rs) `show_bulk_rename_dialog`. Phase 3 of §CTX1 wires the §6.3 schema for `SectorMenuTarget::MultiSelection` (raised by `resolve_sector_context` when the right-click lands on a system already in `BuilderState::selection.systems` with `len >= 2`). Items: `FOCUS FIRST` (focuses the first selected id), `BULK RENAME…` (arms `BuilderState::drag.pending_bulk_rename: Option<PendingBulkRename>` — the floating dialog re-uses the `show_rename_dialog` pattern with the same `{n}`/`{id}`/`{name}` token grammar as §S4), `PIN ALL` / `UNPIN ALL` (enabled only when at least one selected system is unpinned / pinned), `✖ DELETE ALL (N)` (inline two-step confirm — the first click flips `SectorContextMenu::bulk_delete_confirm` on the open menu without closing it; the row re-renders as `Confirm DELETE ALL? [Yes] [No]`, only the [Yes] branch removes the systems, with one `RemoveSystems`, and clears `selection.systems` — no global modal, the menu owns the confirmation surface), `ASSIGN PRIMARY FACTION ▸` (real `egui::menu_button` submenu, one row per `state.sector.factions`, disabled with tooltip when no factions exist), `FLIP CONTROL STATE ▸` (real submenu over `Option<SystemState>` palette incl. an explicit `(none)` clear entry), `RESEED WORLDS` (disabled when every selection is pinned), `CLEAR SELECTION`. The bulk dispatch path delegates to the `pub(crate)` `apply_bulk_primary_faction` / `apply_bulk_control_state` / `apply_bulk_reseed` / `apply_bulk_rename` helpers in [builder/src/builder/panels/system/bulk_ops.rs](builder/src/builder/panels/system/bulk_ops.rs) so the §S4 inspector bulk-ops dialog and the right-click menu both feed the same code path. |
+| S3 pinned toggle | [builder/src/builder/panels/system/identity.rs](builder/src/builder/panels/system/identity.rs) + the coral outline on the map. Backed by `BuilderState::pinned_systems` per Q1; honoured by §G5 partial regen, §S5 regen, and §S4 reseed. |
+| S4 bulk ops | [builder/src/builder/panels/system/bulk_ops.rs](builder/src/builder/panels/system/bulk_ops.rs) `show_bulk_ops` — drives `BuilderState::selection.systems` (shift-click + rect-drag from the MAP panel). Operations: rename pattern (`{n}` / `{id}` / `{name}` substitution), reassign primary faction, clear primary factions, flip control state (`SystemState` palette), pin/unpin, reseed worlds (`BuilderState::regenerate_selected`). Each change is one undo step for the whole selection. The two actions for primary factions lock the choice, so that later edits keep it. |
+| S5 generate-one-here | [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::generate_system_here(coord, index, seed_override)` — synthesises a `ProjectInput` from in-memory catalogs, optionally swaps the seed, calls `sectorforge::generate_system_standalone`, and runs the result through the bus as one `BuilderCommand::ReplaceSystems`, which also adds the factions of the catalog that the sector does not list yet. An occupant that is pinned or has a pinned world refuses the op. An existing occupant at `coord` keeps its number, id and `name` (only the star + worlds payload is replaced); on a free hex, a number that is taken gives way to the highest one + 1. `SectorError::NoWorldCandidates` (empty world pool) is unwrapped into a `BuilderError::ParseFailed { file: "data/worlds/worlds.toml", … }` with a workbook-specific message rather than a generic "parse error in generate-system-here", so the user sees the actual problem (missing `[[generation]]` rows). The form is the section "Generate one system here". The new system gets a name that no other one has. |
+| Text fields | [builder/src/builder/panels/text_buf.rs](builder/src/builder/panels/text_buf.rs) — `text_field`, `edit_text`, `edit_optional_text` and `new_entry_field` serve every text of the sector and the data lists. egui keeps no text of its own, so the field keeps what is typed until the cursor leaves it. Then the text is stored, if it says something new, as one undo step. [builder/src/builder/panels/roster.rs](builder/src/builder/panels/roster.rs) builds on them: `id_field` refuses an empty ID and one that is in use, and says so below the field; `list_field` and `csv_field` make a list of the text. |
+| S6 coord validity | [src/model/sector_model/mutation.rs](src/model/sector_model/mutation.rs) `swap_systems` plus [builder/src/builder/panels/map/dialogs.rs](builder/src/builder/panels/map/dialogs.rs) `show_collision_dialog`. Out-of-bounds coords land a `ModalKind::Message` reject; collisions arm `BuilderState::drag.pending_collision`, the modal offers Swap (runs `BuilderCommand::SwapSystems`) or Cancel. The inspector "Apply coord" button shares the same path. |
 
 Tests:
 
 * `swap_systems_exchanges_coords_and_refreshes_distance`, `swap_systems_unknown_id_errors` in [src/model/sector_model/mutation.rs](src/model/sector_model/mutation.rs).
-* `swap_systems_round_trip`, `replace_system_round_trip` in [builder/src/builder/command.rs](builder/src/builder/command.rs).
-* `handle_click_select_focuses_system`, `handle_click_shift_adds_to_selection`, `handle_drag_drop_move_succeeds`, `handle_drag_drop_collision_arms_dialog`, `handle_drag_drop_out_of_bounds_rejected`, `apply_rect_select_picks_systems_in_box`, `map_cache_refresh_populates_subsectors`, `map_cache_stable_across_idempotent_calls`, `secondary_click_on_system_opens_menu`, `secondary_click_on_empty_hex_returns_empty_hex_target`, `secondary_click_dismissed_during_drag`, `secondary_click_dismissed_during_rect_select`, `secondary_click_in_region_paint_needs_ctrl`, `multi_selection_target_when_two_selected`, `context_menu_field_default_none` in [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs).
-* `bulk_rename_applies_pattern`, `bulk_control_state_flips_selection`, `bulk_pin_unpin_round_trip`, `apply_coord_move_rejects_out_of_bounds`, `system_view_renders_when_no_worlds`, `world_click_updates_selected_world_id` in [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs).
+* `swap_systems_round_trip` in [builder/src/builder/command.rs](builder/src/builder/command.rs).
+* `a_system_generated_by_hand_can_be_exported_and_taken_back`, `the_first_system_of_an_empty_sector_brings_its_factions` in [builder/src/builder/state/tests.rs](builder/src/builder/state/tests.rs).
+* `handle_click_select_focuses_system`, `handle_click_shift_adds_to_selection`, `handle_drag_drop_move_succeeds`, `handle_drag_drop_collision_arms_dialog`, `handle_drag_drop_out_of_bounds_rejected`, `apply_rect_select_picks_systems_in_box`, `map_cache_refresh_populates_subsectors`, `map_cache_follows_every_edit_undo_and_redo`, `map_and_subsectors_keep_their_cache_between_edits`, `a_tint_is_kept_until_the_sector_or_the_choice_changes`, `secondary_click_on_system_opens_menu`, `secondary_click_on_empty_hex_returns_empty_hex_target`, `secondary_click_dismissed_during_drag`, `secondary_click_dismissed_during_rect_select`, `secondary_click_in_region_paint_needs_ctrl`, `multi_selection_target_when_two_selected`, `context_menu_field_default_none` in [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs).
+* `bulk_rename_applies_pattern`, `one_undo_takes_back_everything_that_a_click_did`, `bulk_control_state_flips_selection`, `bulk_pin_unpin_round_trip`, `apply_coord_move_rejects_out_of_bounds`, `system_view_renders_when_no_worlds`, `world_click_updates_selected_world_id` in [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs).
 * §CTX1 Phase 6: `pick_world_orbital_returns_{star_at_center, background_at_corner, world_when_on_planet, empty_orbit_on_ring_without_planet}` in [gui-core/src/system_view.rs](gui-core/src/system_view.rs); `set_star_round_trip`, `remove_star_clears_spectral`, `set_star_spectral_round_trip`, `set_star_spectral_errors_when_no_star`, `rename_world_round_trip`, `set_world_orbit_round_trip` in [builder/src/builder/command.rs](builder/src/builder/command.rs); `resolve_star_pick_returns_star_target`, `resolve_world_pick_uses_world_index`, `add_star_then_remove_round_trips_through_bus`, `cycle_spectral_class_wraps_to_first_when_unknown`, `set_world_orbit_dispatches_command_when_changed`, `set_world_orbit_noop_when_unchanged`, `duplicate_world_produces_unique_id`, `add_world_at_orbit_sets_orbit`, `remove_world_drops_world`, `rename_world_open_arms_dialog`, `focus_star_details_arms_scroll_target` in [builder/src/builder/panels/system_map.rs](builder/src/builder/panels/system_map.rs).
 
 ##### Right-click on the map (§CTX1 / §CTX2 — user-facing summary)
@@ -3138,16 +3336,16 @@ Phase 8 of §CTX1. Every common
 follow-up action on the MAP tab and the SYSTEM tab is reachable in-place via a
 right-click menu so the user does not have to swap tabs and scroll a
 collapsing header to reach it. Every mutation routes through the
-`BuilderCommand` bus, so undo / redo and auto-save behave identically to
-clicking the same action from the inspector tabs.
+`BuilderCommand` bus as one undo step, so undo / redo and auto-save behave
+identically to clicking the same action from the inspector tabs.
 
 **MAP tab — right-click on…**
 
 - **a system** → `FOCUS SYSTEM`, `RENAME…`, `DELETE`, `ADD ROUTE FROM HERE…`,
-  `ADD WORLD`, `REGENERATE SYSTEM` (disabled when pinned, tooltip explains),
-  `TOGGLE PIN`, `Open in ▸` submenu (System / World / Routes), `COPY ID`,
-  `COPY COORD`.
-- **a route line** → `FOCUS ROUTE`, `REMOVE ROUTE`, `CYCLE ROUTE TYPE ▸`
+  `ADD WORLD`, `REGENERATE SYSTEM` (disabled when pinned),
+  `TOGGLE PIN` (`UNPIN` when pinned), `Open in` (`SYSTEM` / `WORLD` / `ROUTES`),
+  `COPY ID`, `COPY COORD`.
+- **a route line** → `FOCUS ROUTE`, `✖ REMOVE ROUTE`, `CYCLE ROUTE TYPE ▸`
   submenu (active variant bullet-marked), `CYCLE STABILITY ▸` submenu.
   Same-value cycles short-circuit so undo log stays
   clean.
@@ -3159,11 +3357,11 @@ clicking the same action from the inspector tabs.
   chip in the MAP toolbox + a matching hint above the §G5 rect editor; next
   primary click on any sector hex completes the partial-regen rect),
   `COPY COORD`.
-- **a multi-selection** (right-click on a system already in the selection,
-  or inside the live rect-select box with ≥2 systems) → `FOCUS FIRST`,
+- **a multi-selection** (right-click on one of two or more selected
+  systems) → `FOCUS FIRST`,
   `BULK RENAME…` (re-uses the `{n}` / `{id}` / `{name}` token grammar),
-  `PIN ALL` / `UNPIN ALL` (disabled when nothing-to-flip, tooltip
-  explains), `✕ DELETE ALL (N)` (inline two-step confirm — no global
+  `PIN ALL` / `UNPIN ALL` (disabled when nothing-to-flip),
+  `✖ DELETE ALL (N)` (inline two-step confirm — no global
   modal), `ASSIGN PRIMARY FACTION ▸` submenu, `FLIP CONTROL STATE ▸`
   submenu, `RESEED WORLDS` (disabled when every selection is pinned),
   `CLEAR SELECTION`.
@@ -3171,20 +3369,20 @@ clicking the same action from the inspector tabs.
 **SYSTEM tab — right-click on the embedded in-system map…**
 
 - **the star** → `FOCUS STAR DETAILS` (scrolls the Star section into view),
-  `CYCLE SPECTRAL CLASS` (steps O→B→A→F→G→K→M), `REMOVE STAR`, or
+  `CYCLE SPECTRAL CLASS` (steps O→B→A→F→G→K→M), `✖ REMOVE STAR`, or
   `ADD STAR` (seeded `G2V` so the user has something to cycle from).
 - **a planet** → `FOCUS WORLD`, `RENAME…` (inline dialog), `MOVE ORBIT ▸`
   submenu (active orbit bullet-marked, range covers existing orbits + a
   few extra rings), `DUPLICATE WORLD` (mirrors features / tags / orbit
-  onto a fresh `WorldId`), `✕ REMOVE WORLD`, `Open in WORLD tab`,
+  onto a fresh `WorldId`), `✖ REMOVE WORLD`, `Open in WORLD tab`,
   `COPY ID`.
 - **an empty orbit ring** → `ADD WORLD AT ORBIT N` (lands the new world
   pinned at the clicked orbit).
 - **background** (anywhere inside the in-system disc that is not the star,
   a planet, or an orbit ring) → `ADD WORLD` (lands at `max_orbit + 1`),
   `REGENERATE SYSTEM` (disabled when pinned), `DERIVE ORBITAL ASSETS`
-  (re-runs the same `SetOrbitalAssets` + `SetBlockadeReport` dispatch the
-  ORBITAL tab's "Auto-fill from system" button takes).
+  (the same as "✨  Auto-fill from system" in the section "Orbital assets &
+  blockade").
 
 **Dismiss, viewport clamping, and telemetry.** Click outside the menu,
 press `Escape`, or activate any item to dismiss. The menu's anchor pivot
@@ -3203,17 +3401,13 @@ by `session::SessionFile` round-trip.
 
 **Edge cases worth knowing.**
 
-- `MapTool::RegionPaint` keeps its existing secondary-click paint-erase
-  binding — hold `Ctrl` while right-clicking to open the menu instead.
+- With `MapTool::RegionPaint` the right mouse button erases — hold `Ctrl` while
+  right-clicking to open the menu instead.
 - An open collision dialog, an active drag, or a live rect-select all
   suppress the menu entirely until cleared.
 - Right-clicks on hexes outside the sector bounds do nothing (no menu).
-- Disabled rows surface their reason via `on_hover_text` (e.g. "Unpin
-  first", "Pick a region in the REGIONS tab first.", "Sector has no
-  factions — add one in the FACTIONS tab.", "System has no star — add
-  one first.").
 - Switching tabs while a menu is open dismisses it. The funnel is
-  `BuilderState::set_active_tab` (used by the tab bar and by
+  `BuilderState::set_active_tab` (used by the rail, the palette and
   `focus_entity`), so the menu can never linger off its host tab.
 - An undo or redo that removes the targeted system / route / region
   drops the menu on the next render — `sector_menu_target_is_stale` /
@@ -3230,13 +3424,13 @@ Phase B §8. The WORLD tab in [builder/src/builder/panels/world/mod.rs](builder/
 
 | Piece | Where it lives |
 |---|---|
-| W1 inspector | [builder/src/builder/panels/world/mod.rs](builder/src/builder/panels/world/mod.rs) — collapsing sections for Identity (id / index / source_row_index / name / orbit / pinned), Classification (star_colour / world_type), Environment (atmosphere / temperature / biosphere), Society (population / tech_level / government), Notable features (§W5), Coupling warnings (§W6), Tags + Notes, Faction presence (read-only deep-link to FACTIONS), Claims chip-row (§W7), Control summary (§11 read-only), Overlays summary (§28 / §32), the §SU1/§SU2 surface-region editor ([builder/src/builder/panels/surface_regions.rs](builder/src/builder/panels/surface_regions.rs)), and the §W4 re-roll collapse. |
-| W2 enum pickers | `combo_enum(ui, label, help, salt, target, variants, display)` in [builder/src/builder/panels/world/mod.rs](builder/src/builder/panels/world/mod.rs) takes `E::VARIANTS` and `E::display_name` as explicit arguments (no turbofish, no trait bound) and walks them to build the dropdown. Eliminates drift from the legacy `viewer/src/editor/enums.rs` string arrays — every variant added to the enum appears in the picker automatically. Audit guard: `enum_picker_variants_match_worlds_authoritative_set`. |
-| W3 pinned toggle | Identity section checkbox writes `BuilderState::pinned_worlds`. Honoured by §W4 re-roll (refuses pinned), §G4 `apply_preview` is system-scoped today; future per-world overlap reuses the same set. |
-| W4 re-roll | [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::regenerate_world(&WorldId)` — synthesises a `ProjectInput` from in-memory catalogs, builds the pool via `world_pool::build_pool` + `apply_authored_features`, then calls the new `sectorforge::generation::regenerate_world_payload` helper in [src/gen/generation/mod.rs](src/gen/generation/mod.rs) which picks a candidate and features deterministically from the per-world stage RNG, with `BuilderState::world_reroll_counter` mixed into the discriminator. Pinned worlds refuse. |
-| W5 features picker | `show_features_section` searchable multi-select. Weight previews are computed by `feature_weights_for_world` which sums per-world-type, per-star-colour, and global tiers of the pool's `FeaturePool` — empty when no worlds catalog is loaded. Already-present features are hidden from the add list. |
-| W6 coupling warnings | `coupling_warnings(&WorldDto)` returns inline non-blocking yellow-pill messages for DeathWorld + High-Tech, DeadWorld with population, TombWorld + Thriving biosphere, Asteroid + dense population, Warp-Lost world + High tech, ForgeWorld + low tech, FeralWorld + High/Archaeotech tech, Uninhabited + non-None government, Airless + Thriving biosphere, Toxic + Thriving biosphere. Surface only when at least one fires. |
-| W7 claims chip-row | `show_claims_section` renders one chip per `FactionClaim`, colour-coded by `ClaimType` (legal / mandate / treaty / religious / dynastic / commercial / military / ancient / hunting / covert / rebellion), with click-to-jump to the FACTIONS tab and × to remove. Add-claim row below picks faction + claim_type + strength (0..=100). |
+| W1 inspector | [builder/src/builder/panels/world/mod.rs](builder/src/builder/panels/world/mod.rs) — collapsing sections for Identity (id / index / source_row_index / name / orbit / pinned), Classification (star_colour / world_type), Environment (atmosphere / temperature / biosphere), Society (population / tech_level / government), Notable features (§W5), Coupling warnings (§W6), Tags + Notes, Faction presence (add and remove rows, links to FACTIONS), Claims chip-row (§W7), Control summary (§11 read-only), Overlays summary (§28 / §32), conflict (§CF1), the §SU1/§SU2 surface-region editor ([builder/src/builder/panels/surface_regions.rs](builder/src/builder/panels/surface_regions.rs)), intel (§I2), the chronicle of the world, and the §W4 re-roll collapse. |
+| W2 enum pickers | `combo_enum(ui, label, help, salt, target, variants, display)` in [builder/src/builder/panels/world/mod.rs](builder/src/builder/panels/world/mod.rs) takes `E::VARIANTS` and `E::display_name` as explicit arguments (no turbofish, no trait bound) and walks them to build the dropdown, so every variant added to the enum appears in the picker. Audit guard: `enum_picker_variants_match_worlds_authoritative_set`. |
+| W3 pinned toggle | Identity section checkbox writes `BuilderState::pinned_worlds`. Honoured by §W4 re-roll (refuses pinned). In §G4 `apply_preview`, §G5 and §S5 a pinned world keeps its whole system. |
+| W4 re-roll | [builder/src/builder/state/generation_ops.rs](builder/src/builder/state/generation_ops.rs) `BuilderState::regenerate_world(&WorldId)` — synthesises a `ProjectInput` from in-memory catalogs, builds the pool via `world_pool::build_pool` + `apply_authored_features`, then calls the `sectorforge::generation::regenerate_world_payload` helper in [src/gen/generation/mod.rs](src/gen/generation/mod.rs) which picks a candidate and features deterministically from the per-world stage RNG, with `BuilderState::generation.world_reroll_counter` mixed into the discriminator. Pinned worlds refuse. |
+| W5 features picker | [builder/src/builder/panels/world/features.rs](builder/src/builder/panels/world/features.rs) `show_features_section` — searchable multi-select. Weight previews are computed by `feature_weights_for_world` which sums per-world-type, per-star-colour, and global tiers of the pool's `FeaturePool` — empty when no worlds catalog is loaded. Already-present features are hidden from the add list. |
+| W6 coupling warnings | `coupling_warnings(&WorldDto)` in the same file returns inline non-blocking yellow-pill messages for DeathWorld + High-Tech, DeadWorld with population, TombWorld + Thriving biosphere, Asteroid + dense population, Warp-Lost world + High tech, ForgeWorld + low tech, FeralWorld + High/Archaeotech tech, Uninhabited + non-None government, Airless + Thriving or xenos biosphere, Toxic + Thriving biosphere. Surface only when at least one fires. |
+| W7 claims chip-row | [builder/src/builder/panels/world/claims.rs](builder/src/builder/panels/world/claims.rs) `show_claims_section` renders one chip per `FactionClaim`, colour-coded by `ClaimType` (legal / mandate / treaty / religious / dynastic / commercial / military / ancient / hunting / covert / rebellion), with click-to-jump to the FACTIONS tab and × to remove. Add-claim row below picks faction + claim_type + strength (0..=100). |
 
 Tests:
 
@@ -3244,47 +3438,50 @@ Tests:
 
 #### R1–R7 route panel (DONE)
 
-Phase B §9. The ROUTES tab in [builder/src/builder/panels/routes.rs](builder/src/builder/panels/routes.rs) is the per-route editor: route picker, full `GeneratedRoute` inspector, bulk operations, route-rules table editor, explicit hidden-route builder, and ensure-connected bridge connector. The MAP tab's ADD ROUTE tool in [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) supports click-click and drag endpoint creation.
+Phase B §9. The ROUTES tab in [builder/src/builder/panels/routes.rs](builder/src/builder/panels/routes.rs) is the per-route editor: route picker, full `GeneratedRoute` inspector, bulk operations, route-rules table editor, explicit hidden-route builder, and ensure-connected bridge connector. The MAP tab's ADD ROUTE tool in [builder/src/builder/panels/map/interactions.rs](builder/src/builder/panels/map/interactions.rs) supports click-click and drag endpoint creation.
 
 | Piece | Where it lives |
 |---|---|
-| R1 inspector | [builder/src/builder/panels/routes.rs](builder/src/builder/panels/routes.rs) — edits id, from/to endpoints, `RouteType`, `RouteStability`, distance, tags, and per-faction `RouteControl` rows. Endpoint changes canonicalize id + distance and re-derive controls. |
-| R2 add-route tool | [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) — `MapTool::AddRoute` stores `BuilderState::pending_route_start`, draws the pending line, then runs `BuilderCommand::AddRoute`; default type is `ChartedPassage`, default stability is `Stable`. |
+| R1 inspector | [builder/src/builder/panels/routes.rs](builder/src/builder/panels/routes.rs) — edits id, from/to endpoints, `RouteType`, `RouteStability`, distance, tags, and per-faction `RouteControl` rows. An id that is empty or in use is refused next to its field. "From" and "To" offer only systems that give a new route. Endpoint changes canonicalize id + distance and re-derive controls; a hidden lane keeps the ending of its id, such as `-smuggling`. |
+| R2 add-route tool | [builder/src/builder/panels/map/interactions.rs](builder/src/builder/panels/map/interactions.rs) — `MapTool::AddRoute` stores `BuilderState::drag.pending_route_start`, draws the pending line, then `add_route_between` runs `BuilderCommand::AddRoute`, which refuses a second route between the same two systems; default type is `ChartedPassage`, default stability is `Stable`. |
 | R3 manual distance | The inspector shows computed `hex_distance`, allows manual override, and warns that `ROUTE_DISTANCE_MISMATCH` will fire until the value equals auto distance. |
 | R4 bulk ops | Predicate filters: route type, stability, tag substring, and region-crossing hex-line. Actions set matching type or stability. |
 | R5 route rules | `RouteRules` rows edit `notable_feature`, `world_type`, `government`, `route_type`, and multiplier. Edits mark `data/routes/route_rules.toml` dirty and schedule `PreviewState` so route weights recompute live. Core model change: [src/gen/routes.rs](src/gen/routes.rs) `RouteCondition.route_type`; [src/gen/generation/mod.rs](src/gen/generation/mod.rs) applies government + route-type modifiers. |
 | R6 hidden routes | [src/gen/hidden_routes.rs](src/gen/hidden_routes.rs) `HiddenRoutesConfig` plus `configured_hidden_routes` build explicit Webway / BlackShip / SmugglingLane edges from selected endpoints, K-nearest count, and Blackout-region exclusion. |
-| R7 ensure connected | [builder/src/builder/panels/routes.rs](builder/src/builder/panels/routes.rs) `ensure_connected_routes` adds shortest `bridge` routes until the route graph has one component. The toggle re-runs after route edits/removals; "Run connector now" is also exposed. |
+| R7 ensure connected | `ensure_connected_routes` in [src/gen/routes.rs](src/gen/routes.rs) adds shortest `bridge` routes until the route graph has one component. The "Auto-connect after every edit" checkbox re-runs it after route edits and removals, and "▶  Connect now" runs it once. A deleted route and its bridge are one undo step. |
 
 Tests:
 
-* `ensure_connected_adds_bridge_between_components`, `route_region_predicate_uses_hex_line` in [builder/src/builder/panels/routes.rs](builder/src/builder/panels/routes.rs).
+* `ensure_connected_adds_bridge_between_components` in [src/gen/routes.rs](src/gen/routes.rs).
+* `a_deleted_route_and_its_bridge_are_one_undo_step`, `route_region_predicate_uses_hex_line` in [builder/src/builder/panels/routes.rs](builder/src/builder/panels/routes.rs).
 * `replace_routes_round_trip` in [builder/src/builder/command.rs](builder/src/builder/command.rs).
 * `configured_hidden_routes_use_explicit_endpoints_and_k`, `configured_hidden_routes_exclude_blackout_endpoints` in [src/gen/hidden_routes.rs](src/gen/hidden_routes.rs).
 
 #### C1–C8 + CL1–CL4 control panel (DONE)
 
-Phase B §12 + Phase C §11. The CONTROL tab in [builder/src/builder/panels/control/mod.rs](builder/src/builder/panels/control/mod.rs) now hosts the full §C1..§C8 presence / dominance / control-state surface alongside the §CL3/§CL4 claims editors. The §CL1/§CL2 per-world claims list (`show_world_list` / `show_world_row` / `show_add_claim_row`) + the shared `filter_bar` helper were carved into [builder/src/builder/panels/control/claims.rs](builder/src/builder/panels/control/claims.rs) (§E10).
+Phase B §12 + Phase C §11. The CONTROL tab in [builder/src/builder/panels/control/mod.rs](builder/src/builder/panels/control/mod.rs) hosts the full §C1..§C8 presence / dominance / control-state surface alongside the §CL3/§CL4 claims editors. The §CL1/§CL2 per-world claims list (`show_world_list` / `show_world_row` / `show_add_claim_row`) + the shared `filter_bar` helper are in [builder/src/builder/panels/control/claims.rs](builder/src/builder/panels/control/claims.rs) (§E10).
 
 | Piece | Where it lives |
 |---|---|
-| C1 presence editor | `show_world_presence_editor` reads `BuilderState::selected_world_id` and renders one `egui::Frame::group` per `WorldFactionPresence` with an influence-tier ComboBox (Dominant / Significant / Minor / Hidden), `intel_confidence` DragValue 0..=100, and a 10-row dimension grid (admin / military / orbital / economic / industrial / ideological / covert / logistics / legitimacy / visibility) of `egui::Slider` 0..=100 with `SliderClamping::Always`. Edits are diffed via the local `presence_changed` helper so validation only re-arms on real moves. |
-| C2 add/remove presence | `show_add_presence_row` filters the sector roster against the world's existing presence rows so a faction cannot be double-added. `+ presence` pushes a fresh row with default dimensions, the chosen tier, `intel_confidence = 100`, and `relationship_to_government = "neutral"`. `× remove` on each §C1 row pops the entry and clears any `BuilderState::dominance_locked` marker scoped to that pair. |
-| C3 dominance + manual lock | Per-row ComboBox over the six `DominanceState` variants. Side-table `BuilderState::dominance_locked: BTreeSet<(WorldId, FactionId)>` records the manual decision; unlocked rows are continuously refreshed from `DominanceState::from_score(local_control_score)`. Picking a state auto-arms the lock; the "manual lock" checkbox releases it. The per-system summary line also echoes `derive_world_control` for the selected world. |
-| C4 system control_state | `show_system_control_editor` ComboBox over every `SystemState` variant (Pacified / Fragmented / Blockaded / Warzone / Infiltrated / Quarantined / Uncharted) plus a `(none)` entry that clears the override. Writes through `state.sector.systems[i].control.state` and arms validation. |
-| C5 primary_factions list | Same panel section. Top-3 entries are recomputed every frame from `sectorforge::control::derive_system_control(...).top_factions`. A "manual override" toggle records the system id in `BuilderState::primary_factions_locked` so subsequent renders leave the list alone; "Recompute" restores the auto-derived top-3 and clears the lock. |
-| C6 PowerProfile preview | `show_power_profile_preview` calls `sectorforge::control::aggregate_faction_power` and renders a 10-column egui Grid (admin / mil / naval / econ / ind / ideo / covert / logi / legit / total). Values are colour-coded by magnitude via `power_color`. "Apply to sector rollups" forwards the aggregate through `control::apply_faction_power` so the `GeneratedFaction.power` field used by exports stays in sync. |
-| C7 power-projection overlay | Overlay toggle backed by `BuilderState::control_overlay: ControlOverlay`. Modes: OFF, POWER PROJECTION (runs `sectorforge::power_projection::project_sector`, normalises per-system reach against the sector max), INFLUENCE FIELD (samples `sectorforge::influence_field::build` at each system coord), and 10 PresenceDimensions modes (Administrative, Military, Orbital, Naval, Mercantile, Industrial, Logistical, Informational, Religious, Sympathetic). Each emits `HashMap<SystemId, HeatCell>` keyed by system id (colour from `faction_style_by_id`); the MAP panel forwards through `SectorView::heatmap`. |
+| C1 presence editor | `show_world_presence_editor` reads `BuilderState::selection.world_id` and renders one `egui::Frame::group` per `WorldFactionPresence` with an influence-tier ComboBox (Dominant / Significant / Minor / Hidden), `intel_confidence` DragValue 0..=100, and a 10-row dimension grid (admin / military / orbital / economic / industrial / ideological / covert / logistics / legitimacy / visibility) of `egui::Slider` 0..=100 with `SliderClamping::Edits`. Edits are diffed via the local `presence_changed` helper so validation only re-arms on real moves. |
+| C2 add/remove presence | `show_add_presence_row` filters the sector roster against the world's existing presence rows so a faction cannot be double-added. "➕ Add presence" pushes a fresh row with default dimensions, the chosen tier, `intel_confidence = 100`, and `relationship_to_government = "neutral"`. "🗑 Remove" on each §C1 row pops the entry and clears any `BuilderState::dominance_locked` marker scoped to that pair. |
+| C3 dominance + manual lock | Per-row ComboBox over the six `DominanceState` variants. Side-table `BuilderState::dominance_locked: BTreeSet<(WorldId, FactionId, Option<FactionId>)>` (the last part is the sub-faction) records the manual decision; an unlocked row takes `DominanceState::from_score(local_control_score)` when one of its dimensions changes. Picking a state auto-arms the lock; the "Lock" checkbox releases it. The per-system summary line also echoes `derive_world_control` for the selected world. |
+| C4 system control_state | `show_system_control_editor` ComboBox over every `SystemState` variant (Pacified / Fragmented / Blockaded / Warzone / Infiltrated / Quarantined / Uncharted) plus a `(none)` entry. A state that is set by hand stays when the worlds of the system change; `(none)` empties the field, and the next change of the control of the worlds fills it again. Writes through `BuilderState::edit_system`. |
+| C5 primary_factions list | Same panel section. `edit_world` takes the top 3 of `sectorforge::control::derive_system_control(...).top_factions` again when an edit changes them, in the same undo step. The "Override" checkbox records the system id in `BuilderState::primary_factions_locked` so edits leave the list alone; "↺ Re-derive" restores the auto-derived top-3 and clears the lock. The two actions for a selection (§S4) set it too. |
+| C6 PowerProfile preview | `show_power_profile_preview` calls `sectorforge::control::aggregate_faction_power` and renders a 10-column egui Grid (admin / mil / naval / econ / ind / ideo / covert / logi / legit / total). Values are colour-coded by magnitude via `power_color`. "↺ Apply to faction totals" runs `BuilderCommand::ApplyFactionPower`, which writes the aggregate to the `GeneratedFaction.power` field that the exports use. |
+| C7 power-projection overlay | Overlay toggle backed by `BuilderState::map_view.control_overlay: ControlOverlay`. Modes: OFF, POWER PROJECTION (runs `sectorforge::power_projection::project_sector`, normalises per-system reach against the sector max), INFLUENCE FIELD (samples `sectorforge::influence_field::build` at each system coord), and 10 PresenceDimensions modes (Administrative, Military, Orbital, Naval, Mercantile, Industrial, Logistical, Informational, Religious, Sympathetic). Each emits `HashMap<SystemId, HeatCell>` keyed by system id (colour from `faction_style_by_id`); the MAP panel forwards through `SectorView::heatmap`. |
 | C8 influence-field overlay | INFLUENCE FIELD and the 10 dimension overlays clear when the toggle is set back to OFF; the MAP panel only pays the derivation when an overlay is on. Dimension overlays aggregate the matching `PresenceDimensions` axis across every world in each system, pick the top faction, and normalise against the sector-wide max. NAVAL is the `0.5*(military + orbital)` composite — used when surface garrisons reinforce orbital denial. |
-| CL1 chip-row | `show_world_row` renders one chip per `FactionClaim`, colour-coded by `ClaimType` (legal / mandate / treaty / religious / dynastic / commercial / military / ancient / hunting / covert / rebellion), with `×` to remove and `→ WORLD` to deep-link the inspector. The same chip-row is also rendered on the WORLD tab (§W7). |
-| CL2 add-claim picker | `show_add_claim_row` — faction `ComboBox` + `ClaimType` `ComboBox` + `DragValue<u8>` strength (0..=100). Append-only — duplicate (faction, kind) pairs are permitted, mirroring the spec "multiple claims per faction allowed". |
-| CL3 Contested flag | `contested_worlds` aggregates `BTreeSet<FactionId>` per world; the `§CL3 — Contested (n)` collapsing header lists every contested world with a deep-link, and the per-world row paints a `CONTESTED` badge when `distinct.len() > 1`. The world list also exposes a `contested only` checkbox. |
-| CL4 bulk convert | `show_bulk_convert` — faction Y + claim X + target Z dropdowns with a live `matches: N` counter. `apply_bulk_convert` walks every world in the sector and rewrites `claim_type` in place; the apply button is disabled when X = Z or the count is zero. |
+| CL1 chip-row | `show_world_row` renders one chip per `FactionClaim`, colour-coded by `ClaimType` (legal / mandate / treaty / religious / dynastic / commercial / military / ancient / hunting / covert / rebellion), with `×` to remove; "🌐 Open world" goes to the inspector. The same chip-row is also rendered on the WORLD tab (§W7). |
+| CL2 add-claim picker | `show_add_claim_row` — faction `ComboBox` + `ClaimType` `ComboBox` + `DragValue<u8>` strength (0..=100). Append-only — duplicate (faction, kind) pairs are permitted. |
+| CL3 Contested flag | `contested_worlds` aggregates `BTreeSet<FactionId>` per world; the "Contested worlds (n)" section lists every contested world with a deep-link, and the per-world row paints a `CONTESTED` badge when `distinct.len() > 1`. The world list also has a "Contested only" checkbox. |
+| CL4 bulk convert | `show_bulk_convert` — dropdowns for the faction, "From" and "Into" with a live count of the matching claims. `apply_bulk_convert` rewrites `claim_type` on every world in one undo step; the button is disabled when both kinds are the same or the count is zero. |
 
 Tests live in [builder/src/builder/panels/control/mod.rs](builder/src/builder/panels/control/mod.rs):
 
 * `cl3_contested_when_distinct_claimants_gt_1`, `cl4_bulk_match_count_predicate` cover the claims surface.
 * `build_overlay_returns_none_for_off`, `build_overlay_power_projection_keys_systems_with_power`, `build_overlay_influence_field_handles_empty_sector` cover the §C7 / §C8 overlay helpers.
+
+`the_dominance_that_the_user_picks_stays` in [smoke_test.rs](builder/src/builder/smoke_test.rs), `control_follows_the_worlds_unless_it_was_set_by_hand` and `a_system_follows_its_worlds_unless_it_was_set_by_hand` in [state/tests.rs](builder/src/builder/state/tests.rs) cover §C3, §C4 and §C5.
 
 #### F1–F7 factions panel (DONE)
 
@@ -3292,12 +3489,12 @@ Phase B §10. The FACTIONS tab in [builder/src/builder/panels/factions.rs](build
 
 | Piece | Where it lives |
 |---|---|
-| F1 identity inspector | [builder/src/builder/panels/factions.rs](builder/src/builder/panels/factions.rs) — `id`, `name`, `kind`, `default_disposition`, and `weight` editors. `kind` / `default_disposition` use the shared single-input `editable_combo`: a combo whose popup lists the bundled-roster vocabulary (`KNOWN_KINDS` / `KNOWN_DISPOSITIONS`) plus **one** in-popup "custom…" row for non-preset values. There is no longer a loose text box beside the combo, so a property can be changed from exactly one place — a stray click can't silently retype `kind` and (via `top_faction_id()` / `subfaction_id()` falling back to `kind`) conjure a phantom top-faction group in the roster. Custom values are still reachable, but only after opening the popup. Preferred-* fields use searchable pickers driven by `WorldType::VARIANTS`, `Government::VARIANTS`, and `NotableFeature::VARIANTS`. |
-| F2 style override | New optional fields on `FactionDef` (`style_fill`, `style_accent`, `style_glyph`, `style_border`) plus `faction_style::faction_style_rgb_with_overrides` in [src/gen/faction_style.rs](src/gen/faction_style.rs). Each override has a single input: `style_fill` / `style_accent` use `color_override` (swatch picker only — the hex is shown read-only, writes gated on `resp.changed()` so viewing a row no longer materialises an override or breaks §F4), `style_glyph` a one-char text cell, `style_border` a combo. `style_border` is persisted as a typed `Option<FactionBorder>` (not free text): it serializes to the same lowercase spelling (`clean`/`jagged`/`dotted`/`thin`) so `sector.json` bytes are unchanged, and an unrecognised on-disk spelling loads as `FactionBorder::Unknown` (rendered like `thin`) rather than failing the catalog. A live preview tile sits above the grid. |
-| F3 hierarchy editor | Optional `faction`/`faction_name`/`subfaction`/`subfaction_name` fields are surfaced in the inspector so a force can move between top-faction and subfaction buckets without re-keying `kind`. The roster's `CollapsingHeader` tree mirrors the resolved hierarchy. |
-| F4 recompute style | "§F4 Recompute style from kind" clears all four `style_*` overrides on the current row, reverting to `faction_style_rgb`'s kind-keyed palette. |
-| F5 presence deep-link | Inspector reports current `sector.factions[i].system_presence` / `world_presence` counts and links to the CONTROL tab with the row pre-selected. The §C1..§C8 presence/dominance/control-state editor now lives there (see the §C1–§C8 + §CL1–§CL4 control panel section above). |
-| F6 save factions.toml | "Save factions.toml" calls `project_io::save_project`. When `config.inputs.factions` is unset the panel points it at the default `data/factions/factions.toml` rel path so the catalog actually persists. |
+| F1 identity inspector | [builder/src/builder/panels/factions.rs](builder/src/builder/panels/factions.rs) — `id`, `name`, `kind`, `default_disposition`, and `weight` editors. `kind` / `default_disposition` use the shared single-input `editable_combo`: a combo whose popup lists the bundled-roster vocabulary (`KNOWN_KINDS` / `KNOWN_DISPOSITIONS`) plus **one** in-popup "custom…" row for non-preset values. There is no text box beside the combo, so a property can be changed from exactly one place — a stray click can't silently retype `kind` and (via `top_faction_id()` / `subfaction_id()` falling back to `kind`) conjure a phantom top-faction group in the roster. Preferred-* fields use searchable pickers driven by `WorldType::VARIANTS`, `Government::VARIANTS`, and `NotableFeature::VARIANTS`. |
+| F2 style override | Optional fields on `FactionDef` (`style_fill`, `style_accent`, `style_glyph`, `style_border`) plus `faction_style::faction_style_rgb_with_overrides` in [src/gen/faction_style.rs](src/gen/faction_style.rs). Each override has a single input: `style_fill` / `style_accent` use `color_override` (swatch picker only — the hex is shown read-only, and only a colour that differs is written, so viewing a row makes no override), `style_glyph` a one-char text cell, `style_border` a combo. `style_border` is persisted as a typed `Option<FactionBorder>` (not free text): it serializes to the same lowercase spelling (`clean`/`jagged`/`dotted`/`thin`) so `sector.json` bytes are unchanged, and an unrecognised on-disk spelling loads as `FactionBorder::Unknown` (rendered like `thin`) rather than failing the catalog. A live preview tile sits above the grid. |
+| F3 hierarchy editor | Optional `faction`/`faction_name`/`subfaction`/`subfaction_name` fields are surfaced in the inspector so a force can move between top-faction and subfaction buckets without re-keying `kind`. The roster's tree mirrors the resolved hierarchy. |
+| F4 recompute style | "↺  Reset to Type default" clears all four `style_*` overrides on the current row, reverting to `faction_style_rgb`'s kind-keyed palette. |
+| F5 presence deep-link | Inspector reports current `sector.factions[i].system_presence` / `world_presence` counts and links to the CONTROL tab with the row pre-selected. The lists behind the counts, also those of sub-factions and forces, follow every edit of the worlds and its undo (`update_presence` in [command.rs](builder/src/builder/command.rs); test `faction_lists_follow_every_change_of_the_worlds`). The §C1..§C8 presence/dominance/control-state editor is there (see the §C1–§C8 + §CL1–§CL4 control panel section above). |
+| F6 save factions.toml | "💾  Save" calls `project_io::save_project`. When `config.inputs.factions` is unset the panel points it at the default `data/factions/factions.toml` rel path so the catalog actually persists. |
 | F7 legend visibility | `FactionDef.legend_visible` is a tri-state (`None` = auto via `importance::compute_display_buckets`, `Some(true)` = force visible, `Some(false)` = force hidden). The roster dims rows currently forced hidden. |
 
 Tests:
@@ -3307,17 +3504,17 @@ Tests:
 
 #### REG1–REG7 regions panel (DONE)
 
-Phase C §14. The REGIONS tab in [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) edits the live `GeneratedSector::regions` overlay, the in-memory mirror of `data/routes/regions.toml`, and routes the MAP-tab `REGION PAINT` brush. Overlay mutations bypass the command bus per §D3 — direct mutators on `GeneratedSector` (`add_region`/`remove_region`/`add_region_hex`/`remove_region_hex`) flush invariants and arm validation through new helpers on [builder/src/builder/state/regions_ops.rs](builder/src/builder/state/regions_ops.rs) (`add_region`, `remove_region`, `paint_region_hex`, `erase_region_hex`, `update_region`, `next_region_id`).
+Phase C §14. The REGIONS tab in [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) edits the live `GeneratedSector::regions` overlay, the in-memory mirror of `data/routes/regions.toml`, and routes the MAP-tab `REGION PAINT` brush. Overlay edits go through the command bus as `AddRegion` / `RemoveRegion` / `EditRegion`, sent by the helpers in [builder/src/builder/state/regions_ops.rs](builder/src/builder/state/regions_ops.rs) (`add_region`, `remove_region`, `update_region`). Only the live preview of a brush stroke (`paint_region_hex`, `erase_region_hex`) writes the sector directly; `commit_region_stroke` then commits the whole stroke as one `EditRegion`.
 
 | Piece | Where it lives |
 |---|---|
-| REG1 region table | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_region_inspector` — id (RO), name (text edit), kind (ComboBox over `RegionConditionKind::ALL`), centre `q`/`r` DragValues clamped to sector bounds, first-20 hex inline summary, `clear hexes` / `paint mode →` / `× remove` row. Picker dropdown adds `+ new region` which calls `BuilderState::add_region` with a centre defaulted to the sector midpoint. |
-| REG2 paint tool | [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) `paint_region_at` — `MapTool::RegionPaint` dispatches primary-click and primary-drag → `BuilderState::paint_region_hex(selected_region_id, hex)`, secondary-click and secondary-drag → `BuilderState::erase_region_hex`. Without a selected region the panel pops a "pick a region" modal. The REGIONS panel `show_paint_hint` exposes a one-click "MAP tool: REGION PAINT" toggle that flips both `map_tool` and `active_tab`. |
-| REG3 grow seeded region | [src/gen/regions.rs](src/gen/regions.rs) `seed_region(seed, discriminator, centre, target_size, width, height, existing)` is a public wrapper around the deterministic blob-growth that previously lived behind the `regions` stage. The REGIONS panel `show_grow_seeded` runs it against the current `BuilderState::region_grow_{q,r,size,kind}` form state — replacing the hex list of the selected region when one is active, otherwise spawning a new region via `add_region`. |
-| REG4 live route effects | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_route_effects` — recomputes `regions::dominant_route_condition` for every route every frame, surfacing `affected / →perilous / ↓degrade / ↑upgrade` counts. The "Apply effects to routes" button runs `regions::apply_route_effects` in place so the live sector picks up the `region:warp_storm` / `region:turbulence` / `region:calm_corridor` tags and the post-effect invariant pass. |
-| REG5 regions.toml editor | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_regions_config_editor` — edits `DataCatalogs::regions` (`enabled`, `count`, `mean_size`, `apply_to_routes`, and a `conditions: Vec<ConditionEntry>` editor with per-row kind ComboBox + weight DragValue + label entry + `×`). Edits mark `config.inputs.regions` dirty; "Save regions.toml" calls `project_io::save_project`. Missing catalogs get a one-click "create defaults" that also fills `config.inputs.regions` with `data/routes/regions.toml`. |
-| REG6 invariants surface | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_invariants` — filters `invariant_report` to `REGION_HEX_OUT_OF_BOUNDS`, `REGION_HEX_OVERLAP`, `REGION_ISOLATES_SECTOR` from [src/validate/invariants.rs](src/validate/invariants.rs) and renders each as a red pill. Every region helper on `BuilderState` re-runs `invariants::check_sector` so an overlapping paint stroke flips the chip on the very next frame. |
-| REG7 glyph preview | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_glyph_preview` paints a `width × height` ASCII grid using `RegionConditionKind::glyph` (`~` storm, `^` turbulence, `=` calm, `#` blackout, `*` anomaly, `%` necropolis, `+` beacon, `?` bleed) with `@` for system coords and `.` for empty hexes. The Markdown sector map per §14 uses a parallel `region_glyph()` mapping in [src/export/render.rs](src/export/render.rs) that shares the realspace glyphs (`~ ^ = # *`) but diverges for the rarer conditions. |
+| REG1 region table | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_region_inspector` — id (RO), name (text edit), kind (ComboBox over `RegionConditionKind::ALL`), centre `q`/`r` DragValues clamped to sector bounds, first-20 hex inline summary, and the buttons "🗑  Clear hexes", "✏  Paint on map  →" and "🗑  Delete region". The list on the left has "➕  New region", which calls `BuilderState::add_region` with a centre defaulted to the sector midpoint. |
+| REG2 paint tool | [builder/src/builder/panels/map/interactions.rs](builder/src/builder/panels/map/interactions.rs) `paint_region_at` — `MapTool::RegionPaint` dispatches primary-click and primary-drag → `BuilderState::paint_region_hex(region_id, hex)`, secondary-click and secondary-drag → `BuilderState::erase_region_hex`. Without a selected region a window asks to pick one. In the REGIONS panel `show_paint_hint` has "✏  Region brush", which sets `map_view.tool` and opens the MAP tab. |
+| REG3 grow seeded region | [src/gen/regions.rs](src/gen/regions.rs) `seed_region(seed, discriminator, centre, target_size, width, height, existing)` is a public wrapper around the deterministic blob-growth of the `regions` stage. The REGIONS panel `show_grow_seeded` runs it against the current `BuilderState::region_grow.{q,r,size,kind}` form state — replacing the hex list of the selected region when one is active, otherwise spawning a new region via `add_region`. |
+| REG4 live route effects | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_route_effects` — recomputes `regions::dominant_route_condition` for every route every frame, surfacing `affected / → perilous / ↓ worse / ↑ better` counts. "⚡  Apply effects to routes" runs `regions::apply_route_effects` on a copy of the routes and commits it as one `ReplaceRoutes`, so the sector picks up the tags (`region:warp_storm` and so on) in one undo step. |
+| REG5 regions.toml editor | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_regions_config_editor` — edits `DataCatalogs::regions` (`enabled`, `count`, `mean_size`, `apply_to_routes`, and a `conditions: Vec<ConditionEntry>` editor with per-row kind ComboBox + weight DragValue + label entry + `×`). Edits mark `config.inputs.regions` dirty; "💾  Save settings" calls `project_io::save_project`. Missing catalogs get a one-click "➕  Create defaults" that also fills `config.inputs.regions` with `data/routes/regions.toml`. |
+| REG6 invariants surface | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_invariants` — filters `invariant_report` to `REGION_HEX_OUT_OF_BOUNDS`, `REGION_HEX_OVERLAP`, `REGION_ISOLATES_SECTOR` from [src/validate/invariants.rs](src/validate/invariants.rs) and renders each as a red pill. `paint_region_hex` and `erase_region_hex` re-run `invariants::check_sector`, so an overlapping paint stroke flips the chip on the very next frame. |
+| REG7 glyph preview | [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs) `show_glyph_preview` paints a `width × height` ASCII grid using `RegionConditionKind::glyph` (`~` storm, `^` turbulence, `=` calm, `#` blackout, `*` anomaly, `%` necropolis, `+` beacon, `?` bleed) with `@` for system coords and `.` for empty hexes. The Markdown sector map has the same signs. |
 
 Tests live in [builder/src/builder/panels/regions.rs](builder/src/builder/panels/regions.rs):
 
@@ -3325,15 +3522,15 @@ Tests live in [builder/src/builder/panels/regions.rs](builder/src/builder/panels
 
 #### SUB1–SUB5 subsectors panel (DONE)
 
-Phase C §13. The SUBSECTORS tab in [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) edits the live clustering derived from `sectorforge::subsectors::build_subsectors`. The library result is derivation-only — the panel layers four `BuilderState` side-tables on top so manual edits survive a reclustering pass without mutating `GeneratedSector`. `apply_subsector_overrides` (exposed by the panel and called by [builder/src/builder/panels/map/mod.rs::refresh_map_cache](builder/src/builder/panels/map/mod.rs)) re-runs after every cluster rebuild so the MAP-tab renderer sees the same overridden roster as the panel.
+Phase C §13. The SUBSECTORS tab in [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) edits the live clustering derived from `sectorforge::subsectors::build_subsectors`. The library result is derivation-only — the panel layers four `BuilderState` side-tables on top so manual edits survive a reclustering pass without mutating `GeneratedSector`. They last until the builder closes; Save does not store them. `apply_subsector_overrides` (exposed by the panel and called by `refresh_map_cache` in [map/cache.rs](builder/src/builder/panels/map/cache.rs)) re-runs after every cluster rebuild, and the MAP tab and the panel read the same cache, so both show the same overridden roster.
 
 | Piece | Where it lives |
 |---|---|
-| SUB1 cluster list | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_cluster_list` — striped two-line selectable-plate rows (summary line of label / name / system count over a dim override-flags subline: `edited` / `custom capital` / `custom colour`). Selectable rows write `BuilderState::selected_subsector_id`, which is now forwarded to `SectorView::selected_subsector` from [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) so the MAP tab tints the chosen cluster grey. |
-| SUB2 recluster | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_recluster_bar` — DragValue + "Apply target & refresh" / "Reset target" buttons mutate `BuilderState::subsector_target_systems`. The value feeds `sector_view_digest` in [builder/src/builder/panels/map/mod.rs](builder/src/builder/panels/map/mod.rs) so the [`MapViewCache`](builder/src/builder/state/types.rs) rebuilds on the next refresh through `build_subsectors` with the new target. "× clear all overrides" drops all four side-tables in one click. |
-| SUB3 manual reassign | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_manual_reassign` — per-system "Move to..." ComboBox writes `BuilderState::subsector_system_overrides` (`SystemId` → destination subsector id). Both source and destination subsectors land in `subsector_manual` so SUB2 reclustering does not silently undo the move. The overrides are reapplied by `apply_subsector_overrides` after every fresh k-means pass, so manual splits ride through any target change. A per-row `clear` button drops the override and rejoins the algorithmic cluster. |
+| SUB1 cluster list | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_cluster_list` — striped two-line selectable-plate rows (summary line of label / name / system count over a dim override-flags subline: `edited` / `custom capital` / `custom colour`). Selectable rows write `BuilderState::selection.subsector_id`, which is forwarded to `SectorView::selected_subsector` from [builder/src/builder/panels/map/interactions.rs](builder/src/builder/panels/map/interactions.rs) so the MAP tab tints the chosen cluster grey. Each row begins with a dot in the colour of the subsector, its own or the default one. |
+| SUB2 recluster | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_recluster_bar` — "Target systems per group" and the "↺  Recluster" / "↺  Reset target" buttons mutate `BuilderState::subsector_target_systems` and drop the [`MapViewCache`](builder/src/builder/state/types.rs), so the next picture groups the systems again through `build_subsectors` with the new target. "🗑  Clear all overrides" drops all four side-tables after a question. Undo does not reach any of this; "↺  Recluster" and "🗑  Clear all overrides" take an `auto:` snapshot first, and reverting to it brings the overrides back. |
+| SUB3 manual reassign | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_manual_reassign` — per-system "Move to..." ComboBox writes `BuilderState::subsector_system_overrides` (`SystemId` → destination subsector id). Both source and destination subsectors land in `subsector_manual` so SUB2 reclustering does not silently undo the move. The overrides are reapplied by `apply_subsector_overrides` after every fresh k-means pass, so manual splits ride through any target change. "↺ Undo" in a row drops the override and rejoins the algorithmic cluster. |
 | SUB4 capital override | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_capital_override` — ComboBox over the cluster's `system_ids` writes `BuilderState::subsector_capital_overrides` (subsector id → chosen `SystemId`). `apply_subsector_overrides` rewrites `summary.subsector_capital_system_id` and the cluster `name` ("Subsector {capital.name}") without touching the cluster id, so all four side-tables remain keyed correctly across reclustering. Overrides whose chosen system has moved out of the cluster are ignored. |
-| SUB5 colour override | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_colour_override` — `egui::Ui::color_edit_button_srgb` backed by `BuilderState::subsector_colour_overrides`. The default swatch comes from `sectorforge::faction_style::faction_style_rgb_by_id` on `summary.controlling_faction_id` (grey 110/110/120 when no controlling faction), matching the F4 palette used by the FACTIONS tab and `gui-core::palette::FactionStyle`. The override survives reclustering because it is stored on the side-table, not on the derived `Subsector` struct. |
+| SUB5 colour override | [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs) `show_colour_override` — `egui::Ui::color_edit_button_srgb` backed by `BuilderState::subsector_colour_overrides`. The default swatch comes from `sectorforge::faction_style::faction_style_rgb_by_id` on `summary.controlling_faction_id` (grey 110/110/120 when no controlling faction), matching the F4 palette used by the FACTIONS tab and `gui-core::palette::FactionStyle`. The override survives reclustering because it is stored on the side-table, not on the derived `Subsector` struct. It colours only the list on this tab. |
 
 Tests live in [builder/src/builder/panels/subsectors.rs](builder/src/builder/panels/subsectors.rs):
 
@@ -3341,19 +3538,19 @@ Tests live in [builder/src/builder/panels/subsectors.rs](builder/src/builder/pan
 
 #### E1–E7 economy panel (DONE)
 
-Phase C §15. The ECONOMY tab in [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) edits `sector.economy` through a single `BuilderState::recompute_economy` helper. Per-world resource overrides, per-world strategic-output overrides, and per-system tithe/supply/priority overrides live in `BuilderState` side-tables (never written to JSON); every mutation re-runs `economy::derive_with` against the live `data_catalogs.economy` (forced `enabled = true`), pins the overrides on top, and re-aggregates system + sector totals from the patched rows. The MAP panel consumes the same state for the §E4 red ring, §E6 lifeline highlight, and §E7 heatmap.
+Phase C §15. The ECONOMY tab in [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) edits `sector.economy` through a single `BuilderState::recompute_economy` helper. Per-world resource overrides, per-world strategic-output overrides, and per-system tithe/supply/priority overrides live in `BuilderState` side-tables. `sector.json` marks the figures that they set (`own_vector`, `own_output`, `own_tithe`, `own_risk`, `own_priority`), so that `find_own_figures` fills the tables again when a project opens. They belong to their world or system: a later one with the same number does not get them, and an undo of the deletion brings them back. Every mutation re-runs `economy::derive_with` against the live `data_catalogs.economy` (forced `enabled = true`), pins the overrides on top, and re-aggregates system + sector totals from the patched rows. The MAP panel consumes the same state for the §E4 red ring, §E6 lifeline highlight, and §E7 heatmap.
 
 | Piece | Where it lives |
 |---|---|
-| E1 per-world resource vector override | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_world_override_editor` — `egui::Slider` per axis (ore / promethium / foodstuffs / manufactured / archeotech / recruits) clamped to `-100..=100`. Bound to `BuilderState::world_economy_overrides: BTreeMap<WorldId, ResourceVector>`. "Clear override" drops the entry and triggers a recompute. |
+| E1 per-world resource vector override | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_world_override_editor` — `egui::Slider` per axis (ore / promethium / foodstuffs / manufactured / archeotech / recruits) clamped to `-100..=100`. Bound to `BuilderState::world_economy_overrides: BTreeMap<WorldId, ResourceVector>`. "↺  Back to auto" drops the entry and triggers a recompute. |
 | E2 per-world strategic output override | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_world_override_editor` second frame — 10 sliders over `StrategicOutput` (`food`, `ore`, `manufacturing`, `arms`, `ships`, `pilgrimage`, `psyker_tithe`, `manpower`, `knowledge`, `xenos_value`). Stored in `BuilderState::world_strategic_overrides`. |
-| E3 per-system tithe / supply / priority overrides | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_system_override_editor` — striped grid with a ComboBox per axis (TitheStatus / SupplyRisk / StrategicPriority). Side-tables `system_tithe_overrides` / `system_supply_overrides` / `system_priority_overrides` on `BuilderState`. "× clear" drops all three for that system; "→ SYSTEM" deep-links to the SYSTEM inspector. |
+| E3 per-system tithe / supply / priority overrides | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_system_override_editor` — striped grid with a ComboBox per axis (TitheStatus / SupplyRisk / StrategicPriority). Side-tables `system_tithe_overrides` / `system_supply_overrides` / `system_priority_overrides` on `BuilderState`. "↺  Back to auto" drops all three for that system; "Open  →" deep-links to the SYSTEM inspector. |
 | E4 stranded recompute + MAP red ring | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_stranded_list` enumerates stranded worlds (`WorldEconomy.stranded`) with a deep-link to the WORLD inspector. The MAP panel calls `panels::economy::stranded_system_ids(state)` and paints a `Color32(230, 80, 80)` ring on every matching system after `SectorView::show` via [`sectorforge_gui_core::sector_view::paint_system_rings`](gui-core/src/sector_view/render.rs) (shared helper that centralises `Ui::painter_at`, which is on the builder's `disallowed-methods` list). |
-| E5 economy.toml editor | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_economy_config_editor` edits `DataCatalogs::economy`: `enabled` + `feed_stability` toggles, collapsing `by_world_type` (one `ResourceVector` per key + remove + add row), `by_tech_level`, `by_population`. Edits mark `config.inputs.economy` dirty; "Save economy.toml" writes through `project_io::save_project`; "Apply & recompute" flushes the catalog through `recompute_economy`. Missing catalogs get a one-click "create defaults" that points `config.inputs.economy` at `data/worlds/economy.toml`. |
-| E6 lifeline-lane highlight | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_lifeline_panel` exposes `BuilderState::economy_highlight_lifelines: bool` and `economy_lifeline_min_score: f32` (default `35.0`), then lists every dependency edge above the threshold sorted by score. The MAP panel forwards `panels::economy::lifeline_route_ids(state)` into `SectorView::path_route_ids` so the existing path-glow renderer paints the lifelines without new shader code. |
+| E5 economy.toml editor | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_economy_config_editor` edits `DataCatalogs::economy`: `enabled` + `feed_stability` toggles, collapsing `by_world_type` (one `ResourceVector` per key + remove + add row), `by_tech_level`, `by_population`. Edits mark `config.inputs.economy` dirty; "💾  Save rules" writes through `project_io::save_project`; "↺  Apply & re-derive" flushes the catalog through `recompute_economy`. Missing catalogs get a one-click "➕  Create starter rules" that points `config.inputs.economy` at `data/worlds/economy.toml`. A type that is already in the list is refused with a message. |
+| E6 lifeline-lane highlight | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_lifeline_panel` exposes `highlight_lifelines: bool` and `lifeline_min_score: f32` (default `35.0`) of `BuilderState::economy_panel`, then lists every dependency edge above the threshold sorted by score. The MAP panel forwards `panels::economy::lifeline_route_ids(state)` into `SectorView::path_route_ids` so the existing path-glow renderer paints the lifelines without new shader code. |
 | E7 trade-volume heatmap | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) `show_heatmap_picker` is a ComboBox over `HeatmapMode::{Off, TradeVolume, FoodOutput, TitheStress, SupplyVulnerability}` bound to `BuilderState::map_view.heatmap_mode`. The MAP panel calls `sectorforge_gui_core::heatmap::compute(&sector, mode)` when no §C7/§C8 control overlay is active and feeds the cells into `SectorView::heatmap`. |
 
-`BuilderState::recompute_economy` in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs) is the single canonical entry point: it runs `economy::derive_with`, pins per-world overrides, re-aggregates system surplus / shortage / strategic totals from the patched rows, applies per-system overrides, refreshes `sector_balance` + `strategic_output`, and re-runs `apply_stability_nudge` when `cfg.feed_stability` is on. The helper marks invariants + validation dirty and triggers auto-save like every other mutator.
+`BuilderState::recompute_economy` in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs) is the single canonical entry point: it runs `economy::derive_with`, pins per-world overrides, re-aggregates system surplus / shortage / strategic totals from the patched rows, applies per-system overrides, and refreshes `sector_balance` + `strategic_output`. It leaves `cfg.feed_stability` to the generator: here the worlds would get hungrier with every refresh, out of reach of undo (test `deriving_the_economy_changes_no_world`). The helper marks invariants + validation dirty and triggers auto-save like every other mutator.
 
 Tests live in [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs):
 
@@ -3365,17 +3562,17 @@ Phase C §16. The RELATIONS tab in [builder/src/builder/panels/relations.rs](bui
 
 | Piece | Where it lives |
 |---|---|
-| REL1 diplomacy matrix grid + cell editor | [builder/src/builder/panels/relations.rs](builder/src/builder/panels/relations.rs) `show_matrix_grid` renders one row per `FactionRelation` with colour-coded public/secret attitude chips, treaty, tension, trust/fear/rivalry; clicking any chip or the `edit` button arms `BuilderState::relations_selected_pair`. `show_cell_editor` exposes per-axis `pin` checkboxes + `egui::Slider 0..=100` for the seven `RelationMetrics` dimensions plus public/secret attitude + `TreatyStatus` combos, all backed by `RelationOverride` under `RelationsConfig::overrides`. |
-| REL2 directional view | Same `show_cell_editor` — `a → b` and `b → a` columns each carry their own public + secret attitude ComboBox bound to `RelationOverride::{a_public_attitude, b_public_attitude, a_secret_attitude, b_secret_attitude}`; derived values are shown beneath each combo for reference. |
-| REL3 kind_rules editor | `show_kind_rules` collapsing header — one row per `KindRule` with kind A / kind B / stance ComboBox / cause text edit / remove; `+ kind_rule` appends an empty row. Edits land directly on `data_catalogs.relations.kind_rules` and trigger an auto-recompute. |
-| REL4 disposition_rules editor | `show_disposition_rules` collapsing header — disposition A / disposition B / `DragValue` delta clamped `-3..=3` / cause / remove. `+ disposition_rule` appends; commits to `data_catalogs.relations.disposition_rules`. |
+| REL1 diplomacy matrix grid + cell editor | [builder/src/builder/panels/relations.rs](builder/src/builder/panels/relations.rs) `show_matrix_grid` renders one row per `FactionRelation` with colour-coded public/secret attitude chips, treaty, tension, trust/fear/rivalry; clicking either faction arms `BuilderState::relations_panel.selected_pair`. `show_cell_editor` exposes per-axis "Pin" checkboxes + `egui::Slider 0..=100` for the seven `RelationMetrics` dimensions plus public/secret attitude + `TreatyStatus` combos, all backed by `RelationOverride` under `RelationsConfig::overrides`. |
+| REL2 directional view | Same `show_cell_editor` — `a → b` and `b → a` columns each carry their own public + secret attitude ComboBox bound to `RelationOverride::{a_public_attitude, b_public_attitude, a_secret_attitude, b_secret_attitude}`; the values in force are shown above the combos. |
+| REL3 kind_rules editor | `show_kind_rules` — one row per `KindRule` with kind A / kind B / stance ComboBox / cause text edit / remove; "➕  Add type rule" appends an empty row. Edits land directly on `data_catalogs.relations.kind_rules` and trigger an auto-recompute. Removing a rule or a pinned pair asks first. |
+| REL4 disposition_rules editor | `show_disposition_rules` — disposition A / disposition B / `DragValue` delta clamped `-3..=3` / cause / remove. "➕  Add disposition rule" appends; commits to `data_catalogs.relations.disposition_rules`. |
 | REL5 legacy pair_overrides | `show_pair_overrides` — list of pinned `(faction_id, faction_id, stance, cause)` rows with stance ComboBox + cause edit + remove; the add-row picks faction A / faction B from the live `sector.factions` roster and dedupes by canonical pair. |
-| REL6 rich RelationOverride editor | Same as REL1 cell editor — `RelationOverride` fields are pinned per-axis with a `pin` checkbox so users can override a single dimension while leaving the rest derived. "Clear override for pair" drops the entry; the badge flips between "override pinned" / "derived (no override)". |
+| REL6 rich RelationOverride editor | Same as REL1 cell editor — `RelationOverride` fields are pinned per-axis with a "Pin" checkbox so users can override a single dimension while leaving the rest derived. "🗑  Clear override" drops the entry; the badge flips between "● override pinned" and "○ following the rules". |
 | REL7 feed_conflict toggle | `show_settings` — checkbox bound to `data_catalogs.relations.feed_conflict`; `recompute_relations` copies the flag onto `RelationsMatrix.feed_conflict` so [`sectorforge::conflict::advance_sector`](src/analysis/conflict.rs) can read the live value on the next tick. |
 | REL8 min_world_presence | `show_settings` — `egui::Slider 1..=10` bound to `state.config.generation.relations.min_world_presence`. Changes arm `sectorforge.toml` dirty and (when auto-recompute is on) re-run `derive_with_threshold` so the matrix size matches a fresh `sectorforge generate` pass. |
-| REL9 Recompute / auto-recompute / Save | `show_header_actions` carries the synchronous Recompute button + `BuilderState::relations_auto_recompute` toggle (default `true`); the shared `panels::catalog_save_row` flushes the catalog through `project_io::save_project`, auto-pointing `config.inputs.relations` at `data/factions/relations.toml` when unset. |
+| REL9 Recompute / auto-recompute / Save | `show_header_actions` carries "🔄  Regenerate matrix" and the "Auto-rebuild on edit" toggle (`BuilderState::relations_panel.auto_recompute`, default `true`); the shared `panels::catalog_save_row` flushes the catalog through `project_io::save_project`, auto-pointing `config.inputs.relations` at `data/factions/relations.toml` when unset. |
 
-`BuilderState::recompute_relations` in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs) is the single canonical entry point: it calls `sectorforge::relations::derive_with_threshold(&sector, &cfg, min_world_presence)`, installs the matrix on `sector.relations` as an `Arc`, arms `dirty` + validation debounce + auto-save.
+`BuilderState::recompute_relations` in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs) is the single canonical entry point: it calls `sectorforge::relations::derive_with_threshold(&sector, &cfg, min_world_presence)` and, when the result differs, installs it on `sector.relations` as an `Arc` and arms `dirty` + auto-save.
 
 Tests live in [builder/src/builder/panels/relations.rs](builder/src/builder/panels/relations.rs):
 
@@ -3386,25 +3583,23 @@ Tests live in [builder/src/builder/panels/relations.rs](builder/src/builder/pane
 
 BUILDER_REQS §29. The intel / fog-of-war surface lives in [builder/src/builder/panels/intel.rs](builder/src/builder/panels/intel.rs) and is mounted from three places:
 
-* SYSTEM tab — `show_system_intel_section` under the system inspector's `§I1 — Intel / fog of war` collapsing header.
-* WORLD tab — `show_world_intel_section` under the world inspector's `§I2 — Intel / fog of war` collapsing header, plus a `redact_world_for_observer` preview when an observer lens or non-zero cutoff is active.
+* SYSTEM tab — `show_system_intel_section`, the section "Intel / fog of war" of the system inspector.
+* WORLD tab — `show_world_intel_section`, the same section of the world inspector, plus a `redact_world_for_observer` preview when an observer lens or non-zero cutoff is active.
 * MAP tab — `show_map_intel_controls` row hosting the §I4 observer combo, §I5 cutoff slider, and the §I3 baseline button.
 
-Storage is `GeneratedSystem.intel: SystemIntel` (already present) plus the new `GeneratedWorld.intel: SystemIntel` field on `src/model/sector_model/mod.rs`. Both fields skip-on-default so empty observer records do not appear in `sector.json`. The new `sectorforge::intel::derive_world_intel` builds an `ObserverView` per faction id from a world's `factions` list + `control.dominant` + tag set; the top-level `sectorforge::intel::derive_intel(&mut sector, observer_ids)` walks every system and world and overwrites the records — that is what the §I3 button calls.
+Storage is `GeneratedSystem.intel: SystemIntel` and `GeneratedWorld.intel: SystemIntel` in `src/model/sector_model/mod.rs`. Both fields skip-on-default so empty observer records do not appear in `sector.json`; they stay empty until the §I3 button is pressed or the user adds an observer. `sectorforge::intel::derive_world_intel` builds an `ObserverView` per faction id from a world's `factions` list + `control.dominant` + tag set; the top-level `sectorforge::intel::derive_intel(&mut sector, observer_ids)` walks every system and world and overwrites the records — that is what the §I3 button calls.
 
 | Piece | Where it lives |
 |---|---|
-| I1 per-system editor | `show_system_intel_section` → `show_observer_editor` over `sys.intel.by_observer`. Each `ObserverView` row exposes `last_verified_tick` DragValue, confidence Slider 0..=100, propaganda + classified state ComboBoxes, and a nested `suspected_presences` list (faction id, `IntelSource` combo, confidence slider, `×` remove). `+ observer` row adds an observer keyed by an existing faction id or a free-text key. |
+| I1 per-system editor | `show_system_intel_section` → `show_observer_editor` over `sys.intel.by_observer`. Each `ObserverView` row exposes `last_verified_tick` DragValue, confidence Slider 0..=100, propaganda + classified state ComboBoxes, and a nested `suspected_presences` list (faction id, `IntelSource` combo, confidence slider, `🗑` remove). The "➕  Add a faction's view" row adds an observer keyed by an existing faction id or a free-text key. |
 | I2 per-world editor | `show_world_intel_section` reuses the same `show_observer_editor` against `world.intel.by_observer`. Below the editor it renders `show_world_redaction_preview`, which calls `sectorforge::intel::redact_world_for_observer(world, observer_id, cutoff)` whenever an observer lens is active. |
-| I3 Generate baseline intel | `run_baseline_intel` collects every distinct `sector.factions[i].id` as an observer set and calls `sectorforge::intel::derive_intel`. Available from the MAP row and from both intel sections so the baseline can be regenerated without leaving the active tab. Marks `state.dirty` + arms validation. The on-screen button is labelled "↺ Re-derive baseline intel". |
-| I4 observer lens | `show_map_intel_controls` ComboBox bound to `BuilderState::intel_observer: Option<FactionId>`. The `(omniscient)` entry maps to `None`; selecting a faction id arms the redaction preview on the WORLD tab. A "clear lens" button resets to `None` in one click. |
-| I5 player cutoff | `show_map_intel_controls` `egui::Slider 0..=100` bound to `BuilderState::intel_player_min_confidence: u8` (default `0`). Both intel sections render the slider's current value in the header strip so users can see the active cutoff at a glance. |
+| I3 Generate baseline intel | `run_baseline_intel` collects every distinct `sector.factions[i].id` as an observer set and calls `sectorforge::intel::derive_intel`. Available from the MAP row and from both intel sections so the baseline can be regenerated without leaving the active tab. It replaces all records as one `BuilderCommand::DeriveBaselineIntel`, which undo takes back. The button is "↺  Re-derive baseline intel". |
+| I4 observer lens | `show_map_intel_controls` ComboBox bound to `BuilderState::history_panel.intel_observer: Option<FactionId>`. The `(omniscient)` entry maps to `None`; selecting a faction id arms the redaction preview on the WORLD tab; the map itself stays as it is. "🚫  Clear lens" resets to `None` in one click. |
+| I5 player cutoff | `show_map_intel_controls` `egui::Slider 0..=100` bound to `BuilderState::history_panel.intel_player_min_confidence: u8` (default `0`). Both intel sections render the slider's current value in the header strip so users can see the active cutoff at a glance. |
 
 Tests live in [builder/src/builder/panels/intel.rs](builder/src/builder/panels/intel.rs):
 
 * `run_baseline_intel_writes_system_and_world_records`, `run_baseline_intel_with_factions_populates_observers`.
-
-`GeneratedWorld` literal sites were updated in one pass to initialise the new field with `intel: Default::default(),` (script-driven, see `git log` for the touched files); existing world `SystemIntel` records remain empty unless the §I3 button is pressed or the user adds an observer manually.
 
 <a id="archetype-editor"></a>
 #### AR1–AR3 archetypes (DONE)
@@ -3413,8 +3608,8 @@ BUILDER_REQS §30. `src/gen/archetypes.rs` ships no TOML config layer, so the ed
 
 | Piece | Where it lives |
 |---|---|
-| AR1 per-system editor | [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs) `show_archetype_section` — `imperial_co_sovereigns` chip-row with faction picker + × remove, `necron_phase` / `tyranid_stage` / `gsc_stage` / `tau_sphere` ComboBoxes, plus `ork_waaagh` / `aeldari_activity` / `chaos_corruption` / `daemon_manifestation` sliders 0..=100. Edits route through `BuilderCommand::SetArchetype { system, before, after }` so the snapshot/undo rails fire; "Reset to default" pins `ArchetypeState::default()`; "Auto-assign from sector data (this system only)" runs `apply_all` on a scratch clone and applies the §AR3 mask before copying the result back. |
-| AR2 sector-wide auto-assign | `show_archetype_auto_assign` — single "Run apply_all now" button that dispatches `BuilderCommand::AutoAssignArchetypes { flags, before }`. The command snapshots every `(SystemId, ArchetypeState)`, calls `sectorforge::archetypes::apply_all`, then masks each system per-axis via the §AR3 flags. Revert restores the snapshot. |
+| AR1 per-system editor | [builder/src/builder/panels/system/archetype.rs](builder/src/builder/panels/system/archetype.rs) `show_archetype_section` — `imperial_co_sovereigns` chip-row with faction picker + × remove, `necron_phase` / `tyranid_stage` / `gsc_stage` / `tau_sphere` ComboBoxes, plus `ork_waaagh` / `aeldari_activity` / `chaos_corruption` / `daemon_manifestation` sliders 0..=100. Edits route through `BuilderCommand::SetArchetype { system, before, after }` so the snapshot/undo rails fire; "↺ Reset to default" pins `ArchetypeState::default()`; "🔄 Auto-assign (this system)" runs `apply_all` on a scratch clone and applies the §AR3 mask before copying the result back. |
+| AR2 sector-wide auto-assign | `show_archetype_auto_assign` — single "▶ Run on whole sector" button that dispatches `BuilderCommand::AutoAssignArchetypes { flags, before }`. The command snapshots every `(SystemId, ArchetypeState)`, calls `sectorforge::archetypes::apply_all`, then masks each system per-axis via the §AR3 flags. Revert restores the snapshot. |
 | AR3 builder-only defaults | `show_archetype_rules` — eight per-axis enable checkboxes mirroring §16.1..§16.12 plus "Enable all" / "Disable all" buttons. State lives on `BuilderState::archetype_flags: ArchetypeApplyFlags` (declared in [builder/src/builder/command.rs](builder/src/builder/command.rs)); never serialised into `sector.json`. `ArchetypeApplyFlags::mask` resets every disabled axis to its `ArchetypeState::default()` value after §AR2 runs. |
 
 Round-trip tests live in [builder/src/builder/command.rs](builder/src/builder/command.rs):
@@ -3428,11 +3623,9 @@ BUILDER_REQS §31. Rendered inline in the SYSTEM tab; mutations are commands so 
 
 | Piece | Where it lives |
 |---|---|
-| O1 per-system asset list | [builder/src/builder/panels/orbital.rs](builder/src/builder/panels/orbital.rs) `show_orbital_section` — one collapsing row per `OrbitalAsset` exposing the `kind` ComboBox (`Station` / `Shipyard` / `DefensePlatform` / `BlockadeFleet`), faction picker over the sector's factions, `strength` slider 0..=100, and an inline `ship_inventory` editor (rows of `hull_class` text + `count` DragValue). Add / × delete rows. Footer "+ Add orbital asset" seeds a `Station` for the first faction with id `{sys_id}-manual-N`. Edits dispatch `BuilderCommand::SetOrbitalAssets { system, before, after }`. |
-| O2 blockade report | Same panel — inline `Blockade report` block with `under_blockade` checkbox, `blockader` / `besieged` optional faction pickers (`(none)` clears), `intensity` slider 0..=100. Edits dispatch `BuilderCommand::SetBlockadeReport { system, before, after }`. |
-| Derive button | "Auto-fill from system" footer button calls `sectorforge::orbital_assets::derive_orbital_assets` for the focused system and stages both the assets list and the report; "Clear assets" / "Clear blockade" reset each independently. Each staged value emits its own command when it differs from the prior state, so undo restores the exact prior pair. |
-
-The SYSTEM tab's overlays summary (`show_overlays_section`) now points at this section ("edit below in §O1" / "§O2") instead of saying the overlay is managed elsewhere.
+| O1 per-system asset list | [builder/src/builder/panels/orbital.rs](builder/src/builder/panels/orbital.rs) `show_orbital_section` — one collapsing row per `OrbitalAsset` exposing the `kind` ComboBox (`Station` / `Shipyard` / `DefensePlatform` / `BlockadeFleet`), faction picker over the sector's factions, `strength` slider 0..=100, and an inline `ship_inventory` editor (rows of `hull_class` text + `count` DragValue). Add / × delete rows. Footer "➕  Add orbital asset" seeds a `Station` for the first faction with id `{sys_id}-manual-N`. Edits dispatch `BuilderCommand::SetOrbitalAssets { system, before, after }`. |
+| O2 blockade report | Same panel — inline "Blockade" block with `under_blockade` checkbox, `blockader` / `besieged` optional faction pickers (`(none)` clears), `intensity` slider 0..=100. Edits dispatch `BuilderCommand::SetBlockadeReport { system, before, after }`. |
+| Derive button | The footer button "✨  Auto-fill from system" calls `sectorforge::orbital_assets::derive_orbital_assets` for the focused system and replaces both the assets and the blockade; "🗑  Clear assets" / "🗑  Clear blockade" reset each on its own. What differs goes as one `BuilderCommand::Several`, so one undo brings both back. |
 
 Round-trip tests live in [builder/src/builder/command.rs](builder/src/builder/command.rs):
 
@@ -3445,11 +3638,9 @@ BUILDER_REQS §32. Per-world editor over `GeneratedWorld.regions` rendered inlin
 
 | Piece | Where it lives |
 |---|---|
-| SU1 per-world editor | [builder/src/builder/panels/surface_regions.rs](builder/src/builder/panels/surface_regions.rs) `show_surface_regions_section` — one collapsing row per `SurfaceRegion` exposing `name` text, `kind` ComboBox over the 12 `RegionKind` variants (Capital / Hive / Underhive / ForgeComplex / ShrineContinent / AgriBelt / CardinalSpire / KnightHousehold / Wilderness / TombComplex / Hideout / Other), optional `dominant` `FactionId` combo (`(none)` clears), `control_score` / `population_weight` / `visibility` sliders 0..=100, and a multi-line `notes` `TextEdit`. Footer "+ Add surface region" seeds a defaulted `Other` row. Edits dispatch `BuilderCommand::SetSurfaceRegions { world, before, after }`. A yellow over-allocation pill surfaces when the `population_weight` sum exceeds 100. |
-| SU2 auto-seed | "Auto-seed" button calls [src/gen/surface_region.rs](src/gen/surface_region.rs) `derive_regions(&GeneratedWorld)` for the focused world and replaces the list with the derived per-world-type split (HiveWorld → 4 rows, ForgeWorld → 4, AgriWorld → 3, etc.). The same function already runs from [src/gen/generation/mod.rs](src/gen/generation/mod.rs) during initial sector build so freshly generated worlds arrive populated. "Clear regions" empties the list. |
-| `notes` field | `SurfaceRegion.notes: String` added to [src/gen/surface_region.rs](src/gen/surface_region.rs) with `#[serde(default, skip_serializing_if = "String::is_empty")]` so existing JSON parses unchanged and serialises clean when empty. |
-
-The WORLD tab's overlays summary (`show_overlays_section`) now points at this section ("edit in §SU1 below") instead of saying the overlay is managed elsewhere.
+| SU1 per-world editor | [builder/src/builder/panels/surface_regions.rs](builder/src/builder/panels/surface_regions.rs) `show_surface_regions_section` — one collapsing row per `SurfaceRegion` exposing `name` text, `kind` ComboBox over the 12 `RegionKind` variants (Capital / Hive / Underhive / ForgeComplex / ShrineContinent / AgriBelt / CardinalSpire / KnightHousehold / Wilderness / TombComplex / Hideout / Other), optional `dominant` `FactionId` combo (`(none)` clears), `control_score` / `population_weight` / `visibility` sliders 0..=100, and a multi-line `notes` `TextEdit`. Footer "➕  Add region" seeds a defaulted `Other` row. Edits dispatch `BuilderCommand::SetSurfaceRegions { world, before, after }`. A warning appears when the `population_weight` sum is over 100. |
+| SU2 auto-seed | The button "✨  Auto-seed" calls [src/gen/surface_region.rs](src/gen/surface_region.rs) `derive_regions(&GeneratedWorld)` for the focused world and replaces the list with the derived per-world-type split (HiveWorld → 4 rows, ForgeWorld → 4, AgriWorld → 3, etc.). The same function runs from [src/gen/generation/mod.rs](src/gen/generation/mod.rs) when a sector is generated, so new worlds have regions. "🗑  Clear regions" empties the list. |
+| `notes` field | `SurfaceRegion.notes: String` in [src/gen/surface_region.rs](src/gen/surface_region.rs) is left out of the JSON when it is empty, and JSON without it still loads. |
 
 Round-trip tests live in [builder/src/builder/command.rs](builder/src/builder/command.rs):
 
@@ -3467,20 +3658,21 @@ sum over every linkable entity kind — System, World, Faction, Route,
 Region, Subsector, Persona, HistoryEvent, Hook, and a tab-only `Tab`
 variant. Every cross-tab jump funnels through
 `BuilderState::focus_entity(EntityRef)` in
-[builder/src/builder/state/selection.rs](builder/src/builder/state/selection.rs);
-nothing else writes `active_tab` outside the tab-strip click handler.
+[builder/src/builder/state/selection.rs](builder/src/builder/state/selection.rs).
+A change of the tab without an entity (rail, command palette, wizard) goes
+through `set_active_tab`.
 
 **Rendering:** `sectorforge_gui_core::entity_link(ui, label, with_arrow)` is the
 only sanctioned link widget for entity references. Panels call it and dispatch
 `state.focus_entity(EntityRef::…)` on the returned `Response`'s `.clicked()`.
 
-**Back-stack:** Two `Vec<EntityRef>` on `BuilderState` (`nav_back_stack`,
+**Back-stack:** Two `Vec<EntityRef>` on `BuilderState::selection` (`nav_back_stack`,
 `nav_forward_stack`), capped at 64 each, in-memory only, bound to Alt+←
-/ Alt+→. The stacks are deliberately *not* routed through the §R4
+/ Alt+→ (⌥ on a Mac). The stacks are deliberately *not* routed through the §R4
 command bus — navigation is UI state, not undoable mutation.
 
 **Refusal pattern:** When a panel needs to mention an entity that lives
-in a tab not yet implemented (all 27 tabs now ship; this guard remains
+in a tab not yet implemented (all 27 tabs have a panel; this guard is
 for any future tab added ahead of its panel)
 the link is still emitted — focus_entity navigates to the
 stub panel with the selection field populated, so the link lands
@@ -3495,30 +3687,27 @@ to the matching `EntityRef::System` / `EntityRef::World`, falling back to
 the first route id or `EntityRef::Tab(BuilderTab::Map)`; the MISSIONS tab
 itself ships in Phase D §M1..§M5 — see [MISSIONS tab — §M1..§M5](#missions-tab--m1m5).
 
-| Alt+← / ⌥+← | Navigate back through cross-tab link history (§LINK3). |
-| Alt+→ / ⌥+→ | Navigate forward through cross-tab link history (§LINK3). |
-
 ### ITERATIVE tab — step-by-step generation
 
-The 24th tab (`ITERATIVE_GENERATION.md` (archived) Phase P; `BuilderTab::IterativeGen`, label "ITERATIVE", `BuilderTab::ALL[23]`). It walks the random generator one stage at a time instead of producing a whole sector at once. Started from the PROJECT tab ([panels/project.rs](builder/src/builder/panels/project.rs)), it sets the active tab and seeds an `IterativeGenSession`; dispatch is `BuilderTab::IterativeGen => iterative_gen::show` in [panels/nav.rs](builder/src/builder/panels/nav.rs), UI in [panels/iterative_gen.rs](builder/src/builder/panels/iterative_gen.rs), state + ops in [builder/src/builder/state/iterative_gen.rs](builder/src/builder/state/iterative_gen.rs). It is the in-app face of the §4.2 prefix-run seam: the *only* generator is the engine — a knob edit, re-roll, or step change re-runs [`sectorforge::generate_prefix`](src/lib.rs) off-thread (via a `gui-core` job, like SEARCH / SEGMENTUM) and re-rolls flow through per-stage [`sectorforge::RerollNonces`](src/lib.rs); nothing in the panel draws entropy.
+The 24th tab (`ITERATIVE_GENERATION.md` (archived) Phase P; `BuilderTab::IterativeGen`, label "ITERATIVE", `BuilderTab::ALL[23]`). It walks the random generator one stage at a time instead of producing a whole sector at once. Started from the PROJECT tab ([panels/project.rs](builder/src/builder/panels/project.rs)), it sets the active tab and seeds an `IterativeGenSession`; while a wizard is under way, the same button only returns to it, and a new one starts after its "✖  Cancel". Dispatch is `BuilderTab::IterativeGen => iterative_gen::show` in [panels/nav.rs](builder/src/builder/panels/nav.rs), UI in [panels/iterative_gen.rs](builder/src/builder/panels/iterative_gen.rs), state + ops in [builder/src/builder/state/iterative_gen.rs](builder/src/builder/state/iterative_gen.rs). It is the in-app face of the §4.2 prefix-run seam: the *only* generator is the engine — a knob edit, re-roll, or step change re-runs [`sectorforge::generate_prefix`](src/lib.rs) off-thread (via a `gui-core` job, like SEARCH / SEGMENTUM) and re-rolls flow through per-stage [`sectorforge::RerollNonces`](src/lib.rs); nothing in the panel draws entropy.
 
 The wizard is a **7-step** rail (`GenStep::ALL`): Size & seed · System placement · Warp regions · System contents · Factions · Routes · Finalize & overlays. Each step maps to the engine `Stage` whose re-roll nonce it owns (Size owns none — config only; Routes owns `Stage::RouteControls`; Finalize owns `Stage::Chronicle`). Editing or re-rolling a step invalidates it and every later step (the DAG rule); the preview always re-runs the prefix through the current step. The early structural steps (Placement / Regions) render the preview through `Stage::Systems` so placed systems are visible even though a re-roll still bumps the step's *own* nonce (`GenStep::preview_through`).
 
 | Piece | Where it lives |
 |---|---|
-| Step rail | [panels/iterative_gen.rs](builder/src/builder/panels/iterative_gen.rs) — left `SidePanel` walking `GenStep::ALL`: current step highlighted, accepted steps checked, downstream steps disabled until reached. |
-| Per-step knob form | The central form reads/writes `session.config.*` (and the regions override) **directly** (transient); each edit is followed by `note_config_edit` / `set_grid_dim` so the DAG invalidates and the preview re-runs. The `Size` step exposes a **single** square grid-dimension field bound to both width and height via `set_grid_dim` (geometry invariant — `GEN_SECTOR_NOT_SQUARE` can never trip). |
-| Live preview | The shared `SectorView` widget fed from `session.preview` — the partial `GeneratedSector` produced by the off-thread prefix runner (`spawn_prefix` → `pump_prefix`, `IterativeJobResult`, stale revisions dropped). While a run is in flight the header shows a **real per-stage progress bar with an inline percentage**: `spawn_prefix`'s worker feeds `JobContext::set_progress` a monotonic fraction from `preview_progress_fraction(&SectorProgress, through)` (each engine `Stage` owns a `1/(through+1)` slice; the long per-item stages interpolate from their `current/total` counters) — not the old constant `0.5` that read as a frozen, half-full bar. The empty preview area distinguishes three states: *running* (live `ui.spinner()` + "Building preview…"), *Size step* (grid hint), and *idle/failed* ("No preview yet — press Next / Re-roll"). A missing worlds catalog now surfaces an explicit `feedback.last_command_error` instead of a silent no-op. (Fraction logic is UI-only — no effect on generated output; covered by `progress_bar_tests`.) |
-| Action bar | Bottom `TopBottomPanel`: re-roll · back · next · commit · cancel. Re-roll bumps the current step's stage nonce (the `Size` re-roll is the sole fresh-entropy point — it mints a new root seed in `reroll_step`); Back/Next walk the rail; Cancel clears the session. |
-| Commit (new project) | `commit_new_project` runs the full pipeline synchronously (`generate_prefix(.., Stage::LAST, &nonces, ..)`), writes the project tree via `save_project_as`, then `open_project` reads it back (`*self = new_state`). This is a **session boundary**, not a `BuilderCommand` — exactly like the `random` worker's `apply_result`; the reopened state has `iterative_gen == None`, so the wizard clears itself. |
+| Step rail | [panels/iterative_gen.rs](builder/src/builder/panels/iterative_gen.rs) — left `SidePanel` walking `GenStep::ALL`: current step highlighted, accepted steps checked. A click goes to any step up to the one after the last accepted step, back or forward (`go_to_step`), but not while a run is in flight. |
+| Per-step knob form | The form is a side panel next to the rail and scrolls on its own. It reads/writes `session.config.*` (and the regions override) **directly** (transient); each edit is followed by `note_config_edit` / `set_grid_dim` so the DAG invalidates and the preview re-runs. The `Size` step exposes a **single** square grid-dimension field bound to both width and height via `set_grid_dim` (geometry invariant — `GEN_SECTOR_NOT_SQUARE` can never trip). A seed typed there keeps the settings of all steps and renames the project (`IterativeGenSession::set_seed`); "🎲  New seed" draws new settings for every step. |
+| Live preview | The rest of the tab: the shared `SectorView` widget fed from `session.preview` — the partial `GeneratedSector` produced by the off-thread prefix runner (`spawn_prefix` → `pump_prefix`, `IterativeJobResult`, stale revisions dropped). While a run is in flight the header shows a **real per-stage progress bar with an inline percentage**: `PrefixJob::run` feeds `JobContext::set_progress` a monotonic fraction from `preview_progress_fraction(&SectorProgress, through)` (each engine `Stage` owns a `1/(through+1)` slice; the long per-item stages interpolate from their `current/total` counters), which `PreviewJob` and `ComposeJob` use too. The empty preview area distinguishes three states: *running* (live `ui.spinner()` + "Building preview…"), *Size step* (grid hint), and *idle/failed* ("No preview yet — press “▶  Next” or “🎲  Re-roll this step” to build it."). Why a run failed stands above the preview, for example "Cannot build preview: this project has no worlds catalog loaded." (`feedback.last_command_error`). (Fraction logic is UI-only — no effect on generated output; covered by `progress_bar_tests`.) |
+| Action bar | Bottom `TopBottomPanel`: re-roll · back · next · commit · cancel. Re-roll bumps the current step's stage nonce (the `Size` re-roll is the sole fresh-entropy point — it mints a new root seed in `reroll_step`; a re-roll of Routes changes nothing, because the same systems and settings give the same routes); Back/Next walk the rail; Cancel clears the session, and asks first when something was done in it ("Discard this sector?", `ConfirmAction::DiscardIterative`). |
+| Commit (new project) | `commit_new_project` starts the full pipeline as a `PrefixJob` through `Stage::LAST` and opens `ModalKind::CommitIterative` (`show_committing`) with the progress, on every tab; its Cancel stops the run and keeps the session. When the open project has unsaved work, or the new sector has no factions, the same popup comes before the run and asks: "Cancel" / "Replace my sector" (`session.committing` is false then). When the sector arrives, `pump_prefix` closes the popup and calls `finish_commit`, which writes the project tree via `save_project_as`, then `open_project` reads it back (`*self = new_state`). If any of this fails, the session stays, the reason lands in `feedback.last_command_error`, and the next commit asks for the folder again. The folder for the new project comes from `gui_core::dialogs::new_project_parent` (on a web page always `/Projects`). This is a **session boundary**, not a `BuilderCommand` — exactly like the `random` worker's `apply_result`; the reopened state has `iterative_gen == None`, so the wizard clears itself. |
 
-`BuilderState` gains one field, `iterative_gen: Option<IterativeGenSession>`, holding the working `AppConfig`, root seed, `RerollNonces`, current step, cached `preview`, destination folder, the transient `regions_override`, the transient `catalogs_override` + `faction_palette` (see below), and the background job handle. The whole session is **transient** (the §V2 / command-bus carve-out): it is written directly, never through the bus, never serialised into `sector.json`, and never on the undo stack.
+The state is one field, `BuilderState::iterative_gen: Option<IterativeGenSession>`, holding the working `AppConfig`, root seed, `RerollNonces`, current step, cached `preview`, destination folder, the transient `regions_override`, the transient `catalogs_override` + `faction_palette` (see below), and the background job handle. The whole session is **transient** (the §V2 / command-bus carve-out): it is written directly, never through the bus, never serialised into `sector.json`, and never on the undo stack. `BuilderState::unsaved_work` counts it, so the Builder asks before it closes or replaces a project with a wizard under way.
 
-**Blank-builder launch (`catalogs_override`).** The wizard reads the world pool from `BuilderState::data_catalogs`, which is empty (`worlds == None`) until a project is opened. Launching ITERATIVE with no project open therefore used to dead-end at every step — the preview never ran, "re-roll this step" had no visible effect, and commit failed with *"No worlds catalog is loaded"*. The PROJECT-tab entry ([panels/project.rs](builder/src/builder/panels/project.rs)) now detects `data_catalogs.worlds.is_none()` and seeds the session's `catalogs_override: Option<DataCatalogs>` (+ matching `config.inputs`) from the bundled `_base` preset via `project_io::load_base_catalogs` — the same catalog set the one-shot `random` generator scaffolds. The override is pure transient session state like `regions_override`: `spawn_prefix` / `commit_new_project` swap it into `data_catalogs` *only* while assembling the `ProjectInput` (then restore), so a preview never persistently mutates the document; the commit boundary additionally installs it into the freshly written project so worlds.toml / factions.toml / … are written. At launch the source faction roster is **moved out** of the override into the session's `faction_palette` and the override's `factions` is **emptied**, so the Factions step opens blank and the user rebuilds the roster from the palette (see below). Because of that the override is now seeded in **both** launch paths: a blank builder seeds the whole catalog set from `_base`; a project-open launch seeds a clone of the live catalogs (the project's own roster becomes the palette, the source files untouched) instead of leaving the override `None`. Covered by `blank_builder_commit_seeded_from_base_writes_full_project`.
+**Blank-builder launch (`catalogs_override`).** The wizard reads the world pool from `BuilderState::data_catalogs`, which is empty (`worlds == None`) until a project is opened. The PROJECT-tab entry ([panels/project.rs](builder/src/builder/panels/project.rs)) then seeds the session's `catalogs_override: Option<DataCatalogs>` (+ matching `config.inputs`) from the bundled `_base` preset via `project_io::load_base_catalogs` — the same catalog set the one-shot `random` generator scaffolds. The override is pure transient session state like `regions_override`: `dispatch_prefix` (behind `spawn_prefix` and `commit_new_project`) swaps it into `data_catalogs` *only* while assembling the `ProjectInput` (then restores it), so a preview never persistently mutates the document; the commit boundary additionally installs it into the freshly written project so worlds.toml / factions.toml / … are written. At launch the source faction roster is **moved out** of the override into the session's `faction_palette` and the override's `factions` is **emptied**, so the Factions step opens blank and the user rebuilds the roster from the palette (see below). Because of that the override is seeded in **both** launch paths: a blank builder seeds the whole catalog set from `_base`; a project-open launch seeds a clone of the live catalogs (the project's own roster becomes the palette, the source files untouched). Covered by `blank_builder_commit_seeded_from_base_writes_full_project`.
 
-**Pre-flight generation guards (size cap + density cost).** The Size step clamps the grid field to `1..=MAX_CUSTOM_DIM` (80, the same ergonomic cap the one-shot `random` generator + CLI enforce) — `set_grid_dim` does the clamp so width/height can never diverge or exceed it. Defence-in-depth lives in `iterative_gen::precheck_generatable(&AppConfig)`, run at the top of both `spawn_prefix` (sets `feedback.last_command_error`, dispatches no job) and `commit_new_project` (returns `Err`, writes nothing, keeps the session): it rejects (1) a dimension past `MAX_CUSTOM_DIM` (catches configs arriving out of band), (2) an inverted `min > max` worlds-per-system range (which would panic the systems stage's `gen_range`), and (3) a route-pair cost past `MAX_GEN_ROUTE_PAIRS` (5M) — the routes stage builds an O(n²) candidate vector, and because `commit_new_project` runs synchronously with an uncancellable `|| false`, an 80×80 at ~1.0 density (≈6400 systems ⇒ ~20.5M pairs ⇒ hundreds of MB) would otherwise hang/OOM. The cost uses the *effective* system count (`min(system_count, dim²)`, mirroring placement's hex-capacity cap), so a huge `system_count` on a tiny grid is not false-rejected; the budget admits the densest shipped preset (Huge 80×80 ≈ 2560 systems ⇒ ~3.3M pairs). For a config that passes, the guard is allocation-free and draws no RNG — output stays byte-identical. Covered by the `precheck_*` / `set_grid_dim_*` / `commit_rejects_*` / `preview_rejects_*` tests.
+**Pre-flight generation guards (size cap + density cost).** The Size step clamps the grid field to `1..=MAX_CUSTOM_DIM` (80, the same ergonomic cap the one-shot `random` generator + CLI enforce) — `set_grid_dim` does the clamp so width/height can never diverge or exceed it. Defence-in-depth lives in `iterative_gen::precheck_generatable(&AppConfig)`, run at the top of `dispatch_prefix`, which both `spawn_prefix` (sets `feedback.last_command_error`, dispatches no job) and `commit_new_project` (returns `Err`, writes nothing, keeps the session) use: it rejects (1) a dimension past `MAX_CUSTOM_DIM` (catches configs arriving out of band), (2) an inverted `min > max` worlds-per-system range, and (3) a route-pair cost past `MAX_GEN_ROUTE_PAIRS` (5M) — the routes stage builds an O(n²) candidate vector, so an 80×80 at ~1.0 density (≈6400 systems ⇒ ~20.5M pairs ⇒ hundreds of MB) would otherwise hang/OOM. The cost uses the *effective* system count (`min(system_count, dim²)`, mirroring placement's hex-capacity cap), so a huge `system_count` on a tiny grid is not false-rejected; the budget admits the densest shipped preset (Huge 80×80 ≈ 2560 systems ⇒ ~3.3M pairs). For a config that passes, the guard is allocation-free and draws no RNG — output stays byte-identical. Covered by the `precheck_*` / `set_grid_dim_*` / `commit_rejects_*` / `preview_rejects_*` tests.
 
-**Current v1 limits.** The **Regions** step is editable via the transient `regions_override` — the four scalar knobs (`enabled` / `count` / `mean_size` / `apply_to_routes`) **and** the per-condition phenomenon pool (add / remove conditions, edit each `kind` combo + `weight` + optional `label`), lazily seeded from the effective catalog config and substituted only when assembling the `ProjectInput` for a prefix run (via `synthesize_project_input_with`); an empty condition pool falls back to the engine's built-in conditions. The override is folded into the persisted regions catalog only at the new-project commit boundary, so `override == None` stays byte-identical to the legacy path. The **Factions** step builds the roster **one faction at a time, starting empty** (`show_factions_form`): **Add from catalogue** opens a hierarchical picker (`faction_palette_picker`) over the session's `faction_palette` — grouped `top_faction_id() → subfaction_id() → force` (mirroring the FACTIONS-tab tree), with a search box that flattens the tree to matching forces — and **Custom faction** appends a blank entry; every row is then editable (`name` / `id` / `kind` / `default_disposition` / `weight`) and Duplicate/Remove-able. Picked forces get a de-duplicated id so the same catalogue entry can be added twice. The working roster lives in `catalogs_override.factions` (seeded **empty** at launch); the source roster (the open project's, or `_base` for a blank launch) is held read-only in `faction_palette`. On any change it writes the working roster back into `catalogs_override` and calls `note_config_edit(GenStep::Factions)` so the prefix re-runs; the override flows into the preview (`spawn_prefix` swap) and the committed project (`commit_new_project` swap + write) exactly like `regions_override`. Re-roll re-assigns the current roster without changing it. Style / colour / glyph / presence-preference fields remain in the richer FACTIONS tab. The **Routes** step (`show_routes_form`, alongside `enabled` / `route_density` / `max_route_distance` / `ensure_connected_graph`) exposes the optional **stability rebalance** (`routes.stability_targets`): an off-by-default toggle that, when on, writes `Some(StabilityTargets { stable, unstable, hazardous, perilous })` with four relative-weight DragValues — the in-wizard face of the §`stability_targets` engine feature documented above. Off (the default) keeps `None`, the legacy perilous-cap path, and byte-identical preview/commit output. **In-session regenerate** into an already-open project (ITERATIVE_GENERATION.md "C2", a `BuilderCommand::ReplaceSectorFromGeneration`) is deferred.
+**Current v1 limits.** The **Regions** step is editable via the transient `regions_override` — the four scalar knobs (`enabled` / `count` / `mean_size` / `apply_to_routes`) **and** the per-condition phenomenon pool (add / remove conditions, edit each `kind` combo + `weight` + optional `label`), lazily seeded from the effective catalog config and substituted only when assembling the `ProjectInput` for a prefix run (via `synthesize_project_input_with`); an empty condition pool falls back to the engine's built-in conditions. The override is folded into the persisted regions catalog only at the new-project commit boundary, so `override == None` stays byte-identical to the legacy path. The **Factions** step builds the roster **one faction at a time, starting empty** (`show_factions_form`): **➕  Add from catalogue** opens a hierarchical picker (`faction_palette_picker`) over the session's `faction_palette` — grouped `top_faction_id() → subfaction_id() → force` (mirroring the FACTIONS-tab tree), with a search box that flattens the tree to matching forces — and **✏  Custom faction** appends a blank entry; every row is then editable (`name` / `id` / `kind` / `default_disposition` / `weight`; an id that is taken is refused) and has "🗐  Duplicate" and "🗑  Remove". Picked forces get a de-duplicated id so the same catalogue entry can be added twice. The working roster lives in `catalogs_override.factions` (seeded **empty** at launch); the source roster (the open project's, or `_base` for a blank launch) is held read-only in `faction_palette`. On any change it writes the working roster back into `catalogs_override` and calls `note_config_edit(GenStep::Factions)` so the prefix re-runs; the override flows into the preview and the commit run (`dispatch_prefix` swap) and into the written project (`finish_commit`) exactly like `regions_override`. Re-roll gives the same factions other worlds. Style / colour / glyph / presence-preference fields remain in the richer FACTIONS tab. The **Routes** step (`show_routes_form`, alongside `enabled` / `route_density` / `max_route_distance` / `ensure_connected_graph`) exposes the optional **stability rebalance** (`routes.stability_targets`): an off-by-default toggle that, when on, writes `Some(StabilityTargets { stable, unstable, hazardous, perilous })` with four relative-weight DragValues — the in-wizard face of the §`stability_targets` engine feature documented above. Off (the default) keeps `None`, the legacy perilous-cap path, and byte-identical preview/commit output. **In-session regenerate** into an already-open project (ITERATIVE_GENERATION.md "C2") is deferred.
 
 ---
 
@@ -3528,84 +3717,84 @@ BUILDER_REQS §28 (CF1..CF6). Per-world conflict + stability editor mounted unde
 
 | Piece | Where it lives |
 |---|---|
-| CF1 per-world conflict editor | [builder/src/builder/panels/conflict.rs](builder/src/builder/panels/conflict.rs) `show_world_conflict_section` — sliders for `momentum` (-100..=100), `intensity` / `mobilisation` (0..=100), DragValues for `started_tick` / `last_change_tick` / `age`, and optional faction combos for `attacker` / `defender` / `visible_controller`. "Re-derive from control" calls [src/analysis/conflict.rs](src/analysis/conflict.rs) `derive_world_conflict(&GeneratedWorld)`. Edits dispatch `BuilderCommand::SetWorldConflict { world, before, after }`. |
-| CF2 per-system view + override | `show_system_conflict_section` — by default keeps `GeneratedSystem::conflict` synced with `derive_system_conflict(&sys)` (which itself reads `sys.control.dominant` for `visible_controller`) and renders a read-only grid. "Override aggregate" toggle records the system id in `BuilderState::system_conflict_override` and flips the section to a full editor that dispatches `BuilderCommand::SetSystemConflict { system, before, after }`. The hysteresis window (`conflict::HYSTERESIS_TICKS`) is surfaced inline. |
-| CF3 per-world stability editor | `show_world_conflict_section` — sliders for the 7 `StabilityState` dimensions (`public_order`, `corruption`, `fear`, `rebellion_risk`, `xenos_threat`, `warp_instability`, `famine_or_resource_stress`). "Re-derive" calls [src/analysis/stability.rs](src/analysis/stability.rs) `derive_world_stability(&GeneratedWorld, &factions)`. Edits dispatch `BuilderCommand::SetWorldStability { world, before, after }`. |
-| CF4 advance N ticks | `advance_ticks_block` — DragValue for the tick count (`BuilderState::conflict_ticks_to_advance`, default 1) + "Advance N ticks" button that calls `BuilderState::advance_conflict_ticks(ticks)`. Internally that runs `BuilderCommand::AdvanceConflictTicks { ticks, before_world, before_system, before_dominant }` which snapshots every system and world conflict block plus each system's `control.dominant`, then loops `sectorforge::conflict::advance_sector(&mut sector)` once per tick. Hysteresis is preserved because the simulator itself enforces `HYSTERESIS_TICKS` before flipping `visible_controller`. The command is undoable: revert restores every snapshotted field. |
-| CF5 tick log | `show_tick_log` reads from `BuilderState::tick_log` — a bounded `VecDeque<TickLogEntry>` (capacity `tick_log_capacity`, default 500, in-memory only) that `advance_conflict_ticks` populates after each run. Rows record `tick_index`, `scope` (`TickLogScope::System(SystemId)` or `TickLogScope::World { system, world }`), and the before/after pairs for `momentum`, `intensity`, `defender`, `visible_controller`. Pristine entries (no change) are skipped. The SYSTEM tab filters the log to the focused system. "× clear" empties the deque. |
-| CF6 conflict heatmap | `show_conflict_heatmap_picker` — "Tint systems by fighting intensity" checkbox flips `state.map_view.heatmap_mode` between `HeatmapMode::Off` and `HeatmapMode::ConflictIntensity`. The new variant is registered in [src/export/heatmap.rs](src/export/heatmap.rs) under label "CONFLICT" (red tint 215/70/90) and scores each system as `f32::from(sys.conflict.intensity)`. The MAP panel already routes `state.map_view.heatmap_mode` through `sectorforge_gui_core::heatmap::compute` so no extra rendering plumbing is needed; §C7/§C8 control overlays still win when on. |
+| CF1 per-world conflict editor | [builder/src/builder/panels/conflict.rs](builder/src/builder/panels/conflict.rs) `show_world_conflict_section` — sliders for `momentum` (-100..=100), `intensity` / `mobilisation` (0..=100), DragValues for `started_tick` / `last_change_tick` / `age`, and optional faction combos for `attacker` / `defender` / `visible_controller`. "↺  Re-derive from control" calls [src/analysis/conflict.rs](src/analysis/conflict.rs) `derive_world_conflict(&GeneratedWorld)`. Edits go through `edit_world`. |
+| CF2 per-system view + override | `show_system_conflict_section` — renders `GeneratedSystem::conflict` as a read-only grid and writes nothing while it is drawn. `edit_world` derives the block again with `derive_system_conflict(&sys)` (which itself reads `sys.control.dominant` for `visible_controller`), in the same undo step as the edit of the world. It leaves a block alone that did not match its worlds before; such a block has the button "↺  Roll up from worlds". The checkbox "Edit system conflict directly" records the system id in `BuilderState::system_conflict_override`: the block then does not follow its worlds, and the section is a full editor. The button and the editor dispatch `BuilderCommand::SetSystemConflict { system, before, after }`. The hysteresis window (`conflict::HYSTERESIS_TICKS`) is surfaced inline. |
+| CF3 per-world stability editor | `show_world_conflict_section` — sliders for the 7 `StabilityState` dimensions (`public_order`, `corruption`, `fear`, `rebellion_risk`, `xenos_threat`, `warp_instability`, `famine_or_resource_stress`). "↺  Re-derive stability" calls [src/analysis/stability.rs](src/analysis/stability.rs) `derive_world_stability(&GeneratedWorld, &factions)`. Edits dispatch `BuilderCommand::SetWorldStability { world, before, after }`. |
+| CF4 advance N ticks | `advance_ticks_block` — DragValue for the tick count (`BuilderState::conflict_panel.ticks_to_advance`, default 1) + a "▶  Advance world" or "▶  Advance system" button that calls `BuilderState::advance_conflict_ticks(ticks)`. Both step the whole sector, not only the world or system they stand in. Internally that runs `BuilderCommand::AdvanceConflictTicks { ticks, before_world, before_system, before_dominant }` which snapshots every system and world conflict block plus each system's `control.dominant`, then loops `sectorforge::conflict::advance_sector(&mut sector)` once per tick. Hysteresis is preserved because the simulator itself enforces `HYSTERESIS_TICKS` before flipping `visible_controller`. The command is undoable: revert restores every snapshotted field. The count goes from 1 to 1000. The ticks use the relations as they are now, and the command keeps them, so that a redo gives the same conflicts. |
+| CF5 tick log | `show_tick_log` reads from `BuilderState::conflict_panel.tick_log` — a bounded `VecDeque<TickLogEntry>` (capacity `conflict_panel.tick_log_capacity`, default 500, in-memory only) that `advance_conflict_ticks` populates after each run. Rows record `tick_index`, `scope` (`TickLogScope::System(SystemId)` or `TickLogScope::World { system, world }`), and the before/after pairs for `momentum`, `intensity`, `defender`, `visible_controller`. Pristine entries (no change) are skipped. The SYSTEM tab filters the log to the focused system. "🗑  Clear log" empties the deque. |
+| CF6 conflict heatmap | `show_conflict_heatmap_picker` — "Tint systems by fighting intensity" checkbox flips `state.map_view.heatmap_mode` between `HeatmapMode::Off` and `HeatmapMode::ConflictIntensity`. The mode is registered in [src/export/heatmap.rs](src/export/heatmap.rs) under label "CONFLICT" (red tint 215/70/90) and scores each system as `f32::from(sys.conflict.intensity)`. The MAP panel routes `state.map_view.heatmap_mode` through `sectorforge_gui_core::heatmap::compute`; the §C7/§C8 control overlays win when on. |
 
-`BuilderState` adds three CF fields: `system_conflict_override: BTreeSet<SystemId>`, `conflict_ticks_to_advance: u32`, and `tick_log: VecDeque<TickLogEntry>` (with `tick_log_capacity: usize`). Both default to empty / 1 / empty / 500 in `new_blank` and in the `.sgforge` session loader. The WORLD tab's overlays summary still points at the conflict block via "edit below in §CF1".
+`BuilderState` has four CF fields: `system_conflict_override: BTreeSet<SystemId>`, `conflict_panel.ticks_to_advance: u32`, `conflict_panel.tick_log: VecDeque<TickLogEntry>` and `conflict_panel.tick_log_capacity: usize`. They default to empty / 1 / empty / 500 in `new_blank` and in the `SessionFile` loader.
 
 ### PERSONAE tab — §PER1..§PER6
 
-BUILDER_REQS §18 (PER1..PER5). Dramatis personae are a pure overlay over the finished sector — they live nowhere on `GeneratedSector`, so the builder caches the most recent [`PersonaeReport`](src/analysis/personae.rs) on `BuilderState::personae_report` and rebuilds it via `BuilderState::recompute_personae` (added in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.personae`](builder/src/builder/data_catalogs.rs) and round-trip to `data/personae.toml` through `project_io::save_project_as` / `reload_catalog`.
+BUILDER_REQS §18 (PER1..PER5). Dramatis personae are a pure overlay over the finished sector — they live nowhere on `GeneratedSector`, so the builder caches the most recent [`PersonaeReport`](src/analysis/personae.rs) on `BuilderState::personae_report` and rebuilds it via `BuilderState::recompute_personae` (in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.personae`](builder/src/builder/data_catalogs.rs) and round-trip to `data/personae.toml` through `project_io::save_project_as` / `reload_catalog`.
 
 | Piece | Where it lives |
 |---|---|
-| PER1 per-faction-kind pool editor | [builder/src/builder/panels/personae.rs](builder/src/builder/panels/personae.rs) `show_kind_pools_section` — one `CollapsingHeader` per built-in kind (`imperial`, `mechanicus`, ..., `xenos`) plus any custom kind authored via the "custom kind id" text-entry. Each kind exposes `name_prefixes / name_roots / name_suffixes / single_names / titles / traits` as comma-separated `text_edit_multiline` rows wired to [`KindPools`](src/analysis/personae.rs). Empty fields fall back to the built-in defaults in `src/analysis/personae.rs::default_pool` via `merge_with_defaults`. Name assembly (`personae::assemble_name`) treats a `name_prefix` ending in `'` or `-` as a *name particle* that attaches directly to the root (T'au `"Shas'" + "ui"` ⇒ `"Shas'ui"`); any other prefix is a rank *honorific* and is dropped from the displayed name (the title already carries rank) unless it is needed to keep the sector-wide name unique. "Reset to defaults" removes the per-kind override so the built-in pool resumes. |
-| PER2 per-anchor table + manual editor | `show_persona_table` lists every derived persona (faction / kind / anchor / name / title / traits / agenda) with per-row links that fire `BuilderState::focus_entity` — the system slot links jump to the SYSTEM tab, world anchor links jump to the WORLD tab, `PersonaAnchor::Faction` (org-leadership) links and faction labels jump to FACTIONS. `show_manual_editor` adds/removes `[[manual]]` rows on `PersonaeConfig::manual`; `personae::derive_with` appends them last so manual personae survive every regenerate. |
-| PER3 auto-derive + auto-recompute | `show_header_actions` exposes the "Auto-derive personae" button (calls `BuilderState::recompute_personae`) and a `personae_auto_recompute` toggle that mirrors §H6 / §REL9 — when on, every catalog edit triggers an immediate recompute through `after_catalog_commit`. |
+| PER1 per-faction-kind pool editor | [builder/src/builder/panels/personae.rs](builder/src/builder/panels/personae.rs) `show_kind_pools_section` — one closed section per built-in kind (`imperial`, `mechanicus`, ..., `xenos`) plus every kind made with the field "Add type:" (type id, then Enter). Each kind exposes `name_prefixes / name_roots / name_suffixes / single_names / titles / traits` as comma-separated text fields (`roster::list_field`) wired to [`KindPools`](src/analysis/personae.rs). Empty fields fall back to the built-in defaults in `src/analysis/personae.rs::default_pool` via `merge_with_defaults`. Name assembly (`personae::assemble_name`) treats a `name_prefix` ending in `'` or `-` as a *name particle* that attaches directly to the root (T'au `"Shas'" + "ui"` ⇒ `"Shas'ui"`); any other prefix is a rank *honorific* and is dropped from the displayed name (the title already carries rank) unless it is needed to keep the sector-wide name unique. "↺  Reset to defaults" removes the per-kind override so the built-in pool resumes. A type that is already in the list is refused with a message. |
+| PER2 per-anchor table + manual editor | `show_persona_roster` lists every derived persona; `show_persona_detail` shows the selected one (faction / type / anchor / title / traits / agenda) with links that fire `BuilderState::focus_entity` — the system slot links jump to the SYSTEM tab, world anchor links jump to the WORLD tab, `PersonaAnchor::Faction` (org-leadership) links and faction labels jump to FACTIONS. "✏  Copy to hand-written persona" makes an editable copy of it and opens that below. `show_manual_editor` adds/removes `[[manual]]` rows on `PersonaeConfig::manual`; `personae::derive_with` appends them last so manual personae survive every regenerate. The field "Place" takes a system or `system/world`, typed or picked from the sector; on a system alone the persona counts as the sovereign. |
+| PER3 auto-derive + auto-recompute | `show_header_actions` exposes the "🔄  Regenerate" button (calls `BuilderState::recompute_personae`) and the toggle "Auto-update on edit" (`personae_panel.auto_recompute`), which mirrors §H6 / §REL9 — when on, every catalog edit triggers an immediate recompute through `after_catalog_commit`. |
 | PER4 dominance tier + caps | `show_dominance_section` binds `min_world_dominance` (`Presence` ↦ `Stronghold`), `max_per_world`, and `max_per_system` to the [`PersonaeConfig`](src/analysis/personae.rs) knobs. Higher tier ⇒ fewer worlds anchor personae. Caps are enforced inside `personae::derive_with`. |
-| PER5 agenda derivation tooltip | The agenda string itself is produced by `personae::build_agenda` — when the anchor world has a competing claim the prose calls out the rival faction (`Seeks to {verb} on {world} against {rival} (claim: {kind})`). The panel surfaces the derivation source as an `on_hover_text` tooltip beside each row: `Source: kind = <faction_kind>`, `faction = <faction_id>`, `anchor = system <id> (<slot>)` or `world <system>/<world>`. |
+| PER5 agenda derivation tooltip | The agenda string itself is produced by `personae::build_agenda` — when the anchor world has a competing claim the prose calls out the rival faction (`Seeks to {verb} on {world} against {rival} (claim: {kind})`). The detail pane surfaces the derivation source (type, faction, anchor) as an `on_hover_text` tooltip on the agenda. |
 | PER6 org-leadership leaders | `show_dominance_section` also binds `faction_leaders` (bool) and `min_faction_presence` (u32) on [`PersonaeConfig`](src/analysis/personae.rs). When `faction_leaders` is on, `personae::derive_faction_leaders` walks `GeneratedFaction → subfactions → forces` (id-sorted for determinism) and emits one leader per node whose `max(system_presence, world_presence)` count ≥ `min_faction_presence`. The anchor is `PersonaAnchor::Faction { faction_id, subfaction_id, force_id, tier }` with `tier ∈ {Overall, Subfaction, Force}`; titles come from `personae::tier_titles` and the agenda from `personae::build_faction_agenda` (footprint-based, no world claim). Leaders share the sector-wide `used_names` set so names never collide with geographic personae. |
 
-`BuilderState` adds three personae fields: `personae_report: Option<PersonaeReport>`, `personae_auto_recompute: bool`, and `personae_edit_target: Option<String>`. Defaults: `None` / `true` / `None` in both `new_blank` and the `.sgforge` session loader. The `[inputs].personae` field defaults to `data/personae.toml` and is filled in lazily by `ensure_personae_catalog` on first edit. `synthesize_project_input` now feeds `data_catalogs.personae` to validation / regeneration instead of the previous `PersonaeConfig::default()`.
+`BuilderState` has three personae fields: `personae_report: Option<PersonaeReport>`, `personae_panel.auto_recompute: bool`, and `selection.persona_id: Option<String>`. Defaults: `None` / `true` / `None` in both `new_blank` and the `SessionFile` loader. The first edit or "🔄  Regenerate" fills in `[inputs].personae` with `data/personae.toml`. `synthesize_project_input` feeds `data_catalogs.personae` to validation and generation.
 
 ### HOOKS tab — §HK1..§HK6
 
-BUILDER_REQS §19 (HK1..HK6). Plot hooks are a pure overlay over the finished sector — they live nowhere on `GeneratedSector`, so the builder caches the most recent [`HooksReport`](src/analysis/hooks.rs) on `BuilderState::hooks_report` and rebuilds it via `BuilderState::recompute_hooks` (added in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.hooks`](builder/src/builder/data_catalogs.rs) and round-trip to `data/hooks.toml` through `project_io::save_project_as` / `reload_catalog`.
+BUILDER_REQS §19 (HK1..HK6). Plot hooks are a pure overlay over the finished sector — they live nowhere on `GeneratedSector`, so the builder caches the most recent [`HooksReport`](src/analysis/hooks.rs) on `BuilderState::hooks_report` and rebuilds it via `BuilderState::recompute_hooks` (in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.hooks`](builder/src/builder/data_catalogs.rs) and round-trip to `data/hooks.toml` through `project_io::save_project_as` / `reload_catalog`.
 
 | Piece | Where it lives |
 |---|---|
 | HK1 ranked hook list + kind filter | [builder/src/builder/panels/hooks.rs](builder/src/builder/panels/hooks.rs) `show_filter_row` exposes a `ComboBox` over every `HookKind` variant (`CounterInfiltration`, `Reconquest`, `LostPassage`, `ConvoyEscort`, `BlockadeRun`, `HoldTheLine`, `SealedTombs`, `CrushUprising`, `SealedSystem`, `CultPurge`, `DiplomaticCrisis`, `SuccessionDispute`, `StarvingWorld`, `LifelineLane`); `show_hook_list` renders the cached `BuilderState::hooks_report` rows (`hooks::derive_with` already sorts by descending dramatic weight) with the filter applied on top. |
-| HK2 per-hook detail card | `show_detail_card` reads from `BuilderState::hooks_edit_target` / `selected_hook_id` and renders `id / kind / anchor / weight / gm-only / title / situation / stakes / factions / complications` in a two-column grid. Selecting a row in `show_hook_list` populates both fields so cross-tab links land here first-class. |
+| HK2 per-hook detail card | `show_detail_card` reads from `BuilderState::hooks_panel.edit_target` / `selection.hook_id` and renders `id / kind / anchor / weight / gm-only / title / situation / stakes / factions / complications`. Selecting a row in `show_hook_list` populates both fields so cross-tab links land here first-class. |
 | HK3 manual entry editor | `show_manual_editor` adds/removes entries on `HooksConfig::manual`. Each row exposes id / kind / anchor scope (System / World / Route) / anchor ids / title / situation / stakes / weight / gm-only / factions (CSV) / complications (one per line). |
-| HK4 auto-derive + auto-recompute | `show_header_actions` exposes the "Regenerate hooks" button (calls `BuilderState::recompute_hooks`) and a `hooks_auto_recompute` toggle that mirrors §H6 / §REL9 / §PER3 — when on, every catalog edit triggers an immediate recompute through `after_catalog_commit`. Manual hooks survive every regenerate because `hooks::derive_with` drops any derived hook sharing a manual id and then appends the whole `cfg.manual` block last. |
-| HK5 player-edition toggle | `BuilderState::hooks_player_edition` is flipped by the "player edition (--player)" checkbox in `show_header_actions`; `recompute_hooks` overrides `HooksConfig::hide_hidden_hooks` from this flag every run so the cached report already has `gm_only = true` rows stripped — mirroring the CLI `--player` behaviour. |
-| HK6 click-to-highlight anchor | Every anchor cell in `show_hook_list` and the "highlight on map" button on the detail card route through `anchor_link` → `BuilderState::focus_entity` with the matching `EntityRef::System` / `World` / `Route` (falls back to `EntityRef::Tab(BuilderTab::Map)` when the anchor id is empty). |
+| HK4 auto-derive + auto-recompute | `show_header_actions` exposes the "🔄  Regenerate hooks" button (calls `BuilderState::recompute_hooks`) and the toggle "Auto-refresh on edit" (`hooks_panel.auto_recompute`), which mirrors §H6 / §REL9 / §PER3 — when on, every catalog edit triggers an immediate recompute through `after_catalog_commit`. Manual hooks survive every regenerate because `hooks::derive_with` drops any derived hook sharing a manual id and then appends the whole `cfg.manual` block last. |
+| HK5 player-edition toggle | `BuilderState::hooks_panel.player_edition` is flipped by the "Player edition" checkbox in `show_header_actions`; `recompute_hooks` overrides `HooksConfig::hide_hidden_hooks` from this flag every run so the cached report already has `gm_only = true` rows stripped — mirroring the CLI `--player` behaviour. |
+| HK6 click-to-highlight anchor | The "📍" of every row in `show_hook_list`, and the place and "📍 Highlight on map" on the detail card, route through `anchor_link` → `BuilderState::focus_entity` with the matching `EntityRef::System` / `World` / `Route` (falls back to `EntityRef::Tab(BuilderTab::Map)` when the anchor id is empty). |
 
-`BuilderState` adds five hooks fields: `hooks_report: Option<HooksReport>`, `hooks_auto_recompute: bool`, `hooks_player_edition: bool`, `hooks_filter_kind: Option<HookKind>`, `hooks_edit_target: Option<String>`. Defaults: `None` / `true` / `false` / `None` / `None` in both `new_blank` and the `.sgforge` session loader. The `[inputs].hooks` field defaults to `data/hooks.toml` and is filled in lazily by `ensure_hooks_catalog` on first edit. `HooksConfig::manual` (new field on `src/analysis/hooks.rs::HooksConfig`) is appended after derivation and survives "Regenerate hooks". `synthesize_project_input` now feeds `data_catalogs.hooks` to validation / regeneration instead of defaulting.
+`BuilderState` adds five hooks fields: `hooks_report: Option<HooksReport>`, `hooks_panel.auto_recompute: bool`, `hooks_panel.player_edition: bool`, `hooks_panel.filter_kind: Option<HookKind>`, `hooks_panel.edit_target: Option<String>`. Defaults: `None` / `true` / `false` / `None` / `None` in both `new_blank` and the `SessionFile` loader. The first edit or "🔄  Regenerate hooks" fills in `[inputs].hooks` with `data/hooks.toml`. `synthesize_project_input` feeds `data_catalogs.hooks` to validation and generation.
 
 ### SITES tab — §ST1..§ST4
 
-BUILDER_REQS §20 (ST1..ST4). Planetary sites are a pure overlay over the finished sector — they live nowhere on `GeneratedSector`, so the builder caches the most recent [`SitesReport`](src/gen/sites.rs) on `BuilderState::sites_report` and rebuilds it via `BuilderState::recompute_sites` (added in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.sites`](builder/src/builder/data_catalogs.rs) and round-trip to `data/sites.toml` through `project_io::save_project_as` / `reload_catalog`.
+BUILDER_REQS §20 (ST1..ST4). Planetary sites are a pure overlay over the finished sector — they live nowhere on `GeneratedSector`, so the builder caches the most recent [`SitesReport`](src/gen/sites.rs) on `BuilderState::sites_report` and rebuilds it via `BuilderState::recompute_sites` (in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.sites`](builder/src/builder/data_catalogs.rs) and round-trip to `data/sites.toml` through `project_io::save_project_as` / `reload_catalog`.
 
 | Piece | Where it lives |
 |---|---|
-| ST1 per-world site editor + detail | [builder/src/builder/panels/sites.rs](builder/src/builder/panels/sites.rs) `show_filter_row` exposes a `ComboBox` over every `SiteKind` variant (governor's palace, cathedral spire, manufactorum, underhive sump-city, void elevator, star-fort dockyard, quarantine zone, xenos ruin, pilgrim necropolis, astropathic choir, Arbites precinct, data-vault, disputed shrine, penal mine, black-market enclave, cult safehouse, crashed voidship, agri granary, forge reactor, tomb complex, naval anchorage); `show_site_list` renders the cached `BuilderState::sites_report` rows (grouped by world id and sorted inside `sites::derive_with`) with the filter applied on top. Row click sets `BuilderState::selection.site_id` and fires `focus_entity(EntityRef::World)`. `show_detail_card` reads `selection.site_id` and renders `id / kind / system+world (link) / region / name / controller (faction link) / public+actual status / known-to / tags / hook` in a two-column grid. |
-| ST2 auto-derive + manual survive | `show_header_actions` exposes the "Auto-derive sites" button (calls `BuilderState::recompute_sites`) and a `sites_auto_recompute` toggle that mirrors §PER3 / §HK4 — when on, every catalog edit triggers an immediate recompute through `after_catalog_commit`. Manual sites survive every regenerate because `sites::derive_with` appends the whole `cfg.manual` block after sorting the derived rows. `show_manual_editor` adds/removes entries on `SitesConfig::manual` with id / kind / system+world ids / name / controller / public+actual status pickers / known-to (CSV) / tags (CSV) / hook fields. |
-| ST3 player-edition toggle | `BuilderState::sites_player_edition` is flipped by the "player edition (--player)" checkbox in `show_header_actions`; `recompute_sites` overrides `SitesConfig::player_edition` from this flag every run so the cached report drops rows where `public_status != actual_status` — mirroring the CLI `--player` behaviour. The detail card and the list grid also hide the `Actual` column when the flag is on. |
-| ST4 sites.toml editor + round-trip | `show_config_section` binds `SitesConfig::max_per_world` (DragValue, 0..=32) and `SitesConfig::skip_uninhabited` (checkbox). The shared `panels::catalog_save_row` writes `data/sites.toml` through `project_io::save_project` (`[inputs].sites` defaults to `data/sites.toml` and is filled in lazily by `ensure_sites_catalog` on first edit). `project_io::catalogs_from_input` / `save_project_as` / `reload_catalog` and the file watcher round-trip the file alongside the other catalogs. |
+| ST1 per-world site editor + detail | [builder/src/builder/panels/sites.rs](builder/src/builder/panels/sites.rs) `show_filter_row` exposes a `ComboBox` over every `SiteKind` variant (governor's palace, cathedral spire, manufactorum, underhive sump-city, void elevator, star-fort dockyard, quarantine zone, xenos ruin, pilgrim necropolis, astropathic choir, Arbites precinct, data-vault, disputed shrine, penal mine, black-market enclave, cult safehouse, crashed voidship, agri granary, forge reactor, tomb complex, naval anchorage); `show_world_roster` lists the worlds on the left, with the number of their sites; `show_site_list` renders the sites of the picked world from the cached `BuilderState::sites_report`, with the filter applied on top. A click on the ID of a site sets `BuilderState::selection.site_id` and opens its world in the WORLD tab (`focus_entity(EntityRef::World)`). `show_detail_card` reads `selection.site_id` and renders `id / kind / system+world (link) / region / name / controller (faction link) / public+actual status / known-to / tags / hook`. |
+| ST2 auto-derive + manual survive | `show_header_actions` exposes the "🔄  Regenerate sites" button (calls `BuilderState::recompute_sites`) and the toggle "Regenerate after every edit" (`sites_panel.auto_recompute`), which mirrors §PER3 / §HK4 — when on, every catalog edit triggers an immediate recompute through `after_catalog_commit`. Manual sites survive every regenerate because `sites::derive_with` adds the whole `cfg.manual` block to the derived rows. `show_manual_editor` adds/removes entries on `SitesConfig::manual` with id / kind / system+world ids / name / controller / public+actual status pickers / known-to (CSV) / tags (CSV) / hook fields. |
+| ST3 player-edition toggle | `BuilderState::sites_panel.player_edition` is flipped by the "Players' view" checkbox in `show_header_actions`; `recompute_sites` overrides `SitesConfig::player_edition` from this flag every run so the cached report drops derived rows where `public_status != actual_status` — mirroring the CLI `--player` behaviour. Hand-added sites whose true status differs are left out too. The list and the detail card also hide "True status" when the flag is on. |
+| ST4 sites.toml editor + round-trip | `show_config_section` binds `SitesConfig::max_per_world` (DragValue, 0..=32) and `SitesConfig::skip_uninhabited` (checkbox). The shared `panels::catalog_save_row` writes `data/sites.toml` through `project_io::save_project` (the first edit or "🔄  Regenerate sites" fills in `[inputs].sites` with `data/sites.toml`). `project_io::catalogs_from_input` / `save_project_as` / `reload_catalog` and the file watcher round-trip the file alongside the other catalogs. |
 
-`BuilderState` adds five sites fields: `sites_report: Option<SitesReport>`, `sites_auto_recompute: bool`, `sites_player_edition: bool`, `sites_filter_kind: Option<SiteKind>`, `selected_site_id: Option<String>`. Defaults: `None` / `true` / `false` / `None` / `None` in both `new_blank` and the `.sgforge` session loader. `DataCatalogs::sites: Option<SitesConfig>` mirrors the on-disk file; the [`SitesConfig::manual`](src/gen/sites.rs) field — already present from §46 PSI2 — is appended after derivation and survives "Auto-derive sites". `synthesize_project_input` now feeds `data_catalogs.sites` to validation / regeneration instead of `SitesConfig::default()`.
+`BuilderState` adds five sites fields: `sites_report: Option<SitesReport>`, `sites_panel.auto_recompute: bool`, `sites_panel.player_edition: bool`, `sites_panel.filter_kind: Option<SiteKind>`, `selection.site_id: Option<String>`. Defaults: `None` / `true` / `false` / `None` / `None` in both `new_blank` and the `SessionFile` loader. `DataCatalogs::sites: Option<SitesConfig>` mirrors the on-disk file. `synthesize_project_input` feeds `data_catalogs.sites` to validation and generation.
 
 ### MISSIONS tab — §M1..§M5
 
-BUILDER_REQS §21 (M1..M5). Mission seeds are a pure overlay over the finished sector — they live nowhere on `GeneratedSector`, so the builder caches the most recent [`MissionsReport`](src/analysis/missions.rs) on `BuilderState::missions_report` and rebuilds it via `BuilderState::recompute_missions` (added in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.missions`](builder/src/builder/data_catalogs.rs) and round-trip to `data/missions.toml` through `project_io::save_project_as` / `reload_catalog`.
+BUILDER_REQS §21 (M1..M5). Mission seeds are a pure overlay over the finished sector — they live nowhere on `GeneratedSector`, so the builder caches the most recent [`MissionsReport`](src/analysis/missions.rs) on `BuilderState::missions_report` and rebuilds it via `BuilderState::recompute_missions` (in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.missions`](builder/src/builder/data_catalogs.rs) and round-trip to `data/missions.toml` through `project_io::save_project_as` / `reload_catalog`.
 
 | Piece | Where it lives |
 |---|---|
-| M1 mission list + detail card | [builder/src/builder/panels/missions.rs](builder/src/builder/panels/missions.rs) `show_filter_row` exposes a `ComboBox` over every `MissionKind` variant (`investigate`, `escort`, `sabotage`, `diplomacy`, `assassination`, `recovery`, `defense`, `exploration`); `show_mission_list` renders the cached `BuilderState::missions_report` rows (sorted inside `missions::derive_with` by descending weight, then id) with the filter applied on top. Row click sets `BuilderState::selected_mission_id` / `missions_edit_target`. `show_detail_card` reads from `missions_edit_target` / `selected_mission_id` and renders `id / kind / title / patron (faction link) / target (faction link) / primary + secondary location (link) / routes (route links) / objective / hidden complication / reward / consequence / scale / visibility / weight` in a two-column grid. |
-| M2 manual mission editor | `show_manual_editor` adds/removes entries on `MissionsConfig::manual`. Each row exposes id / kind picker / title / patron + target faction id / `primary_location` text (`sys` or `sys/world`) / secondary location / route-id CSV / objective / hidden complication / reward / consequence / scale + visibility pickers / weight DragValue / GM-only checkbox. New rows are seeded with `blank_manual_mission` so each row starts with stable defaults. |
-| M3 auto-derive + manual survive | `show_header_actions` exposes the "Auto-derive missions" button (calls `BuilderState::recompute_missions`) and a `missions_auto_recompute` toggle that mirrors §PER3 / §HK4 / §ST2 — when on, every catalog edit triggers an immediate recompute through `after_catalog_commit`. Manual missions survive every regenerate because `missions::derive_with` now extends the working list with `cfg.manual` after the per-anchor cap pass and then re-sorts by `weight desc, id` so manual entries keep their authored priority. |
-| M4 player-edition toggle | `BuilderState::missions_player_edition` is flipped by the "player edition (--player)" checkbox in `show_header_actions`; `recompute_missions` overrides `MissionsConfig::player_edition` from this flag every run so the cached report drops `gm_only = true` rows — mirroring the CLI `--player` behaviour. The list grid hides the `GM` column and the detail card hides the hidden-complication row under the same flag. |
-| M5 click-to-highlight location | Every "highlight" button on the list, the detail card's primary / secondary location links, and the route id links route through `focus_primary_location` → `BuilderState::focus_entity` with the matching `EntityRef::System` / `EntityRef::World` / `EntityRef::Route`. The helper parses the mission's `primary_location` string (`sys` or `sys/world`); when the string is empty it falls back to the first route id (when present) or `EntityRef::Tab(BuilderTab::Map)`. |
+| M1 mission list + detail card | [builder/src/builder/panels/missions.rs](builder/src/builder/panels/missions.rs) `show_filter_row` exposes a `ComboBox` over every `MissionKind` variant (`investigate`, `escort`, `sabotage`, `diplomacy`, `assassination`, `recovery`, `defense`, `exploration`); `show_mission_list` renders the cached `BuilderState::missions_report` rows (sorted inside `missions::derive_with` by descending weight, then id) with the filter applied on top. Row click sets `BuilderState::selection.mission_id` / `missions_panel.edit_target`. `show_detail_card` reads from `missions_panel.edit_target` / `selection.mission_id` and renders `id / kind / title / patron (faction link) / target (faction link) / primary + secondary location (link) / routes (route links) / objective / hidden complication / reward / consequence / scale / visibility / weight`. |
+| M2 manual mission editor | `show_manual_editor` adds/removes entries on `MissionsConfig::manual`. Each row exposes id / kind picker / title / patron + target faction id / `primary_location` (picked from the sector, or typed as `sys` or `sys/world`) / secondary location / route-id CSV / objective / hidden complication / reward / consequence / scale + visibility pickers / weight DragValue / GM-only checkbox. New rows are seeded with `blank_manual_mission` so each row starts with stable defaults. |
+| M3 auto-derive + manual survive | `show_header_actions` exposes the "🔄  Auto-derive missions" button (calls `BuilderState::recompute_missions`) and the toggle "Re-suggest as I edit" (`missions_panel.auto_recompute`), which mirrors §PER3 / §HK4 / §ST2 — when on, every catalog edit triggers an immediate recompute through `after_catalog_commit`. Manual missions survive every regenerate because `missions::derive_with` extends the working list with `cfg.manual` after the per-anchor cap pass and then re-sorts by `weight desc, id` so manual entries keep their authored priority. |
+| M4 player-edition toggle | `BuilderState::missions_panel.player_edition` is flipped by the "Player edition" checkbox in `show_header_actions`; `recompute_missions` overrides `MissionsConfig::player_edition` from this flag every run so the cached report drops derived `gm_only = true` rows — mirroring the CLI `--player` behaviour. Hand-written missions with "Hide from players" are left out too, and the `missions.json` for players has no hidden complication. The list hides the mark "GM" and the detail card hides the hidden-complication row under the same flag. |
+| M5 click-to-highlight location | The "📍" of every row, and on the detail card the location links and "📍 Highlight primary" / "📍 Highlight secondary", route through `focus_primary_location` → `BuilderState::focus_entity` with the matching `EntityRef::System` / `EntityRef::World`; the route links open `EntityRef::Route`. The helper parses the mission's `primary_location` string (`sys` or `sys/world`); when the string is empty it falls back to the first route id (when present) or `EntityRef::Tab(BuilderTab::Map)`. |
 
-`BuilderState` adds six missions fields: `missions_report: Option<MissionsReport>`, `missions_auto_recompute: bool`, `missions_player_edition: bool`, `missions_filter_kind: Option<MissionKind>`, `selected_mission_id: Option<String>`, `missions_edit_target: Option<String>`. Defaults: `None` / `true` / `false` / `None` / `None` / `None` in both `new_blank` and the `.sgforge` session loader. `DataCatalogs::missions: Option<MissionsConfig>` mirrors the on-disk file; the new `MissionsConfig::manual` field on [src/analysis/missions.rs](src/analysis/missions.rs) is appended after derivation and survives "Auto-derive missions". `[inputs].missions` was added to `src/loading/config.rs::InputConfig` and `src/loading/input.rs` parses the file into `ProjectInput::missions`; `synthesize_project_input` now feeds `data_catalogs.missions` to validation / regeneration instead of `MissionsConfig::default()`.
+`BuilderState` adds six missions fields: `missions_report: Option<MissionsReport>`, `missions_panel.auto_recompute: bool`, `missions_panel.player_edition: bool`, `missions_panel.filter_kind: Option<MissionKind>`, `selection.mission_id: Option<String>`, `missions_panel.edit_target: Option<String>`. Defaults: `None` / `true` / `false` / `None` / `None` / `None` in both `new_blank` and the `SessionFile` loader. `DataCatalogs::missions: Option<MissionsConfig>` mirrors the on-disk file. `src/loading/input.rs` parses `[inputs].missions` into `ProjectCatalogs::missions`; `synthesize_project_input` feeds `data_catalogs.missions` to validation and generation.
 
 ### PROSE tab — §PR1..§PR4
 
-BUILDER_REQS §22 (PR1..PR4). The gazetteer prose is a pure overlay over the finished sector — it lives nowhere on `GeneratedSector`, so the builder caches the most recent [`ProseReport`](src/analysis/prose.rs) on `BuilderState::prose_report` and rebuilds it via `BuilderState::recompute_prose` (added in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.prose`](builder/src/builder/data_catalogs.rs) and round-trip to `data/prose.toml` through `project_io::save_project_as` / `reload_catalog`.
+BUILDER_REQS §22 (PR1..PR4). The gazetteer prose is a pure overlay over the finished sector — it lives nowhere on `GeneratedSector`, so the builder caches the most recent [`ProseReport`](src/analysis/prose.rs) on `BuilderState::prose_report` and rebuilds it via `BuilderState::recompute_prose` (in [builder/src/builder/state/derivations.rs](builder/src/builder/state/derivations.rs)). Catalog edits land in [`data_catalogs.prose`](builder/src/builder/data_catalogs.rs) and round-trip to `data/prose.toml` through `project_io::save_project_as` / `reload_catalog`.
 
 | Piece | Where it lives |
 |---|---|
-| PR1 per-system prose editor + override toggle | [builder/src/builder/panels/prose.rs](builder/src/builder/panels/prose.rs) `show_system_editor` — system picker (`ComboBox` seeded from `BuilderState::selected_prose_system_id`, falling through to `BuilderState::selected_system_id` on first focus) plus an "Override" checkbox that flips `ProseConfig::overrides::systems` for the chosen `SystemId`. The first toggle seeds the override with `entry.paragraphs.join("\n\n")` so the user edits in place; "Revert to derived" removes the entry. The derived paragraphs stay cached on [`SystemProse::derived_paragraphs`](src/analysis/prose.rs) inside the active report so the "Derived paragraphs (read-only)" collapsing block can restore them without re-running derivation. Overrides survive every "Regenerate prose" because they live inside `data_catalogs.prose` and `prose::derive_with` re-applies them after the deterministic derivation pass. A `→ system tab` link beside the picker fires `BuilderState::focus_entity(EntityRef::System(_))` so authors can flip to the SYSTEM tab while drafting prose. |
-| PR2 per-sector overview editor | `show_overview_editor` mirrors §PR1 against `ProseConfig::overrides::overview`. `ProseReport::overview_is_override` reflects the toggle state so the panel surfaces an "AUTHORED" badge next to the override; blank / whitespace-only overrides fall back to the derived overview at derive time. |
+| PR1 per-system prose editor + override toggle | [builder/src/builder/panels/prose.rs](builder/src/builder/panels/prose.rs) `show_system_selector` — system picker (`ComboBox` seeded from `BuilderState::selection.prose_system_id`, falling through to `BuilderState::selection.system_id` on first focus) — and `show_system_editor` with a "Write my own" checkbox that flips `ProseConfig::overrides::systems` for the chosen `SystemId`. The first toggle seeds the override with `entry.paragraphs.join("\n\n")` so the user edits in place; "↺  Use generated text" removes the entry. The derived paragraphs stay cached on [`SystemProse::derived_paragraphs`](src/analysis/prose.rs) inside the active report so the "Generated text (for reference)" collapsing block can show them without re-running derivation. Overrides survive every "Regenerate prose" because they live inside `data_catalogs.prose` and `prose::derive_with` re-applies them after the deterministic derivation pass. An "Open in System tab  →" link beside the picker fires `BuilderState::focus_entity(EntityRef::System(_))` so authors can flip to the SYSTEM tab while drafting prose. |
+| PR2 per-sector overview editor | `show_overview_editor` mirrors §PR1 against `ProseConfig::overrides::overview`. `ProseReport::overview_is_override` reflects the toggle state so the panel shows "Hand-written" or "Generated" next to it; blank / whitespace-only overrides fall back to the derived overview at derive time. |
 | PR3 tone preset selector | `show_tone_section` exposes a `ComboBox` over [`ProseTone::Gazetteer`] / [`ProseTone::Dispatch`] bound to `ProseConfig::tone`, plus include-overview / include-per-system checkboxes that mirror the CLI knobs. Changing the tone rewrites the derived paragraphs on the next recompute; overrides are untouched because they store the manual text verbatim. |
-| PR4 regenerate + auto-recompute + manual survive | `show_header_actions` exposes the "Regenerate prose" button (calls `BuilderState::recompute_prose`) and a `prose_auto_recompute` toggle that mirrors §PER3 / §HK4 / §ST2 / §M3 — when on, every catalog edit triggers an immediate recompute through `on_catalog_edited`. Manual overrides survive every regenerate because `prose::derive_with` re-applies the [`ProseOverrides`](src/analysis/prose.rs) block after the deterministic derivation. The shared `panels::catalog_save_row` writes `data/prose.toml` through `project_io::save_project` (`[inputs].prose` defaults to `data/prose.toml` and is filled in lazily by `ensure_prose_catalog` on first edit). The `sectorforge prose` CLI also honours `[inputs].prose` when `--project` is supplied — overrides survive on the CLI path too. |
+| PR4 regenerate + auto-recompute + manual survive | `show_header_actions` exposes the "🔄  Regenerate prose" button (calls `BuilderState::recompute_prose`) and the toggle "Auto-refresh on edit" (`prose_auto_recompute`), which mirrors §PER3 / §HK4 / §ST2 / §M3 — when on, every catalog edit triggers an immediate recompute through `on_catalog_edited`. Manual overrides survive every regenerate because `prose::derive_with` re-applies the [`ProseOverrides`](src/analysis/prose.rs) block after the deterministic derivation. The shared `panels::catalog_save_row` writes `data/prose.toml` through `project_io::save_project` (the first edit or "🔄  Regenerate prose" fills in `[inputs].prose` with `data/prose.toml`). The `sectorforge prose` CLI also honours `[inputs].prose` when `--project` is supplied — overrides survive on the CLI path too. |
 
-`BuilderState` adds three prose fields: `prose_report: Option<ProseReport>`, `prose_auto_recompute: bool`, and `selected_prose_system_id: Option<SystemId>`. Defaults: `None` / `true` / `None` in both `new_blank` and the `.sgforge` session loader. `DataCatalogs::prose: Option<ProseConfig>` mirrors the on-disk file. `ProseConfig` (in [src/analysis/prose.rs](src/analysis/prose.rs)) grew a new `overrides: ProseOverrides` field — `overview: Option<String>` + `systems: BTreeMap<SystemId, String>` — which is applied after derivation and survives "Regenerate prose"; the `ProseReport` and per-system `SystemProse` rows surface `overview_is_override` / `is_override` / `derived_paragraphs` so the panel can flag authored rows and keep the original derivation reachable. `[inputs].prose` was added to `src/loading/config.rs::InputConfig` and `src/loading/input.rs` parses the file into `ProjectInput::prose`; `synthesize_project_input` now feeds `data_catalogs.prose` to validation / regeneration instead of `ProseConfig::default()`.
+`BuilderState` adds three prose fields: `prose_report: Option<ProseReport>`, `prose_auto_recompute: bool`, and `selection.prose_system_id: Option<SystemId>`. Defaults: `None` / `true` / `None` in both `new_blank` and the `SessionFile` loader. `DataCatalogs::prose: Option<ProseConfig>` mirrors the on-disk file. `ProseConfig` (in [src/analysis/prose.rs](src/analysis/prose.rs)) has the field `overrides: ProseOverrides` — `overview: Option<String>` + `systems: BTreeMap<SystemId, String>`; the `ProseReport` and per-system `SystemProse` rows surface `overview_is_override` / `is_override` / `derived_paragraphs` so the panel can flag authored rows and keep the original derivation reachable. `src/loading/input.rs` parses `[inputs].prose` into `ProjectCatalogs::prose`; `synthesize_project_input` feeds `data_catalogs.prose` to validation and generation.
 
 ### BRIEFING tab — §BR1..§BR5
 
@@ -3613,121 +3802,121 @@ BUILDER_REQS §23 (BR1..BR5). The briefing tab is a stateless transform over the
 
 | Piece | Where it lives |
 |---|---|
-| BR1 preset picker | [builder/src/builder/panels/briefing.rs](builder/src/builder/panels/briefing.rs) `show_preset_row` renders a `ComboBox` over the six built-in [`AudiencePreset`](src/analysis/briefing.rs) variants — `GmFullTruth`, `ImperialNavy`, `Inquisition`, `RogueTrader`, `LocalGovernor`, `PublicAtlas`. The selected variant is stored on `BuilderState::briefing_preset` (default `GmFullTruth`); changing the preset calls `invalidate_preview` so the cached `briefing_preview_md` / `briefing_preview_pack` are dropped and the next "Generate briefing" pass rebuilds against the new audience. |
-| BR2 observer-faction picker | `show_observer_row` enumerates `state.sector.factions` into a `ComboBox` whose value lives on `BuilderState::briefing_observer: Option<FactionId>` (default `None`). When `Some`, `build_profile` writes the id into `BriefingProfile::observer_faction` so `briefing::apply` keeps only that observer's intel sub-record on each system and filters Hidden-tier presences through the observer's `visibility` floor; when `None`, every non-observer intel record is dropped. |
-| BR3 min-confidence slider | `show_confidence_row` binds `BuilderState::briefing_min_confidence` (default 30, matches `BriefingProfile::default`) to a 0..=100 `egui::Slider`. `effective_min_confidence` re-runs the preset's own floor (e.g. `PublicAtlas` floors at 80, `Inquisition` ceilings at 20) and surfaces the post-clamp value next to the slider so the GM sees what the audience preset will actually enforce after layering. |
-| BR4 generate + redacted preview | `show_generate_row` → `regenerate_preview` builds a `BriefingProfile` via `build_profile`, calls [`sectorforge::apply_briefing`](src/lib.rs) and stores the returned `BriefingPack` on `BuilderState::briefing_preview_pack` plus the rendered Markdown (`briefing::render_markdown`) on `BuilderState::briefing_preview_md`. `show_preview` renders the Markdown verbatim in a scrollable monospace `TextEdit::multiline` so the GM can review the redacted output before exporting. Any change to preset / observer / confidence calls `invalidate_preview` so a stale preview can't drift away from the controls. |
-| BR5 export to folder | `show_export_row` pairs a "Choose export folder…" button (a `rfd::FileDialog::pick_folder` that stamps `BuilderState::briefing_export_dir`) with an "Export .md + .json" button enabled only when both the folder and the cached pack exist. The export calls [`sectorforge::write_briefing`](src/lib.rs) which writes `briefing-<profile_id>.md` and `briefing-<profile_id>.json` into the picked folder; success and failure both surface through `ModalKind::Message`. The folder selection persists so a "tweak → export" loop only requires one folder pick. |
+| BR1 preset picker | [builder/src/builder/panels/briefing.rs](builder/src/builder/panels/briefing.rs) `show_preset_row` renders a `ComboBox` over the six built-in [`AudiencePreset`](src/analysis/briefing.rs) variants — `GmFullTruth`, `ImperialNavy`, `Inquisition`, `RogueTrader`, `LocalGovernor`, `PublicAtlas`. The selected variant is stored on `BuilderState::briefing_panel.preset` (default `GmFullTruth`); changing the preset calls `invalidate_preview` so the cached `briefing_panel.preview_md` / `briefing_panel.preview_pack` are dropped and the next "Generate briefing" pass rebuilds against the new audience. |
+| BR2 observer-faction picker | `show_observer_row` enumerates `state.sector.factions` into a `ComboBox` whose value lives on `BuilderState::briefing_panel.observer: Option<FactionId>` (default `None`). When `Some`, `build_profile` writes the id into `BriefingProfile::observer_faction` so `briefing::apply` keeps only that observer's intel sub-record on each system and filters Hidden-tier presences through the observer's `visibility` floor; when `None`, all intel is left out, except for the GM. |
+| BR3 min-confidence slider | `show_confidence_row` binds `BuilderState::briefing_panel.min_confidence` (default 30, matches `BriefingProfile::default`) to a 0..=100 `egui::Slider`. A preset can set its own floor (e.g. `PublicAtlas` takes 80, `Inquisition` at most 20, the GM always 0); a line below the slider then names the value (`effective_min_confidence`). |
+| BR4 generate + redacted preview | "🔄  Generate briefing" (`show_generate_row` → `regenerate_preview`) brings relations, economy and history up to date like a save (`refresh_for_save`), builds a `BriefingProfile` via `build_profile`, calls [`sectorforge::apply_briefing`](src/lib.rs) and stores the returned `BriefingPack` on `BuilderState::briefing_panel.preview_pack` plus the rendered Markdown (`briefing::render_markdown`) on `BuilderState::briefing_panel.preview_md`. `show_preview` renders the Markdown verbatim in a scrollable monospace `TextEdit::multiline` so the GM can review the redacted output before exporting. Any change to preset / observer / confidence calls `invalidate_preview` so a stale preview can't drift away from the controls. After a change of the sector the preview is made again by itself when the tab is shown. The preview is as high as the tab, at least 360. |
+| BR5 export to folder | `show_export_row` pairs a "📂  Choose folder…" button (`gui_core::dialogs::export_folder_button`, which stamps `BuilderState::briefing_panel.export_dir`; on a web page the folder is always `/Downloads/briefing`) with a "💾  Export .md + .json" button enabled only when both the folder and the cached pack exist. The export calls [`sectorforge::write_briefing`](src/lib.rs) which writes `briefing-<profile_id>.md` and `briefing-<profile_id>.json` into the picked folder; success and failure both surface through `ModalKind::Message`. The folder stays chosen for the next export. |
 
-`BuilderState` adds six briefing fields: `briefing_preset: AudiencePreset`, `briefing_observer: Option<FactionId>`, `briefing_min_confidence: u8`, `briefing_preview_md: Option<String>`, `briefing_preview_pack: Option<BriefingPack>`, `briefing_export_dir: Option<Utf8PathBuf>`. Defaults: `GmFullTruth` / `None` / `30` / `None` / `None` / `None` in both `new_blank` and the `.sgforge` session loader. No `[inputs].briefing` plumbing — the panel never touches disk except through the exporter, so the `BriefingFile` profile-catalog format in [src/analysis/briefing.rs](src/analysis/briefing.rs) stays a CLI-only feature for now.
+`BuilderState` adds six briefing fields: `briefing_panel.preset: AudiencePreset`, `briefing_panel.observer: Option<FactionId>`, `briefing_panel.min_confidence: u8`, `briefing_panel.preview_md: Option<String>`, `briefing_panel.preview_pack: Option<BriefingPack>`, `briefing_panel.export_dir: Option<Utf8PathBuf>`. Defaults: `GmFullTruth` / `None` / `30` / `None` / `None` / `None` in both `new_blank` and the `SessionFile` loader. No `[inputs].briefing` plumbing — the panel never touches disk except through the exporter.
 
 ### INTERESTINGNESS tab — §INT1..§INT4
 
-BUILDER_REQS §24 (INT1..INT4). The interestingness scorecard is a stateless transform over the live sector — there is no `interestingness.toml` to load; the panel keeps the profile choice plus any per-profile threshold overrides on `BuilderState` and rebuilds an [`InterestingnessConfig`](src/analysis/interestingness.rs) on every "Score sector" press. The cached `InterestingnessReport` drives both the headline score and the §INT3 per-metric chart, so they always agree.
+BUILDER_REQS §24 (INT1..INT4). The interestingness scorecard is a stateless transform over the live sector — there is no `interestingness.toml` to load; the panel keeps the profile choice plus any per-profile threshold overrides on `BuilderState` and rebuilds an [`InterestingnessConfig`](src/analysis/interestingness.rs) on every press of "▶  Score sector", and by itself after a change of the sector, once there is a score. The cached `InterestingnessReport` drives both the headline score and the §INT3 per-metric chart, so they always agree.
 
 | Piece | Where it lives |
 |---|---|
-| INT1 profile picker | [builder/src/builder/panels/interestingness.rs](builder/src/builder/panels/interestingness.rs) `show_profile_row` renders a `ComboBox` over the five built-in [`ProfileId`](src/analysis/interestingness.rs) variants — `PoliticalSandbox`, `GrimCollapse`, `Mercantile`, `Villainous`, `Frontier`. The selection stores on `BuilderState::interestingness_profile` (default `PoliticalSandbox`); switching the profile clears `interestingness_report` and the §INT4 `interestingness_custom_pick` scratch so the next score rebuilds against the new bands and the picker starts fresh. Per-profile override tables in `interestingness_custom_overrides` survive the switch. |
-| INT2 score sector + strengths/weaknesses | `show_score_row` → `rescore` builds an `InterestingnessConfig` via `build_config` (live profile + any overrides for that profile) and calls [`sectorforge::derive_interestingness_with`](src/lib.rs). The returned `InterestingnessReport` is cached on `BuilderState::interestingness_report`. The headline reads `Overall: N / 100` with a green / amber / red colour ramp keyed on the score; the strengths and weaknesses lists below are rendered straight from `report.strengths` / `report.weaknesses`. |
-| INT3 per-metric bar chart | `show_metrics_chart` walks `report.metric_scores` and calls `draw_metric_row`, which allocates an 18-pixel-tall track (`ui.allocate_exact_size` + `ui.painter_at`) and paints a dark-grey background spanning `[0, vmax]` (`vmax = max(target_high * 1.5, observed * 1.2, 1.0)`), shades the `[target_low, target_high]` band in green, draws a 2-pixel white tick at `observed`, and frames the whole row with a 1-pixel border. The trailing label reads `obs … · band … · fit …% · w …` and inherits the same green / amber / red colour ramp as the overall badge. |
-| INT4 per-profile threshold overrides | `show_custom_editor` reads / writes `BuilderState::interestingness_custom_overrides: BTreeMap<String, BTreeMap<String, MetricTarget>>`, keyed on the snake-case profile id (`political_sandbox`, `grim_collapse`, `mercantile`, `villainous`, `frontier`) so each profile keeps its own override table. `show_add_override_row` exposes a `ComboBox` over `METRIC_CATALOG` (the same metric names the library's `observed_metrics` table publishes) and seeds a new override via `seed_target`, which queries the library through a one-shot `derive_interestingness_with` so the seed never drifts from the scorer. Existing overrides expose `DragValue` editors for `low / high / floor / ceil / weight`, an `∞ / set finite ceil` toggle for the `f32::INFINITY` ceil sentinel, and a "Remove" button that drops the override (and prunes the per-profile sub-map when empty) so the metric reverts to its built-in band. Every add / edit / remove clears `interestingness_report` so the chart never paints stale bands. |
+| INT1 profile picker | [builder/src/builder/panels/interestingness.rs](builder/src/builder/panels/interestingness.rs) `show_profile_row` renders a `ComboBox` over the five built-in [`ProfileId`](src/analysis/interestingness.rs) variants — `PoliticalSandbox`, `GrimCollapse`, `Mercantile`, `Villainous`, `Frontier`. The selection stores on `BuilderState::interestingness_panel.profile` (default `PoliticalSandbox`); switching the profile clears `interestingness_panel.report` and the §INT4 `interestingness_panel.custom_pick` scratch so the next score rebuilds against the new bands and the picker starts fresh. Per-profile override tables in `interestingness_panel.custom_overrides` survive the switch. |
+| INT2 score sector + strengths/weaknesses | `show_score_row` → `rescore` builds an `InterestingnessConfig` via `build_config` (live profile + any overrides for that profile) and calls [`sectorforge::derive_interestingness_with`](src/lib.rs). The returned `InterestingnessReport` is cached on `BuilderState::interestingness_panel.report`. The headline reads `Overall: N / 100` with a green / amber / red colour ramp keyed on the score; the strengths and weaknesses lists below are come from `report.strengths` / `report.weaknesses` through `score_line`, with the names that the tab shows. |
+| INT3 per-metric bar chart | `show_metrics_chart` walks `report.metric_scores` and calls `draw_metric_row`, which allocates an 18-pixel-tall track and paints (with the helpers of `palette`) a dark-grey background spanning `[0, vmax]` (`vmax = max(target_high * 1.5, observed * 1.2, 1.0)`), shades the `[target_low, target_high]` band in green, draws a 2-pixel white tick at `observed`, and frames the whole row with a 1-pixel border. The line below the bar reads `now … · ideal … to … · fit …% · weight …` and has the same green / amber / red colour ramp as the overall badge. |
+| INT4 per-profile threshold overrides | `show_custom_editor` reads / writes `BuilderState::interestingness_panel.custom_overrides: BTreeMap<String, BTreeMap<String, MetricTarget>>`, keyed on the snake-case profile id (`political_sandbox`, `grim_collapse`, `mercantile`, `villainous`, `frontier`) so each profile keeps its own override table. `show_add_override_row` exposes a `ComboBox` over `METRIC_CATALOG` (the same metric names the library's `observed_metrics` table publishes) and seeds a new override via `seed_target`, which queries the library through a one-shot `derive_interestingness_with` so the seed never drifts from the scorer. Existing overrides expose `DragValue` editors for `low / high / floor / ceil / weight`, an "∞" / "set limit" button for the `f32::INFINITY` ceil sentinel, and a "↺  Reset" button that drops the override (and prunes the per-profile sub-map when empty) so the metric reverts to its built-in band. Every add / edit / remove clears `interestingness_panel.report` so the chart never paints stale bands. |
 
-`BuilderState` adds four interestingness fields: `interestingness_profile: ProfileId`, `interestingness_report: Option<InterestingnessReport>`, `interestingness_custom_overrides: BTreeMap<String, BTreeMap<String, MetricTarget>>`, `interestingness_custom_pick: String`. Defaults: `PoliticalSandbox` / `None` / empty / empty in both `new_blank` and the `.sgforge` session loader. No `[inputs].interestingness` plumbing — the panel never touches disk and the CLI's `interestingness` runner consumes its own profile parser, so the override tables stay purely in-memory editor scratch.
+`BuilderState` adds four interestingness fields: `interestingness_panel.profile: ProfileId`, `interestingness_panel.report: Option<InterestingnessReport>`, `interestingness_panel.custom_overrides: BTreeMap<String, BTreeMap<String, MetricTarget>>`, `interestingness_panel.custom_pick: String`. Defaults: `PoliticalSandbox` / `None` / empty / empty in both `new_blank` and the `SessionFile` loader. No `[inputs].interestingness` plumbing — the panel never touches disk and the CLI's `interestingness` runner consumes its own profile parser, so the override tables stay purely in-memory editor scratch.
 
 ---
 
 ### SEARCH tab — §SR1..§SR5
 
-BUILDER_REQS §26 (SR1..SR5). The SEARCH tab is the in-app face of the constraint-directed seed search in [src/analysis/search.rs](src/analysis/search.rs). The runtime lives in [builder/src/builder/search_run.rs](builder/src/builder/search_run.rs) (`SearchState`, mirrored on `PreviewState`) and the UI in [builder/src/builder/panels/search.rs](builder/src/builder/panels/search.rs). The search is *not* a derivation over the current sector — it generates a fresh sector per candidate seed — so it runs on a `gui-core` job thread and never blocks the UI.
+BUILDER_REQS §26 (SR1..SR5). The SEARCH tab is the in-app face of the constraint-directed seed search in [src/analysis/search.rs](src/analysis/search.rs). The runtime lives in [builder/src/builder/search_run.rs](builder/src/builder/search_run.rs) (`SearchState`, mirrored on `PreviewState`) and the UI in [builder/src/builder/panels/search.rs](builder/src/builder/panels/search.rs). The search is *not* a derivation over the current sector — it generates a fresh sector per candidate seed — so it runs as a `gui-core` job (§4.1) and never blocks the UI.
 
 | Piece | Where it lives |
 |---|---|
 | SR1 constraint editor | `panels/search.rs::constraint_editor` matches `&mut Constraint` and renders a per-kind `egui::Grid`: faction `ComboBox`es over the roster, `WorldType::VARIANTS` / region-kind / stance / system-state combos, a resource combo, share/ratio sliders (`0..=1`), count `DragValue`s, the optional `contested_world_min` `n_way` toggle, and the optional `world_type_exists` dominant faction. New rows are appended via the `search_run::NewConstraintKind` combo + `make(default_faction)`. `Constraint` is `#[non_exhaustive]`, so the match carries a read-only `_` fallback. |
-| SR2 off-thread run + progress | `search::run_search_with_progress` (new) keeps the rayon enumeration of `run_search` but reports a `SearchProgress { tried, passed, best_miss, budget }` after every generated candidate via shared atomics (`best_miss` tracked as `f32` bits through `fetch_min`). `SearchState::spawn` dispatches it through `sectorforge_gui_core::jobs::spawn_job`, writing each snapshot into an `Arc<Mutex<Option<SearchProgress>>>`; the panel renders an `egui::ProgressBar` (`tried/budget`) plus a `tried · passed · best near-miss` line. `pump()` drains the result channel each frame and drops stale revisions. `cancel()` only detaches the job — the rayon loop has no early-out, so the worker finishes and its result is discarded on revision mismatch. |
-| SR3 outcome panel | The §SR3 block renders the winning candidate (with the satisfied-constraint table) and the near-misses (each with its failed-constraint lines + `View` / `Apply`). `Apply` calls `BuilderState::apply_search_seed(seed, commit = true)` — pins `config.generation.seed`, runs a synchronous full `sectorforge::generation::generate`, swaps in the result, rebuilds the index, clears the derivation cache, re-runs invariants, marks the project dirty + auto-saves, and jumps to `BuilderTab::Map`. `View` uses `commit = false` for a non-destructive look. Pinned systems are intentionally *not* preserved (a found seed describes a fresh sector — unlike §G4 apply-preview). |
-| SR4 search config | §SR4 grid: a "use project seed" checkbox toggling `SearchConfig::base_seed` between `None` (project seed) and an editable string, plus `DragValue`s for `budget` (`1..=100000`) and `report_top` (`1..=50`). |
-| SR5 faction preflight | The panel mirrors the library's private `referenced_faction`, checks each referenced id against the roster (faction ids + kinds from `data_catalogs.factions`), surfaces unknown ids inline, and disables "Run search" until they are fixed. The library `run_search` re-checks and returns `preflight_errors`, which the §SR3 panel also renders. |
+| SR2 off-thread run + progress | `search::run_search_with_progress` (new) keeps the rayon enumeration of `run_search` but reports a `SearchProgress { tried, passed, best_miss, budget }` after every generated candidate via shared atomics (`best_miss` tracked as `f32` bits through `fetch_min`). `SearchState::spawn` starts it as a `SearchJob` through `sectorforge_gui_core::jobs::start_job`; each snapshot becomes the job's progress (`tried/budget`) and status line (`progress_label`), which the panel shows as an `egui::ProgressBar` and a `tried · passed · best near-miss` line. `pump()` drains the result channel each frame and drops stale revisions. The rayon loop has no early-out: on the desktop `cancel()` only detaches the job, so the worker finishes and its result is discarded on revision mismatch; on a web page it ends the worker. |
+| SR3 outcome panel | The wishes stand in the side panel `search_wishes`; the run controls and the results fill the rest. One list has the winning candidate, then the near-misses. The selected row opens the buttons "✅  Apply seed" and "👁  View on map" and the constraints of its candidate below itself. Both buttons call `BuilderState::start_search_seed(ctx, seed, commit)`, which generates the sector as a `PreviewJob` behind the window "Found seed" (`ModalKind::ApplySeed`, drawn by `search::show_applying`) with a progress bar and "Cancel". When unsaved changes or the undo history would be lost, that window first says which and asks "Cancel" / "Replace my sector". From one found seed to the next it does not ask, as long as no command ran in between (`SearchState::may_replace`). When the sector arrives, `pump_search_seed` pins `config.generation.seed`, swaps in the sector, rebuilds the index, invalidates the derivations, re-runs invariants, and empties the undo history; the snapshots stay. Then the builder jumps to `BuilderTab::Map`. Both buttons mark the project as changed, but only Apply (`commit = true`) lets the auto-save write it. Cancel or a failure keeps the old sector; a failure is shown in `state.search.error`. Pinned systems are intentionally *not* preserved (a found seed describes a fresh sector — unlike §G4 apply-preview). |
+| SR4 search config | The section "Search settings": "Use project seed" toggles `SearchConfig::base_seed` between `None` (project seed) and an editable string; "Seeds to try" is `budget` (`1..=100000`) and "Near misses to keep" is `report_top` (`1..=50`). |
+| SR5 faction preflight | The panel mirrors the library's private `referenced_faction`, checks each referenced id against the roster (faction ids + kinds from `data_catalogs.factions`), surfaces unknown ids inline, and disables "▶  Run search" until they are fixed. The library `run_search` re-checks and returns `preflight_errors`, which the §SR3 panel also renders. |
 
-`BuilderState` gains one field, `search: SearchState` (in-memory only; the wishes doc is editor scratch, not part of the `.sgforge` session). Tests: `search_with_progress_matches_run_search_and_reports` ([tests/it/search_and_diff.rs](tests/it/search_and_diff.rs)) asserts the progress variant is byte-identical to `run_search` and reports a sane `tried`; `search_run::tests` pins every `NewConstraintKind` to its on-disk `kind` slug and checks label uniqueness.
+`BuilderState` gains one field, `search: SearchState` (in-memory only; the wishes doc is editor scratch, not part of a `SessionFile`). Tests: `search_with_progress_matches_run_search_and_reports` ([tests/it/search_and_diff.rs](tests/it/search_and_diff.rs)) asserts the progress variant is byte-identical to `run_search` and reports a sane `tried`; `search_run::tests` pins every `NewConstraintKind` to its on-disk `kind` slug and checks label uniqueness.
 
 ---
 
 ### DIFF tab — §DF1..§DF5
 
-BUILDER_REQS §27 (DF1..DF5). The DIFF tab is the in-app face of the model-aware diff in [src/validate/diff.rs](src/validate/diff.rs) (the same code the `sectorforge diff` CLI drives — see §8). Unlike SEARCH it is **fully synchronous**: `diff_sectors_with` is a pure derivation and `advance_sector` is cheap, so the panel resolves both inputs, runs the diff inline, and stashes the result. The runtime state lives in [builder/src/builder/diff_run.rs](builder/src/builder/diff_run.rs) (`DiffState`, `DiffMode`, `SlotKind`, `LoadedFile`) and the UI in [builder/src/builder/panels/diff.rs](builder/src/builder/panels/diff.rs).
+BUILDER_REQS §27 (DF1..DF5). The DIFF tab is the in-app face of the model-aware diff in [src/validate/diff.rs](src/validate/diff.rs) (the same code the `sectorforge diff` CLI drives — see §2). Unlike SEARCH it is **fully synchronous**: `diff_sectors_with` is a pure derivation and `advance_sector` is cheap, so the panel resolves both inputs, runs the diff inline, and stashes the result. The runtime state lives in [builder/src/builder/diff_run.rs](builder/src/builder/diff_run.rs) (`DiffState`, `DiffMode`, `SlotKind`, `LoadedFile`) and the UI in [builder/src/builder/panels/diff.rs](builder/src/builder/panels/diff.rs).
 
 | Piece | Where it lives |
 |---|---|
-| DF1 two-sector inputs | `panels/diff.rs::slot_picker` renders a per-slot kind combo (`Current sector` / `Snapshot` / `Load file…`). `Current` clones `state.sector`; `Snapshot` resolves against `state.snapshots` by name; `Load file…` opens an `rfd` file dialog, reads the `sector.json`, and `serde_json::from_str`s it into a `LoadedFile { path, sector }`. The "Snapshot current as 'before'" button calls `BuilderState::snapshot` and points the before-slot at the fresh snapshot. |
-| DF2 tick mode | `DiffMode::Ticks` + the `advance N` `DragValue`. `compute` clones the live sector, calls `sectorforge::conflict::advance_sector` `diff.ticks` times, and diffs the advanced copy against the original — the in-app twin of `sectorforge diff --project … --ticks N`. |
-| DF3 strata tree | `show_report` renders the header summary (system/route counts + catalog-compatible chip + schema warnings) then one `egui::CollapsingHeader` per stratum — `show_systems` / `show_routes` / `show_factions` / `show_regions` / `show_relations` / `show_economy` — each titled with `+added −removed ~changed` counts. `show_systems` nests a per-system header that expands to control-field deltas (`opt_change` prints `label: before → after` only when they differ) and per-world add/remove/change rows. |
+| DF1 two-sector inputs | `panels/diff.rs::slot_picker` renders a per-slot kind combo (`Current sector` / `Snapshot` / `Load file…`). `Current` clones `state.sector`; `Snapshot` resolves against `state.snapshots` by name; `Load file…` shows a "📂  Choose file…" button (`gui_core::dialogs::open_file`), reads the `sector.json`, and `serde_json::from_str`s it into a `LoadedFile { path, sector }`. The "📸  Snapshot as 'before'" button calls `BuilderState::snapshot` and points the before-slot at the fresh snapshot. |
+| DF2 tick mode | "Simulate conflict" (`DiffMode::Ticks`) with the number "Conflict turns". `compute` clones the live sector, calls `sectorforge::conflict::advance_sector` `diff.ticks` times, and diffs the advanced copy against the original — the in-app twin of `sectorforge diff --project … --ticks N`. |
+| DF3 strata tree | `show_report` renders the header summary (system/route counts + catalog-compatible chip + schema warnings) then one `collapsing_section` per stratum — `show_systems` / `show_routes` / `show_factions` / `show_regions` / `show_relations` / `show_economy` — each titled with `+added −removed ~changed` counts. `show_systems` nests a per-system header that expands to control-field deltas (`opt_change` prints `label: before → after` only when they differ), the change of the conflict (`conflict_text`), and per-world add/remove/change rows with the change of each world's conflict. The whole tab scrolls, and "Compute diff" scrolls to the result. |
 | DF4 filters | `show_filters` binds `skip_worlds` / `skip_routes` / `min_faction_delta` / `top_faction_deltas` on `DiffState`; `DiffState::config` maps them into `sectorforge::diff::DiffConfig` (defaulted from `DiffConfig::default` in `DiffState::new`). |
-| DF5 export | `show_actions` picks a folder via `rfd`; `export` calls `sectorforge::write_diff`, which writes `diff.md` + `diff.json`, and reports success/failure through `ModalKind::Message`. |
+| DF5 export | `show_actions` picks a folder via `gui_core::dialogs::export_folder_button` (on a web page always `/Downloads/diff`); "💾  Export diff" (`export`) calls `sectorforge::write_diff`, which writes `diff.md` + `diff.json`, and reports success/failure through `ModalKind::Message`. |
 
-`BuilderState` gains one field, `diff: DiffState` (in-memory only; nothing diff-related round-trips through the `.sgforge` session or `sector.json`).
+`BuilderState` gains one field, `diff: DiffState` (in-memory only; nothing diff-related round-trips through a `SessionFile` or `sector.json`).
 
 ---
 
 ### ANALYTICS tab — §A1..§A4
 
-BUILDER_REQS §25 (A1..A4). The ANALYTICS tab is the in-app face of the read-only analytics dashboard in [src/analysis/analytics.rs](src/analysis/analytics.rs) (the same `analyze` the `sectorforge analyze` CLI drives — see §8). Like DIFF it is **fully synchronous**: `analyze_with` is a cheap pure derivation, so the panel computes inline on demand and caches the `SectorAnalysis`. Runtime state lives in [builder/src/builder/analytics_run.rs](builder/src/builder/analytics_run.rs) (`AnalyticsState`) and the UI in [builder/src/builder/panels/analytics.rs](builder/src/builder/panels/analytics.rs).
+BUILDER_REQS §25 (A1..A4). The ANALYTICS tab is the in-app face of the read-only analytics dashboard in [src/analysis/analytics.rs](src/analysis/analytics.rs) (the same `analyze` the `sectorforge analyze` CLI drives — see §2). Like DIFF it is **fully synchronous**: `analyze_with` is a cheap pure derivation, so "📊  Analyze" computes inline and caches the `SectorAnalysis`. After a change of the sector the tab renews its report by itself. Runtime state lives in [builder/src/builder/analytics_run.rs](builder/src/builder/analytics_run.rs) (`AnalyticsState`) and the UI in [builder/src/builder/panels/analytics.rs](builder/src/builder/panels/analytics.rs).
 
 | Piece | Where it lives |
 |---|---|
 | A1 dashboard | `panels/analytics.rs::show_dashboard` renders the cached `SectorAnalysis` straight through (no separate compute path), so the panel shows exactly what `sectorforge analyze` would emit. `recompute` calls [`sectorforge::analyze_sector_with`](src/lib.rs)`(&state.sector, &cfg)` and caches the report on `AnalyticsState::report`. Faction balance is a Gini header + a top-20 share table; `dist_block` / `count_block` render the world-type / star-colour / population / route-type / route-stability distributions and the claim-kind / dominance / system-state buckets; connectivity surfaces component count, largest component, diameter, articulation points, isolated systems; subsector variety is a 3-column table. All `BTreeMap`s iterate in key order (deterministic). |
-| A2 config editor | `show_config` is a `DragValue`/checkbox grid over the five `AnalyzeConfig` fields (`warn_faction_share`, `warn_contested_ratio`, `tiny_sector_threshold`, `warn_if_disconnected`, `warn_if_articulation`) held on `AnalyticsState::config`. Editing any field clears `report` so the dashboard never paints stale thresholds. "Load project [analyze]" (`AnalyticsState::seed_from_project`) pulls `state.config.analyze`; "Reset to defaults" restores `AnalyzeConfig::default()`. |
-| A3 strict toggle | `AnalyticsState::strict` + `failing_flag_count()`. With strict, every health flag counts as a failure (parity with `analyze --strict`, which exits non-zero on any flag); otherwise only `Error`-severity flags do. The builder has no exit code, so this surfaces as a red FAIL-CI banner with the count and promotes warning/info flag tints to a failure colour. |
-| A4 export | `show_actions` picks a folder via `rfd` (`AnalyticsState::export_dir`); `export` calls [`sectorforge::write_analysis`](src/lib.rs), which writes `analysis.md` + `analysis.json`, and reports success through `ModalKind::Message` / failure via `AnalyticsState::error`. |
+| A2 config editor | `show_config` is a `DragValue`/checkbox grid over the five `AnalyzeConfig` fields (`warn_faction_share`, `warn_contested_ratio`, `tiny_sector_threshold`, `warn_if_disconnected`, `warn_if_articulation`) held on `AnalyticsState::config`. Editing any field clears `report` so the dashboard never paints stale thresholds. "📥  Load from project" (`AnalyticsState::seed_from_project`) pulls `state.config.analyze`; "↺  Reset to defaults" restores `AnalyzeConfig::default()`. |
+| A3 strict toggle | `AnalyticsState::strict` + `failing_flag_count()`. With strict, every health flag counts as a failure (parity with `analyze --strict`, which exits non-zero on any flag); otherwise only `Error`-severity flags do. The builder has no exit code, so this surfaces as a red line with the count ("✖ … failing health flag(s)"), and warnings are drawn red and notes yellow. |
+| A4 export | `show_actions` picks a folder via `gui_core::dialogs::export_folder_button` (`AnalyticsState::export_dir`; on a web page always `/Downloads/analysis`); "💾  Export report" (`export`) calls [`sectorforge::write_analysis`](src/lib.rs), which writes `analysis.md` + `analysis.json`, and reports success through `ModalKind::Message` / failure via `AnalyticsState::error`. |
 
-`BuilderState` gains one field, `analytics: AnalyticsState` (in-memory only; nothing analytics-related round-trips through the `.sgforge` session or `sector.json`). `AnalyticsState` derives `Default`, opening on `AnalyzeConfig::default()` so the editor matches the CLI's canonical thresholds.
+`BuilderState` gains one field, `analytics: AnalyticsState` (in-memory only; nothing analytics-related round-trips through a `SessionFile` or `sector.json`). `AnalyticsState` derives `Default`, opening on `AnalyzeConfig::default()` so the editor matches the CLI's canonical thresholds.
 
 ---
 
 ### SEGMENTUM tab — §SG1..§SG5
 
-BUILDER_REQS §36 (SG1..SG5). The SEGMENTUM tab is the in-app face of the multi-sector composition in [src/export/segmentum.rs](src/export/segmentum.rs) (the same `compose` the `sectorforge compose` CLI drives — see §8 / §14). Like SEARCH it runs **off-thread**: composition loads + generates + validates + stitches every child sector, so it dispatches through a `gui-core` job and never blocks the UI. Runtime state lives in [builder/src/builder/segmentum_run.rs](builder/src/builder/segmentum_run.rs) (`SegmentumState`, `ComposeJobResult`, `NewLinkDraft`, mirrored on `SearchState`) and the UI in [builder/src/builder/panels/segmentum.rs](builder/src/builder/panels/segmentum.rs).
+BUILDER_REQS §36 (SG1..SG5). The SEGMENTUM tab is the in-app face of the multi-sector composition in [src/export/segmentum.rs](src/export/segmentum.rs) (the same `compose` the `sectorforge compose` CLI drives — see §2). Like SEARCH it runs **off-thread**: composition loads + generates + validates + stitches every child sector, so it dispatches through a `gui-core` job and never blocks the UI. Runtime state lives in [builder/src/builder/segmentum_run.rs](builder/src/builder/segmentum_run.rs) (`SegmentumState`, `ComposeJobResult`, `NewLinkDraft`, mirrored on `SearchState`) and the UI in [builder/src/builder/panels/segmentum.rs](builder/src/builder/panels/segmentum.rs).
 
 | Piece | Where it lives |
 |---|---|
-| SG1 config editor | `panels/segmentum.rs::config_editor` edits the in-memory `SegmentumFile`: a `DragValue`/`ComboBox` grid over `id` / `title` / `stitch_seed` / `columns` / `rows` / `faction_mode`, the `[stitch]` policy block (`max_links_per_pair`, `border_depth`, `default_route_type`, `default_stability`), and a per-child list of `ChildEntry { id, project, column, row, seed, title }` rows with add / remove and an `rfd` folder picker for `project`. `grid_preview` draws a read-only super-grid map (one cell per slot, duplicate slots flagged red). `New segmentum…` seeds a blank 2×1 grid from the open project's id/title/seed (`SegmentumState::blank_file`); `Load segmentum.toml…` round-trips via `sectorforge::load_segmentum_file`; `Save segmentum.toml` serialises with `toml::to_string_pretty` and writes atomically through `project_io::atomic_write` (§PF6). |
-| SG2 off-thread compose + progress | `SegmentumState::spawn` dispatches [`sectorforge::compose_segmentum_with_progress`](src/lib.rs) through `sectorforge_gui_core::jobs::spawn_job`, writing each `SegmentumProgress` snapshot into an `Arc<Mutex<Option<SegmentumProgress>>>`. `progress_fraction` maps the per-child `load → validate → generate → invariant → export → complete → stitch` events onto a coarse 0..1 bar (spread evenly across `total` children); `progress_label` renders the matching status line. `pump()` drains the result channel each frame and drops stale revisions; `cancel()` only detaches the job — `compose_with_progress` has no early-out, so the worker finishes and its result is discarded on a revision bump. `SegmentumProgress` is `#[non_exhaustive]`, so both helpers carry a `_` fallback. The base dir for relative child paths is `SegmentumState::base_dir` (the saved `.toml`'s parent, else the open project's parent). |
+| SG1 config editor | `panels/segmentum.rs::config_editor` edits the in-memory `SegmentumFile`: a `DragValue`/`ComboBox` grid over `id` / `title` / `stitch_seed` / `columns` / `rows` / `faction_mode`, the `[stitch]` policy block (`max_links_per_pair`, `border_depth`, `default_route_type`, `default_stability`), and a per-child list of `ChildEntry { id, project, column, row, seed, title }` rows with add / remove and a "📂  Pick…" button for `project` (`gui_core::dialogs::open_folder`). "➕  Add child" takes the first free id and the first free slot. `grid_preview` draws a read-only super-grid map (one cell per slot, duplicate slots flagged red). `New segmentum…` seeds a blank 2×1 grid from the open project's id/title/seed (`SegmentumState::blank_file`); `Open segmentum.toml…` round-trips via `sectorforge::load_segmentum_file`; `Save segmentum.toml` serialises with `toml::to_string_pretty` and writes atomically through `project_io::atomic_write` (§PF6). New and both Open buttons ask first (`ConfirmAction::CloseSegmentum`) when the document or its links have unsaved changes. They and Save are off while a compose runs. Above 64 columns or rows it draws nothing, and a line says so. |
+| SG2 off-thread compose + progress | `SegmentumState::spawn` starts a `ComposeJob` through `sectorforge_gui_core::jobs::start_job`, which runs [`sectorforge::compose_segmentum_with_progress`](src/lib.rs) and turns each `SegmentumProgress` into the job's progress and status line. `progress_of` gives both: the bar is spread evenly across `total` children, and the line says for example "Sector 1 of 2, child-1: drawing its system maps… 448 of 2524". The system maps take most of the time of a child; `SegmentumProgress::ChildExportProgress` passes on the `ExportProgress` that counts them. "▶  Compose" needs an output folder and a project for every child. `pump()` drains the result channel each frame and drops stale revisions. `cancel()` stops it: on the desktop before the next file, with "Cancelling…" until then, and what is written stays; on a web page it ends the worker, and nothing is written. The output folder comes from `gui_core::dialogs::export_folder_button`, on a web page `/Projects/<segmentum id>`. `SegmentumProgress` is `#[non_exhaustive]`, so `progress_of` carries a `_` fallback. The base dir for relative child paths is `SegmentumState::base_dir` (the saved `.toml`'s parent, else the open project's parent). |
 | SG3 super-manifest preview | `composed_section` renders the composed `Segmentum` over an immutable borrow: the `SegmentumManifest` digests (`stitch_seed_hash`, `settings_digest` shortened via `short_hash`), system / world / route / link counts, and a per-child table (`slot`, `title`, `sys/wld/rte`, `seed`, `sector_digest`). |
-| SG4 per-link editor | `link_editor` mutates `composed.inter_sector_links`: each row edits the endpoint `SystemId`s, `distance_units`, `route_type`, and `stability`, with a remove button; `add_link_form` appends a new link (child `ComboBox`es + system-id fields + type/stability), inferring `BorderOrientation` from the two children's rows and minting a collision-free `sl-manual-NNNN` id via `next_manual_link_id`. Edits keep `manifest.inter_sector_link_count` in sync. |
-| SG5 open / re-export in-tab | The composed segmentum opens in this same SEGMENTUM tab — freshly composed, or loaded from a prior `segmentum.json` via `Load composed segmentum.json…` (`sectorforge::load_segmentum_json`). `reexport_controls` writes the (possibly hand-edited) result back out with `sectorforge::write_segmentum` (`segmentum.json` + `segmentum.md` + `super_manifest.json`) into the chosen output folder. |
+| SG4 per-link editor | `link_editor` mutates `composed.inter_sector_links`: each row edits the endpoint `SystemId`s, `distance_units`, `route_type`, and `stability`, with a remove button; `add_link_form` appends a new link (child `ComboBox`es + system-id fields + type/stability), inferring `BorderOrientation` from the two children's rows and minting a collision-free `sl-manual-NNNN` id via `next_manual_link_id`. Edits keep `manifest.inter_sector_link_count` in sync. A compose makes the links new, so the tab warns while they have unsaved changes. |
+| SG5 open / re-export in-tab | The composed segmentum opens in this same SEGMENTUM tab — freshly composed, or loaded from a prior `segmentum.json` via `Open composed segmentum.json…` (`sectorforge::load_segmentum_json`), which needs no open document. A compose writes only the child sectors: `reexport_controls`, "💾  Export segmentum.json + .md" directly below the summary, writes the (possibly hand-edited) result with `sectorforge::write_segmentum` (`segmentum.json` + `segmentum.md` + `super_manifest.json`) into `composed_dir`, the folder of the compose run or of the opened `segmentum.json`. The viewer opens the segmentum from there. |
 
-`BuilderState` gains one field, `segmentum: SegmentumState` (in-memory only; the `segmentum.toml` document round-trips to disk on its own path, and nothing segmentum-related is part of the `.sgforge` session or `sector.json`). `SegmentumState` derives `Default`, opening with no document until the user creates or loads one. Tests in `segmentum_run::tests` cover the blank-file shape, per-child progress monotonicity, and `base_dir` resolution.
+`BuilderState` gains one field, `segmentum: SegmentumState` (in-memory only; the `segmentum.toml` document round-trips to disk on its own path, and nothing segmentum-related is part of a `SessionFile` or `sector.json`). `SegmentumState` derives `Default`, opening with no document until the user creates or loads one. `saved_file` and `saved_links` are the document and the links as they were last opened, saved or exported; `has_unsaved_changes` compares with them. `result` is what the last compose, load or save says, and stands as a green or red line above the sections. Tests in `segmentum_run::tests` cover the blank-file shape, the progress of a whole run (`composing_reports_every_step_and_goes_forward`), the question before a folder is replaced, and `base_dir` resolution.
 
 ---
 
 ### EXPORT tab — §EX1..§EX8
 
-BUILDER_REQS §34 (EX1..EX8). The EXPORT tab is the in-app face of `sectorforge generate --formats …` plus every per-overlay writer the CLI exposes (`history`, `personae`, … `analyze`). Like ANALYTICS it is **fully synchronous**: every export is a direct `sectorforge::export_sector` / `write_*` call over the live in-memory sector, so there is no off-thread job. The per-format / bitmap / HTML knobs are *not* duplicated on a runtime struct — they edit the project's own `OutputConfig` in `state.config.outputs`, so they round-trip to `sectorforge.toml` on save and feed `export_sector` unchanged. Transient state lives in [builder/src/builder/export_run.rs](builder/src/builder/export_run.rs) (`ExportState`) and the UI in [builder/src/builder/panels/export.rs](builder/src/builder/panels/export.rs). Both the §EX1 bundle and §EX8 "everything" runs pass through the **§V6 pre-export gate** (`BuilderState::export_block_reason`) first, so a sector with validation errors or invariant violations is refused rather than written (CLI `generate` parity).
+BUILDER_REQS §34 (EX1..EX8). The EXPORT tab is the in-app face of `sectorforge generate --formats …` plus every per-overlay writer the CLI exposes (`history`, `personae`, … `analyze`). The §EX1 bundle, §EX8 "everything" and a single §EX7 report run as a background `ExportJob` (§4.1), one at a time: the other buttons wait until it is done. The §EX5 system is written at once, on the UI thread. The folder comes from `gui_core::dialogs::export_folder_button`; on a web page it is always `/Downloads/<sector id>`, which leaves the page as one `.zip` (§15.1). The per-format / bitmap / HTML knobs are *not* duplicated on a runtime struct — they edit the project's own `OutputConfig` in `state.config.outputs`, so they round-trip to `sectorforge.toml` on save and feed `export_sector` unchanged. Transient state lives in [builder/src/builder/export_run.rs](builder/src/builder/export_run.rs) (`ExportState`) and the UI in [builder/src/builder/panels/export.rs](builder/src/builder/panels/export.rs). Both the §EX1 bundle and §EX8 "everything" runs pass through the **§V6 pre-export gate** (`BuilderState::export_block_reason`) first, so a sector with validation errors or invariant violations is refused rather than written (CLI `generate` parity).
 
 | Piece | Where it lives |
 |---|---|
-| EX1 formats + EX2 manifest | `panels/export.rs::show_formats` renders a checkbox per `OutputFormat` (`json` / `markdown` / `bitmap` / `svg` / `html`) that adds/removes it from `state.config.outputs.formats`, plus `write_manifest` / `pretty_json` / `write_per_system_files`. `run_bundle` calls [`sectorforge::export_sector`](src/lib.rs)`(&state.sector, &state.config.outputs, dir)`; the manifest write is gated by `write_manifest` inside `export_all_with_progress` ([src/export/writers.rs](src/export/writers.rs)). Any edit sets `state.dirty`. **§V6 pre-export gate** — both `run_bundle` and `run_everything` first call `BuilderState::export_block_reason`, which re-validates the live sector (`revalidate_now` + `check_sector`) and returns `Some(reason)` on any validation error, invariant violation, or — under §V4 strict — validation warning; the export is then refused (surfaced via `ExportState::error`) instead of writing, mirroring the CLI `generate` refuse-on-error behaviour. |
-| EX3 bitmap settings | `show_bitmap_settings` is a `DragValue`/checkbox/`ComboBox` grid over `state.config.outputs.bitmap`: `sector_scale` / `system_scale` (1..=8), `render_systems`, `faction_fill`, and a `heatmap` picker over `HeatmapMode::ALL`. |
-| EX4 HTML settings | `show_html_settings` edits `state.config.outputs.html`: theme picker over `HtmlTheme` (dark/parchment/hololithic), `player_observer` combo (faction ids from `state.sector.factions` + "(none)"), `player_min_confidence` slider, `size_warn_bytes`, `compact_json`. Faction ids are collected before borrowing `html` &mut to dodge the aliasing borrow. |
+| EX1 formats + EX2 manifest | `panels/export.rs::show_formats` renders a checkbox per `OutputFormat` (`json` / `markdown` / `bitmap` / `svg` / `html`) that adds/removes it from `state.config.outputs.formats`, plus `write_manifest` / `pretty_json` / `write_per_system_files`. `run_bundle` refreshes the in-sector economy, relations and chronicle like a save (`refresh_for_save`), passes the gate below, and starts an `ExportJob` (`ExportState::spawn_bundle`), which calls [`sectorforge::export_sector_with_progress`](src/lib.rs); below the folder row stand its progress, its status line and "■ Cancel". The maps of the single systems take most of the time, and `ExportProgress::SystemMaps` counts them. The manifest write is gated by `write_manifest` inside `export_all_with_progress` ([src/export/writers.rs](src/export/writers.rs)). Any edit sets `state.dirty`. **§V6 pre-export gate** — `run_bundle` (for both buttons) first calls `BuilderState::export_block_reason`, which re-validates the live sector (`revalidate_now` + `check_sector`) and returns `Some(reason)` on any validation error, invariant violation, or — under §V4 strict — validation warning; the export is then refused (surfaced via `ExportState::result`) instead of writing, mirroring the CLI `generate` refuse-on-error behaviour. |
+| EX3 bitmap settings | `show_bitmap_settings` is a `DragValue`/checkbox/`ComboBox` grid over `state.config.outputs.bitmap`: `sector_scale` (1..=8), `system_scale` (1..=5, `system_map::MAX_SCALE`; a larger number in the file is drawn as 5), `render_systems`, `faction_fill`, and a `heatmap` picker over `HeatmapMode::ALL`. |
+| EX4 HTML settings | `show_html_settings` edits `state.config.outputs.html`: theme picker over `HtmlTheme` (dark/parchment/hololithic), `player_observer` combo (faction ids from `state.sector.factions` + "None (full edition)"), `player_min_confidence` slider, `size_warn_bytes`, `compact_json`. Faction ids are collected before borrowing `html` &mut to dodge the aliasing borrow. |
 | EX5 standalone-system | `show_standalone_system` collects seed / coord / index / markdown on `ExportState`; `generate_and_write_system` mirrors `generate-system` — `sectorforge::load_project` (from `state.project_path`), `generate_system_standalone`, then `write_system_json` (+ `render_system_markdown`) writing `<sys-id>.json` (+ `.md`) into the output folder. Gated on an open project. |
-| EX6 markdown preview | `show_markdown_preview` caches `sectorforge::render_sector_markdown(&state.sector)` on `ExportState::md_preview` and renders it verbatim in a scrollable monospace `TextEdit` (CLI parity with `render-markdown`). |
-| EX7 per-overlay export | `Overlay` enumerates the twelve writers (history, personae, hooks, prose, relations, regions, economy, interestingness, briefing, missions, sites, analyze). `write_overlay` derives each over the live sector — using the loaded catalog config from `state.data_catalogs` (else its `Default`), and `state.config.history` / `state.config.analyze` for those two — then calls the matching `sectorforge::write_*` helper. `relations` / `regions` / `economy` export the sector's own embedded data (`sector.relations` / `sector.regions` / `sector.economy`) so painted regions and edited economy survive; `briefing` uses a default `GmFullTruth` profile. |
-| EX8 export everything | `run_everything` runs the EX1 bundle then every `Overlay` into the chosen folder, counting artefact groups and surfacing the first failure (if any) via `ExportState::error`; success reports through `ModalKind::Message`. |
+| EX6 markdown preview | `show_markdown_preview`: "🔄  Refresh preview" caches the lines of `sectorforge::render_sector_markdown(&state.sector)` on `ExportState::md_preview` and draws only those in view, with `ScrollArea::show_rows` (CLI parity with `render-markdown`). |
+| EX7 per-overlay export | `Overlay` in [export_run.rs](builder/src/builder/export_run.rs) enumerates the twelve writers (history, personae, hooks, prose, relations, regions, economy, interestingness, briefing, missions, sites, analyze). A click on one calls `run_overlay`: the same refresh as for the bundle, then an `ExportJob` with the field `only`, which writes this report and nothing else, with the same progress line and "■ Cancel". The §V6 gate does not stop a single report. `write_overlay` derives each over the live sector — using the loaded catalog config from `state.data_catalogs` (else its `Default`), and `state.config.analyze` for `analyze` — then calls the matching `sectorforge::write_*` helper. `history` / `relations` / `regions` / `economy` export the sector's own embedded data (`sector.chronicle` / `sector.relations` / `sector.regions` / `sector.economy`) so your own events, painted regions and edited economy survive; `briefing` uses a default `GmFullTruth` profile. |
+| EX8 export everything | `run_bundle` with `reports = true`: the same `ExportJob` first writes every `Overlay` into the chosen folder, then the EX1 bundle. A report that fails does not stop the rest: the result is "Exported to …: json, …, 12 reports", or "N of 12 reports failed: …" with every name and reason. |
 
-`BuilderState` gains one field, `export: ExportState` (in-memory only; nothing export-related round-trips through the `.sgforge` session or `sector.json`). `ExportState`'s manual `Default` opens with no folder, an empty standalone-system form (`sys_index = 1`, markdown on), and no preview. Tests in `panels::export::tests` cover the twelve-entry overlay list, that `write_overlay` emits `.md` + `.json` for every overlay, and that `run_bundle` writes the enabled formats + manifest.
+`BuilderState` gains one field, `export: ExportState` (in-memory only; nothing export-related round-trips through a `SessionFile` or `sector.json`). `ExportState`'s manual `Default` opens with no folder, an empty standalone-system form (`sys_index = 1`, markdown on), and no preview. `result: Option<Result<String, String>>` is what the last export says: a green or red line below the folder row (`show_result`) that stays until the next one. Tests in `export_run::tests` cover the twelve-entry overlay list, that `write_overlay` emits `.md` + `.json` for every overlay, and that a failed report is named and does not stop the rest; `panels::export::tests` covers that `run_bundle` writes the enabled formats + manifest, and that a single report shows the present sector with your own events.
 
 ### MAP / SYSTEM tabs — §35 THEMES + HEATMAPS (T1..T5)
 
-BUILDER_REQS §35 (T1..T5). The 27-tab strip (§N1) is fixed, so these controls are hosted as sections inside existing tabs: T1/T2/T3/T4 on MAP, T5 on SYSTEM. The data layer was already complete — the work was a GUI surface plus one golden-safe core addition. The map-theme controls edit `config.outputs.bitmap.theme` (a `MapThemeConfig`), the *same* field the PNG / SVG / per-system exporters consume, so the live MAP and the exported image never disagree.
+BUILDER_REQS §35 (T1..T5). The list of 27 tabs (§N1) is fixed, so these controls are hosted as sections inside existing tabs: T1/T2/T3/T4 on MAP, T5 on SYSTEM. The map-theme controls edit `config.outputs.bitmap.theme` (a `MapThemeConfig`), the *same* field that `sector.png`, `sector.svg` and the PNG maps of the single systems use.
 
 | Piece | Where it lives |
 |---|---|
-| T1 builtin theme picker | [builder/src/builder/panels/map/theme.rs](builder/src/builder/panels/map/theme.rs) `show_theme_picker` — ComboBox over `sectorforge::map_theme::BUILTIN_THEME_NAMES`; selecting one resets `config.outputs.bitmap.theme` to `MapThemeConfig::named(..)` and marks `sectorforge.toml` dirty. The live retint is in [panels/map/interactions.rs](builder/src/builder/panels/map/interactions.rs): each frame it runs `resolve_map_theme` → `RenderMapTheme::from_map_theme` and passes `theme: Some(&render_theme)` to `SectorView` (a bad custom colour falls back to `RenderMapTheme::default()`). |
-| T2 custom theme editor | `theme.rs::edit_theme_fields` — a pure `fn(&mut Ui, &mut MapThemeConfig) -> bool` so the `state` borrow stays short. 18 colour swatches via `color_edit_button_srgb` (each with a `reset` that clears the `Option<String>` back to the resolved builtin), the four `route_line_mode`/`label_density`/`legend`/`symbol_set` combos (with a leading `default (X)` clear entry), `show_subsector_borders`, and five clamp-checked factor DragValues. `show_save_load_row` writes `data/map_themes/<name>.toml` via `project_io::atomic_write` (wrapping `MapThemeFile`) and reloads through `parse_map_theme_file`; `BuilderState::theme_panel.{save_name, status}` hold the filename stem + last result. |
-| T3 heatmap selector | `theme.rs::show_heatmap_selector` — one MAP ComboBox over every `HeatmapMode::ALL` variant plus the seven `StabilityDimension` entries. `StabilityDimension` + `compute_stability_rgb` are new in [src/export/heatmap.rs](src/export/heatmap.rs), kept *separate* from `HeatmapMode` so the byte-stable PNG golden is untouched (verified: `golden_png` still green). Picking a dimension sets `state.map_view.stability_dim` and forces `map_view.heatmap_mode = Off`; `interactions.rs` resolves the scalar layer in priority order CONTROL-overlay → stability → HeatmapMode, painting stability via `sectorforge_gui_core::heatmap::compute_stability`. |
-| T4 route legend | `theme.rs::show_route_legend` — paints STABLE/UNSTABLE/HAZARDOUS/PERILOUS swatches straight from the resolved `MapTheme` route colours plus the active line_mode/legend/symbol_set, so it re-renders the instant the picker or any override changes. `RenderMapTheme` gained the four route-stability `Color32` fields + `route_color()` + `from_map_theme()` ([gui-core/src/map_theme.rs](gui-core/src/map_theme.rs)); `SectorView` now draws routes through `theme.route_color(route.stability)` so the live lanes and the legend share one palette. Default route colours mirror `palette::stability_color` (unit-tested). |
-| T5 per-system bitmap preview | [builder/src/builder/panels/system/mod.rs](builder/src/builder/panels/system/mod.rs) `show_bitmap_preview_section` — a `Bitmap preview (§T5)` collapsing header under the egui In-system map. Renders the focused system via the now-`pub` `sectorforge::system_map::render_system` (the exporter's own renderer) at a fixed preview scale, honouring the §T1/§T2 theme + §EX3 `faction_fill`, then uploads it once as an egui texture cached in `BuilderState::system_bitmap_preview` (`SystemBitmapPreview { key, texture, size }` in [state/types.rs](builder/src/builder/state/types.rs)) keyed by system / theme / faction_fill / world-count. `Refresh` clears the cache to force a re-render after a finer edit. |
+| T1 builtin theme picker | [builder/src/builder/panels/map/theme.rs](builder/src/builder/panels/map/theme.rs) `show_theme_picker` — ComboBox over `sectorforge::map_theme::BUILTIN_THEME_NAMES`; selecting one that looks different resets `config.outputs.bitmap.theme` to `MapThemeConfig::named(..)` (`use_theme`) and marks `sectorforge.toml` dirty. It asks first when the theme in use has colours or settings of your own. The live retint is in [panels/map/interactions.rs](builder/src/builder/panels/map/interactions.rs): each frame it runs `resolve_map_theme` → `RenderMapTheme::from_map_theme` and passes `theme: Some(&render_theme)` to `SectorView` (a bad custom colour falls back to `RenderMapTheme::default()`). |
+| T2 custom theme editor | `theme.rs::edit_theme_fields` — a pure `fn(&mut Ui, &mut MapThemeConfig) -> bool` so the `state` borrow stays short. 18 colour swatches via `color_edit_button_srgb` (each with a "↺" that clears the `Option<String>` back to the resolved builtin), the four `route_line_mode`/`label_density`/`legend`/`symbol_set` combos (with a leading "Default (X)" entry that clears), `show_subsector_borders`, and five factor DragValues. `show_save_load_row` has "💾  Save theme" and "📂  Load", both only for a project with a folder. Save writes `data/map_themes/<name>.toml` via `project_io::atomic_write` (wrapping `MapThemeFile`), Load reads it through `parse_map_theme_file`; `BuilderState::theme_panel.{save_name, status}` hold the filename stem + last result. |
+| T3 heatmap selector | `theme.rs::show_heatmap_selector` — one MAP ComboBox over every `HeatmapMode::ALL` variant plus the seven `StabilityDimension` entries. `StabilityDimension` + `compute_stability_rgb` live in [src/export/heatmap.rs](src/export/heatmap.rs), *separate* from `HeatmapMode`, because the PNG export does not draw them. Picking a dimension sets `state.map_view.stability_dim` and forces `map_view.heatmap_mode = Off`; `interactions.rs` resolves the scalar layer in priority order CONTROL-overlay → stability → HeatmapMode, painting stability via `sectorforge_gui_core::heatmap::compute_stability`. |
+| T4 route legend | `theme.rs::show_route_legend` — paints STABLE/UNSTABLE/HAZARDOUS/PERILOUS swatches straight from the resolved `MapTheme` route colours plus the active line_mode/legend/symbol_set, so it re-renders the instant the picker or any override changes. `RenderMapTheme` ([gui-core/src/map_theme.rs](gui-core/src/map_theme.rs)) has the four route-stability `Color32` fields, `route_color()` and `from_map_theme()`; `SectorView` draws routes through `theme.route_color(route.stability)` so the live lanes and the legend share one palette. Default route colours mirror `palette::stability_color` (unit-tested). |
+| T5 per-system image preview | [builder/src/builder/panels/system/preview.rs](builder/src/builder/panels/system/preview.rs) `show_bitmap_preview_section` — the section "Image preview" under the egui In-system map. Renders the focused system via `sectorforge::system_map::render_system` (the exporter's own renderer) at a fixed preview scale, honouring the §T1/§T2 theme + §EX3 `faction_fill`, then uploads it once as an egui texture cached in `BuilderState::system_bitmap_preview` (`SystemBitmapPreview` in [state/types.rs](builder/src/builder/state/types.rs)). It is drawn again when the sector, the system, the theme or `faction_fill` changes; "🔄 Refresh" forces it. |
 
-`BuilderState` gains four in-memory-only fields for this section — `map_view.stability_dim`, `theme_panel.save_name`, `theme_panel.status`, `system_bitmap_preview` — none of which round-trip through the `.sgforge` session or `sector.json`. New tests: `export::heatmap::tests` (stability dimension coverage / value accessor / normalisation / empty-sector) and `map_theme::tests` (default route colours match the palette; `from_map_theme` carries data route colours + thickness).
+`BuilderState` has four in-memory-only fields for this section — `map_view.stability_dim`, `theme_panel.save_name`, `theme_panel.status`, `system_bitmap_preview` — none of which round-trip through a `SessionFile` or `sector.json`. Tests: `export::heatmap::tests` (stability dimension coverage / value accessor / normalisation / empty-sector) and `map_theme::tests` (default route colours match the palette; `from_map_theme` carries data route colours + thickness).
 
 ---
 
@@ -3772,9 +3961,12 @@ Public surface:
 | `generate_sector_with_progress(input, cb)` | Same generation, emitting `SectorProgress` callback events |
 | `generate_prefix(input, through, nonces, cb, cancel)` | §4.2 — run the pipeline through `Stage` `through`, returning a partial `GeneratedSector` (re-roll counters via `RerollNonces`). `generate_with_progress_and_cancel` is a thin wrapper over this at `Stage::LAST` + default nonces |
 | `generate_system_standalone(input, index, coord)` | Deterministic single-system generation, returns `GeneratedSystem` |
+| `generate_systems_standalone(&input, &[(index, coord)], &mut used_names)` | The same for many systems. None gets a name out of `used_names`, and the new names are added there |
+| `generation::derive_system_state(&mut system)` | What its worlds and factions imply: surface regions, conflict, orbital assets, blockade, intel. Draws no random number |
+| `generation::aggregate_factions(&systems, &factions)` | The factions of the catalog, and where each one, its sub-factions and its forces live |
 | `validate_sector(&sector)` | Post-generation invariant check (spec §11.11), returns `InvariantReport` |
 | `compose_segmentum(&file, base_dir, out)` | Generate child sectors and compose a `Segmentum` |
-| `compose_segmentum_with_progress(&file, base_dir, out, cb)` | Same segmentum composition, emitting `SegmentumProgress` events |
+| `compose_segmentum_with_progress(&file, base_dir, out, cb, should_cancel)` | Same segmentum composition, emitting `SegmentumProgress` events. It stops before the next file once `should_cancel` returns `true` |
 | `write_segmentum(dir, &segmentum)` | Write segmentum Markdown, JSON, and super-manifest |
 | `build_subsectors(&sector, cfg)` | Derive subsector clusters from a generated sector |
 | `render_sector_markdown(&sector)` | Pure Markdown render, returns `String` |
@@ -3798,6 +3990,9 @@ MapThemeConfig, LabelDensity, LegendStyle, RouteLineMode, SymbolSet}`,
 `sectorforge::history::{HistoryConfig, SectorChronicle, HistoryEvent}`, and
 likewise `sectorforge::economy`, `sectorforge::regions` and `sectorforge::relations`.
 
+The library reads and writes files through `sectorforge::fs` ([src/fs/](src/fs/)):
+`std::fs` on the desktop, a file tree in memory in a browser (§15.1).
+
 ### Typed identifiers
 
 IDs are strongly typed via the newtypes in [src/model/ids.rs](src/model/ids.rs):
@@ -3816,9 +4011,8 @@ analysis paths. The `text_field_id` GUI helper accepts any
 `AsRef<str> + From<String>` so it round-trips `Arc<str>` fields through a
 scratch `String` while keeping `egui::TextEdit` unchanged.
 
-Each newtype is `#[serde(transparent)]` so on-disk JSON is unchanged from the
-earlier String-based representation: existing `sector.json` files round-trip
-without migration. The Rust API still gets compile-time separation — passing a
+Each newtype is `#[serde(transparent)]`, so in the JSON files an ID is a plain
+string. The Rust API still gets compile-time separation — passing a
 `FactionId` where a `SystemId` is expected is a type error.
 
 Constructing IDs from string literals stays ergonomic via `From<&str>` and
@@ -3844,13 +4038,14 @@ temporary `String` buffer so `egui::TextEdit` keeps working unchanged.
 
 ### Async / runtime model
 
-`sectorforge` is **fully synchronous**. There is no `tokio` / `async-std`
-dependency, no `async fn` in the public API, no spawned background tasks, no
-shared mutable state behind locks. Generation, validation, export, and GUI
-update all run on the calling thread; long operations are bounded by the size
-of the project input. If you need to drive generation from an async runtime,
-wrap calls in `tokio::task::spawn_blocking` (or your runtime's equivalent) at
-the boundary — there is no internal `await` point to coordinate with.
+`sectorforge` is **synchronous**. There is no `tokio` / `async-std`
+dependency and no `async fn`: every call returns when its work is done.
+Generation, validation and export run on the calling thread; only the seed
+search spreads its candidates over `rayon` threads. Long operations are bounded
+by the size of the project input. If you need to drive generation from an async
+runtime, wrap calls in `tokio::task::spawn_blocking` (or your runtime's
+equivalent) at the boundary — there is no internal `await` point to coordinate
+with.
 
 ---
 
@@ -3867,7 +4062,7 @@ Common codes:
 | `GEN_GRID_EMPTY` | `sector_width * sector_height == 0` |
 | `GEN_SECTOR_NOT_SQUARE` | `sector_width != sector_height` — every sector must be square |
 | `GEN_SECTOR_TOO_LARGE` | `sector_width` or `sector_height` exceeds `MAX_SECTOR_DIM` (1024) — guards against OOM-abort from absurd hand-edited dims |
-| `GEN_SYSTEM_COUNT_OVERFLOW` | `system_count` exceeds grid cells |
+| `GEN_SYSTEM_COUNT_OVERFLOW` | `system_count` exceeds grid cells and `allow_empty_hexes` is false |
 | `GEN_WORLD_COUNT_RANGE` | `min_worlds_per_system > max_worlds_per_system` |
 | `WB_NO_USABLE_ROWS` | World data produced zero usable candidates |
 | `WB_EXCLUDED_ROWS` | At least one row was excluded, but at most half (warning) |
@@ -3903,7 +4098,8 @@ Post-generation invariants ([src/validate/invariants.rs](src/validate/invariants
 ## 11. Tests
 
 ```bash
-cargo test                                              # all tests EXCEPT slow segmentum suite
+cargo test                                              # library and CLI tests EXCEPT slow segmentum suite
+cargo test --workspace                                  # the same, plus viewer, builder and gui-core
 cargo test --lib                                        # unit tests only
 cargo test --test it segmentum_tests -- --ignored       # explicit opt-in for the slow §14 composition suite
 ```
@@ -3935,7 +4131,13 @@ Notable suites:
 - [tests/it/personae_tests.rs](tests/it/personae_tests.rs) — §3 dramatis personae: faction/system/world anchor validity, sector-wide name uniqueness, `max_per_world`/`max_per_system` caps, golden markdown structure, proptest determinism (TEST-001)
 - [tests/it/hooks_tests.rs](tests/it/hooks_tests.rs) — §7 plot hooks: anchor validity for system/world/route variants, id uniqueness, descending weight ordering, `hide_hidden_hooks` filter, golden markdown attribute lines, proptest determinism (TEST-001)
 - [tests/it/segmentum_tests.rs](tests/it/segmentum_tests.rs) — §14 composition (`#[ignore]`; opt-in only)
-- [builder/src/builder/smoke_test.rs](builder/src/builder/smoke_test.rs) — §T6 headless builder GUI smoke test: `builder_smoke_paints_core_tabs_and_saves` drives PROJECT / MAP / SYSTEM / WORLD through one `egui::Context::run` frame each and asserts none of them panics (no display server needed; the name's "saves" predates the `save_session` removal)
+- [builder/src/builder/smoke_test.rs](builder/src/builder/smoke_test.rs) — §T6 headless builder GUI tests, without a display server: `builder_smoke_paints_core_tabs_and_saves` drives PROJECT / MAP / SYSTEM / WORLD through one `egui::Context::run` frame each and asserts none of them panics; `showing_a_number_does_not_change_it` draws every tab, also with numbers outside their limits, and asserts that no document changes; others click a button and look at the result
+- [builder/src/builder/panels/low_window_test.rs](builder/src/builder/panels/low_window_test.rs) — SEARCH, ITERATIVE, SEGMENTUM and EXPORT in windows of 1366 x 650 and 1100 x 650: their buttons and results are in view, no text is cut off, and unsaved work is lost only after a question; in most other tabs long names push nothing out of the window
+- [builder/src/app.rs](builder/src/app.rs) and [builder/src/app/tests/fields.rs](builder/src/app/tests/fields.rs) — the whole Builder window without a display: its keys, the questions before work is lost, and when the sector takes over what was typed into a field
+- [builder/src/builder/job_test.rs](builder/src/builder/job_test.rs) — sends every builder job through JSON as a web worker gets it; previews, prefix runs and searches must give the result of a thread, and a preview of impossible settings must end with a reason. `exports_are_the_same_in_a_worker` in [viewer/src/app/export_ui.rs](viewer/src/app/export_ui.rs) and `a_new_project_gets_its_sector_from_a_worker` in [viewer/src/app/lifecycle.rs](viewer/src/app/lifecycle.rs) do it for the viewer
+- [src/fs/memory.rs](src/fs/memory.rs) — the file tree of the web page, tested on the desktop
+
+The web page has its own checks (§15.3).
 
 Benchmarks (criterion):
 
@@ -4001,6 +4203,8 @@ across runs, so a regression check is a diff away.
 |---|---|
 | [src/lib.rs](src/lib.rs) | Public API surface and re-exports (with doc-tests + `# Errors` on every fallible fn) |
 | [src/main.rs](src/main.rs) | `sectorforge` binary entry: parses `cli::Cli`, dispatches to `cli::run`, maps `SectorError` → a stable exit code via `cli::exit_code::from_error` (sysexits-style: 1/65/70/74/78, 130 for cancel) |
+| [src/page.rs](src/page.rs) | The CLI on a web page: `run(args)` runs one command and returns its exit code; `print!` / `println!` / `eprintln!` write to the page (§15.1) |
+| [src/fs/](src/fs/mod.rs) | `sectorforge::fs` — `std::fs` on the desktop, a file tree in memory ([memory.rs](src/fs/memory.rs)) in a browser; [page.rs](src/fs/page.rs) exchanges that tree with the page |
 | [src/cli/mod.rs](src/cli/mod.rs) | Clap `Cli`/`Command` definitions (each variant wraps the subcommand's `<Name>Args` struct, declared beside its runner, or the shared `common::ReportArgs` for `history`/`personae`/`relations`/`economy`) + one-line-per-variant `run` dispatcher |
 | [src/cli/common.rs](src/cli/common.rs) | Shared CLI helpers: `print_json`/`to_json_pretty`, validation+invariant+workbook printers, `parse_heatmap`, `resolve_sector_with_cfg`, `ReportArgs` (the shared `--project`/`--sector`/`--out`/`--json` flags of the nine derived-report subcommands), all `log_*progress` hooks |
 | [src/cli/generate.rs](src/cli/generate.rs) | `generate` + `generate-system` runners (incl. §15 NEW2 constraint search wiring) |
@@ -4031,7 +4235,7 @@ across runs, so a regression check is a diff away.
 | [src/gen/generation/mod.rs](src/gen/generation/mod.rs) | Placement, systems, worlds, factions, routes, and `SectorProgress` callback events, including cooperative cancellation for GUI preview jobs. `build_system` is the unit reused by sector + standalone APIs |
 | [src/gen/random_sector.rs](src/gen/random_sector.rs) | RANDOM.md engine: `SectorSize`, `mint_seed`, `build_random_config` (rolls a complete fully-enabled `AppConfig` from a `"config"` RNG stage), and `generate_random_sector_from` (scaffold the baseline preset, `_full` by default → write synthesised config → load → validate → generate → run the five post-gen derivations). Returns `RandomReport` |
 | [src/model/sector_model/mod.rs](src/model/sector_model/mod.rs) | Output DTOs (`GeneratedSector` etc.) with `Serialize` + `Deserialize` |
-| [src/model/sector_model/routes_view.rs](src/model/sector_model/routes_view.rs) | Route render vocabulary (§A1 split out of the DTO god-file): `RoutePattern` + `strides`, `RouteViewMode`, `stable_pattern_hash`, and the render impl-methods of `RouteType`/`RouteKind`/`GeneratedRoute`; re-exported at the `sector_model` root so consumer import paths are unchanged. |
+| [src/model/sector_model/routes_view.rs](src/model/sector_model/routes_view.rs) | Route render vocabulary (§A1): `RoutePattern` + `strides`, `RouteViewMode`, `stable_pattern_hash`, and the render impl-methods of `RouteType`/`RouteKind`/`GeneratedRoute`; re-exported at the `sector_model` root. |
 | [src/analysis/control.rs](src/analysis/control.rs) | Faction presence → dimension scores, claims, multi-winner control summaries, and per-faction `PowerProfile` aggregation |
 | [src/validate/validation.rs](src/validate/validation.rs) | All pre-generation checks |
 | [src/validate/invariants.rs](src/validate/invariants.rs) | Spec §11.11 post-generation invariants |
@@ -4042,9 +4246,9 @@ across runs, so a regression check is a diff away.
 | [src/export/bitmap/mod.rs](src/export/bitmap/mod.rs) | Sector PNG facade: public `write_bitmap*`, `render_sector_image`, `encode_png_bytes`, `RenderOptions`, plus the top-level `render()` orchestrator that wires the submodules together |
 | [src/export/bitmap/primitives.rs](src/export/bitmap/primitives.rs) | Pixel-level drawing primitives + embedded 5×7 font, shared with `system_map` |
 | [src/export/bitmap/geom.rs](src/export/bitmap/geom.rs) | `Geom` (scale-derived sizes), `MapBounds`, integer wrappers over the shared `render_core::geom` hex layout, axis-aligned `Rect` for label collision |
-| [src/export/bitmap/colors.rs](src/export/bitmap/colors.rs) | Spectral star colour, stability colour, route thickness, `tint_against` / `darken` / `dim_rgba` / `stroke_px`, `short()` label truncation |
-| [src/export/bitmap/grid.rs](src/export/bitmap/grid.rs) | Hex grid fill, subsector borders; re-exports the shared tint computation `render_core::grid::compute_heat_tints` (§5 region overlay sits under §8 faction tint / §10 heatmap) |
-| [src/export/bitmap/routes.rs](src/export/bitmap/routes.rs) | Route lines: solid/dashed/dotted/burst/zigzag/disc-trail/chevron/tripod motifs + midpoint route-control glyph; exports `RouteLineParams` |
+| [src/export/bitmap/colors.rs](src/export/bitmap/colors.rs) | Spectral star colour, stability colour, route thickness, `tint_against` / `darken`, `short()` label truncation; most of it re-exported from `render_core/colors.rs` |
+| [src/export/bitmap/grid.rs](src/export/bitmap/grid.rs) | Hex grid fill, subsector borders; re-exports the shared tint computation `render_core::grid::compute_heat_tints` (§10 heatmap; the §5 region colour blends on top) |
+| [src/export/bitmap/routes.rs](src/export/bitmap/routes.rs) | Route lines: solid/dashed/dotted/burst/zigzag/disc-trail/chevron/tripod motifs (drawn by `render_core/routes.rs`) + midpoint route-control glyph |
 | [src/export/bitmap/regions.rs](src/export/bitmap/regions.rs) | §5 warp region label overlay (centroid anchor + truncated uppercase) |
 | [src/export/bitmap/systems.rs](src/export/bitmap/systems.rs) | Star disks (spectral colour), world-count pip text, subsector capital marker (diamond / cross / tactical) |
 | [src/export/bitmap/labels.rs](src/export/bitmap/labels.rs) | System name labels with pill background, subsector polka-dot borders, and centroid-seeded subsector label placement with collision avoidance |
@@ -4066,7 +4270,7 @@ across runs, so a regression check is a diff away.
 | [src/export/subsectors/summary.rs](src/export/subsectors/summary.rs) | Ownership resolution, faction-control tallies, capital selection |
 | [src/analysis/analytics.rs](src/analysis/analytics.rs) | §8 old/DONE.md analytics dashboard: faction balance + connectivity + flags |
 | [src/loading/presets.rs](src/loading/presets.rs) | §9 old/DONE.md preset library + scaffolder (`new`, `list-presets`) |
-| [src/analysis/search.rs](src/analysis/search.rs) | §2 old/DONE.md constraint-directed seed search (declarative wishes → deterministic seed enumeration). `clone_project_with_seed` per-candidate clones now `Arc::clone` the shared `ProjectCatalogs` (§TF-P-1) — one refcount bump replaces 14 deep clones of `world_rows` / `factions` / etc., so seed search bandwidth scales with `config` + `input_digests` only. |
+| [src/analysis/search.rs](src/analysis/search.rs) | §2 old/DONE.md constraint-directed seed search (declarative wishes → deterministic seed enumeration). `clone_project_with_seed` per-candidate clones `Arc::clone` the shared `ProjectCatalogs` (§TF-P-1) — one refcount bump replaces 14 deep clones of `world_rows` / `factions` / etc., so seed search bandwidth scales with `config` + `input_digests` only. |
 | [src/validate/diff.rs](src/validate/diff.rs) | §10 old/DONE.md model-aware sector diff (system/world/route/faction strata) and `diff_after_ticks` helper |
 | [src/analysis/history/mod.rs](src/analysis/history/mod.rs) | §1 NEW2.md/DONE deterministic `SectorChronicle`: typed dated / era-labelled history events with entity refs, consequences, route/subsector/region anchors, and `M{epoch}.{ddd}` notation. |
 | [src/analysis/personae.rs](src/analysis/personae.rs) | §3 old/DONE.md deterministic dramatis personae: per-faction-kind name + title + trait + agenda pools anchored to system slots and world presences at a configurable dominance tier. |
@@ -4103,7 +4307,11 @@ across runs, so a regression check is a diff away.
 | [src/analysis/power_projection.rs](src/analysis/power_projection.rs) | §4 NEXT: per-faction route-graph BFS projection (`source_power × doctrine ÷ (1+hops²)`). Hidden routes are kind-gated. Exposed as `sector.power_projection` |
 | [src/analysis/influence_field.rs](src/analysis/influence_field.rs) | §9 NEXT: continuous radius-limited influence projection from system anchors with `1/(1+d²)` falloff. Stored on `sector.influence_field` |
 | [gui-core/src/lib.rs](gui-core/src/lib.rs) | Shared GUI widget/util crate re-exporting palette, jobs, map/detail widgets, info panel, heatmap |
-| [gui-core/src/jobs.rs](gui-core/src/jobs.rs) | Background job helper shared by viewer/editor and builder |
+| [gui-core/src/jobs.rs](gui-core/src/jobs.rs) | Background jobs of the viewer and the builder: `Job`, `start_job`, `JobHandle`, `FromJobPanic` — a thread on the desktop, a web worker on a page (§4.1) |
+| [gui-core/src/dialogs.rs](gui-core/src/dialogs.rs) | All questions about files and folders: `rfd` windows on the desktop, the page's own list and questions in a browser |
+| [gui-core/src/web.rs](gui-core/src/web.rs) | Runs an egui app on a web page and its jobs in workers; the other half is [web/site/app.js](web/site/app.js) |
+| [gui-core/src/diagnostics.rs](gui-core/src/diagnostics.rs) | Panic hook of both apps: a crash note in the temporary folder, on a page a window |
+| [builder/src/page.rs](builder/src/page.rs), [viewer/src/page.rs](viewer/src/page.rs) | The two apps on a web page: `start` shows the app in a canvas, `run_job` runs one job in a worker |
 | [viewer/src/app/mod.rs](viewer/src/app/mod.rs) | Top-level eframe app + navigation |
 | [viewer/src/app/export_ui.rs](viewer/src/app/export_ui.rs) | PNG / SVG / HTML export dialogs + sector JSON bundle export, dispatched through background export jobs with all-system PNG cancellation |
 | [gui-core/src/sector_view/](gui-core/src/sector_view/mod.rs) | Hex map render widget — split (F3) into view / render / cache |
@@ -4115,39 +4323,41 @@ across runs, so a regression check is a diff away.
 | [viewer/src/editor/](viewer/src/editor/) | Sector/world editing UI (map, settings, factions, routes, worlds, systems) |
 | [gui-core/src/palette.rs](gui-core/src/palette.rs) | Color palette for GUI; egui wrapper around [src/gen/faction_style.rs](src/gen/faction_style.rs) (`faction_style`, glyph + border) |
 | [gui-core/src/heatmap.rs](gui-core/src/heatmap.rs) | egui wrapper around [src/export/heatmap.rs](src/export/heatmap.rs) — same scoring, returns `Color32` cells |
-| [builder/src/builder/mod.rs](builder/src/builder/mod.rs) | Builder Phase A entry — re-exports `BuilderState`, `BuilderCommand`, `BuilderIndex`, `DataCatalogs`, `DerivationCache`, `Snapshot`, `BuilderError`, session save/load |
-| [builder/src/builder/state/](builder/src/builder/state/) | `BuilderState` package — struct + `new_blank` in `mod.rs`; impl blocks split per concern: `types.rs` (enums + dialog payloads + `MapViewCache` + `ModalKind`), `selection.rs`, `undo.rs`, `derivations.rs`, `regions_ops.rs`, `generation_ops.rs`, `tests.rs` |
-| [builder/src/builder/command.rs](builder/src/builder/command.rs) | `BuilderCommand` apply/revert pattern over `GeneratedSector` mutations, including `ReplaceRoutes` for route-panel batch edits |
-| [builder/src/builder/index.rs](builder/src/builder/index.rs) | `BuilderIndex` — `BTreeMap` lookup table refreshed after every command |
-| [builder/src/builder/data_catalogs.rs](builder/src/builder/data_catalogs.rs) | In-memory TOML mirrors (worlds/factions/relations/route_rules/regions/economy/history/names) |
-| [builder/src/builder/derivation_cache.rs](builder/src/builder/derivation_cache.rs) | BLAKE3-keyed cache for derived overlays |
-| [builder/src/builder/snapshot.rs](builder/src/builder/snapshot.rs) | Named save-point structure |
+| [builder/src/builder/mod.rs](builder/src/builder/mod.rs) | Builder Phase A entry — re-exports `BuilderState`, `BuilderCommand`, `BuilderIndex`, `DataCatalogs`, `DerivationLedger`, `Snapshot`, `BuilderError`, `SessionFile` |
+| [builder/src/builder/state/](builder/src/builder/state/) | `BuilderState` package — struct + `new_blank` in `mod.rs`; impl blocks split per concern: `types.rs` (enums + dialog payloads + `MapViewCache` + `ModalKind`), `selection.rs`, `undo.rs`, `derivations.rs`, `regions_ops.rs`, `generation_ops.rs`, `catalog_session.rs`, `iterative_gen.rs`, `nav.rs`, `panel_state.rs`, `tests.rs` |
+| [builder/src/builder/command.rs](builder/src/builder/command.rs) | `BuilderCommand` apply/revert pattern over `GeneratedSector` mutations, including `ReplaceRoutes` / `ReplaceSystems` for batch edits and `Several`, several commands as one undo step |
+| [builder/src/builder/index.rs](builder/src/builder/index.rs) | `BuilderIndex` — `BTreeMap` lookup table refreshed after every command that can change it |
+| [builder/src/builder/data_catalogs.rs](builder/src/builder/data_catalogs.rs) | In-memory TOML mirrors (worlds, names, factions, relations, route_rules, regions, economy, history, personae, hooks, sites, missions, prose), and `CatalogSnapshot`, which undo steps and snapshots hold |
+| [builder/src/builder/derivation_cache.rs](builder/src/builder/derivation_cache.rs) | §39 live-derivation ledger (`DerivationLedger`, `DepClass`, `DerivationKind`) and the BLAKE3 helper `digest_input` |
+| [builder/src/builder/snapshot.rs](builder/src/builder/snapshot.rs) | Named save-point: the sector, the seed, the data lists and the changes of SUBSECTORS |
 | [builder/src/builder/session.rs](builder/src/builder/session.rs) | `SessionFile` in-memory JSON envelope (no `.sgforge` save/load) |
-| [builder/src/builder/errors.rs](builder/src/builder/errors.rs) | `BuilderError` (thiserror) — wraps mutation/validation/IO/serde |
+| [builder/src/builder/errors.rs](builder/src/builder/errors.rs) | `BuilderError` (thiserror) — wraps mutation/parse/IO/serde |
 | [builder/src/builder/panels/mod.rs](builder/src/builder/panels/mod.rs) | R10 panel contract — `fn show(&mut Ui, &mut BuilderState)`; first instance is `panels/status.rs` (status bar) |
-| [builder/src/builder/project_io.rs](builder/src/builder/project_io.rs) | §P1–§P3 project I/O — `new_project`, `open_project`, `save_project`, `save_project_as`, atomic tmp+rename writes (`atomic_write`), manifest digest refresh, `refresh_watcher_baseline` (§PF5) |
+| [builder/src/builder/project_io.rs](builder/src/builder/project_io.rs) | §P1–§P3 project I/O — `new_project`, `open_project`, `save_project`, `save_project_as`, atomic tmp+rename writes (`atomic_write`), manifest digest refresh, `refresh_watcher_baseline` for one file (§PF5), `refuse_unseen_changes` |
 | [builder/src/builder/panels/new_project.rs](builder/src/builder/panels/new_project.rs) | §P1 wizard panel driving `ModalKind::NewProject` |
 | [builder/src/builder/panels/generate_random.rs](builder/src/builder/panels/generate_random.rs) | RANDOM.md random-sector wizard driving `ModalKind::GenerateRandom`; synthesises + generates a fully-randomised project and installs it via `open_project` |
 | [builder/src/builder/panels/open_project.rs](builder/src/builder/panels/open_project.rs) | §P2 folder-picker panel calling `project_io::open_project` |
-| [builder/src/builder/panels/save_project.rs](builder/src/builder/panels/save_project.rs) | §P3 Save + Save-as action panel |
+| [builder/src/builder/panels/save_project.rs](builder/src/builder/panels/save_project.rs) | §P3 Save + Save-as action panel, and `save_everything` for `Ctrl-S` and the command palette |
 | [builder/src/builder/panels/project_tree.rs](builder/src/builder/panels/project_tree.rs) | §P4 / §PF1 PROJECT directory tree, dirty markers, selected-file router |
 | [builder/src/builder/panels/files.rs](builder/src/builder/panels/files.rs) | §PF2 raw-TOML editor tabs (open-on-tree-click, syntax highlight, live validation, per-tab Save + `save_all`) |
 | [builder/src/builder/panels/worlds_editor.rs](builder/src/builder/panels/worlds_editor.rs) | §PF3 typed `worlds.toml` editor (enum combos + DragValue weights, insert/delete row, round-trip validation) |
-| [builder/src/builder/file_watcher.rs](builder/src/builder/file_watcher.rs) | §P5 mtime-polling external-change watcher (no `notify` dep — R9) |
+| [builder/src/builder/file_watcher.rs](builder/src/builder/file_watcher.rs) | §P5 external-change watcher: compares mtimes at most once a second from the UI loop, without a thread (no `notify` dep — R9) |
 | [builder/src/builder/panels/conflict_resolver.rs](builder/src/builder/panels/conflict_resolver.rs) | §P5 Reload / Keep dialog when watcher detects external change against dirty buffer |
-| [builder/src/builder/preferences.rs](builder/src/builder/preferences.rs) | §P6 `Preferences` store at `~/.config/sectorforge/preferences.toml` — recent-projects MRU |
+| [builder/src/builder/preferences.rs](builder/src/builder/preferences.rs) | §P6 `Preferences` store at `.config/sectorforge/preferences.toml` in the user's home folder (on every system; `--screenshot` leaves it alone) — recent-projects MRU |
 | [builder/src/builder/panels/preferences.rs](builder/src/builder/panels/preferences.rs) | §P6 Preferences panel with click-to-open recent-projects list |
-| [builder/src/builder/panels/shortcuts.rs](builder/src/builder/panels/shortcuts.rs) | §U2 keyboard-shortcut handler — `Ctrl-Z` undo, `Ctrl-Y` / `Ctrl-Shift-Z` redo, consumed via `Context::input_mut` |
+| [builder/src/builder/panels/shortcuts.rs](builder/src/builder/panels/shortcuts.rs) | §U2 keyboard-shortcut handler — `Ctrl-Z` undo, `Ctrl-Y` / `Ctrl-Shift-Z` redo (all three stay with a text field that has the cursor), `Ctrl-S` "Save all", `Ctrl-K` palette, `Alt-←` / `Alt-→` back and forward; consumed via `Context::input_mut` when exactly these modifiers are held |
 | [builder/src/builder/preview.rs](builder/src/builder/preview.rs) | §G3 live-preview pipeline — `PreviewState` (debounce + scratch sector + revision-stamped job) + `derive_reroll_seed` helper for §G2 |
-| [builder/src/builder/search_run.rs](builder/src/builder/search_run.rs) | §SR1..§SR5 SEARCH runtime — `SearchState` (wishes doc + revision-stamped off-thread job + shared `SearchProgress` cell + outcome) and the `NewConstraintKind` "add constraint" selector |
+| [builder/src/builder/search_run.rs](builder/src/builder/search_run.rs) | §SR1..§SR5 SEARCH runtime — `SearchState` (wishes doc + revision-stamped `SearchJob` + outcome) and the `NewConstraintKind` "add constraint" selector |
+| [builder/src/builder/random_run.rs](builder/src/builder/random_run.rs), [segmentum_run.rs](builder/src/builder/segmentum_run.rs), [export_run.rs](builder/src/builder/export_run.rs) | The jobs behind the random wizard, SEGMENTUM and EXPORT: `RandomJob`, `ComposeJob`, `ExportJob` |
 | [builder/src/builder/panels/search.rs](builder/src/builder/panels/search.rs) | §26 SR1..SR5 Search panel — per-kind constraint editor, base_seed/budget/report_top config, off-thread run with live progress, winner-apply / near-miss view+apply outcome, faction-id preflight |
 | [builder/src/builder/workspace.rs](builder/src/builder/workspace.rs) | §G6 `BuilderWorkspace` — ring of open `BuilderState` sessions with `push` / `switch_to` / `close_active` |
 | [builder/src/builder/panels/generation.rs](builder/src/builder/panels/generation.rs) | §6 G1..G6 Generation panel (parameters parity / seed lock + re-roll / live preview / Apply / partial regen / New from preset) hosted under PROJECT tab |
 | [builder/src/builder/panels/economy.rs](builder/src/builder/panels/economy.rs) | §15 E1..E7 Economy panel — per-world/system overrides, stranded list, lifeline highlight toggle, heatmap picker, `economy.toml` editor; MAP-side helpers `stranded_system_ids` + `lifeline_route_ids` |
 | [builder/src/builder/panels/relations.rs](builder/src/builder/panels/relations.rs) | §16 REL1..REL9 Relations panel — diplomacy matrix grid, symmetric + directional cell editor pinning attitudes / treaty / 7 numeric dimensions, kind / disposition / pair_overrides editors, `feed_conflict` toggle, `min_world_presence` slider, Recompute + auto-recompute + Save relations.toml |
 | [builder/src/builder/panels/intel.rs](builder/src/builder/panels/intel.rs) | §29 I1..I5 Intel panel helpers — `show_system_intel_section` (SYSTEM tab), `show_world_intel_section` (WORLD tab), `show_map_intel_controls` (observer combo + cutoff slider + baseline button), `run_baseline_intel` wrapper around `sectorforge::intel::derive_intel` |
-| [src/model/sector_model/mutation.rs](src/model/sector_model/mutation.rs) | Canonical sector-mutation API — sole entry point used by the builder bus |
+| [src/model/sector_model/mutation.rs](src/model/sector_model/mutation.rs) | Canonical sector-mutation API — the builder's command bus and the viewer change a sector through it |
 | [src/loading/presets.rs](src/loading/presets.rs) | Adds `scaffold_to_dir(preset_id, dest, seed_override)` for §P1 — default `presets/` resolution + binary-adjacent fallback |
+| [web/](web/) | The web page: `site/` (HTML and JavaScript), `build.mjs`, and the checks `parity.mjs` and `check.mjs` (chapter 15) |
 
 ## 14. Build & performance
 
@@ -4161,28 +4371,30 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
-
-[profile.bench]
-inherits = "release"
 ```
 
 - `lto = "fat"` + `codegen-units = 1` give the optimiser whole-crate visibility (no parallel codegen splits). Slower link, ~10-30% faster runtime on the generation hot path.
-- `panic = "abort"` removes unwind tables. The crate has no `catch_unwind` / `std::panic::set_hook` usage — panics are bugs, not control flow.
-- `strip = "symbols"` shrinks the binary; debug symbols still ship in `target/release/deps/*.d` for backtrace use during development.
-- `[profile.bench]` matches `release` (`lto = "fat"`, `codegen-units = 1`) so `cargo bench` (criterion harness in [benches/generation.rs](benches/generation.rs)) measures the *shipping* optimiser output rather than a thin-LTO approximation (RUST_FIXES.md QW-C-5). It links slower than the old `thin` setting; that cost is paid once per bench run, not per edit. For fast local *launches* use `--profile quick` (the GUI/CLI run aliases) — that profile keeps `opt-level = 3` but drops LTO for ~1s relinks.
+- `panic = "abort"` removes unwind tables. The library has no `catch_unwind` — panics are bugs, not control flow. The catches in the viewer and the builder (§4.1) do nothing in a release build.
+- `strip = "symbols"` shrinks the binary. For readable backtraces build with `--profile profiling` (below), which keeps the symbols.
+- Cargo's `bench` profile inherits `release` (`lto = "fat"`, `codegen-units = 1`), so `cargo bench` (criterion harness in [benches/generation.rs](benches/generation.rs)) measures the *shipping* optimiser output (RUST_FIXES.md QW-C-5). It links slowly; that cost is paid once per bench run, not per edit. For fast local *launches* use `--profile quick` (the GUI/CLI run aliases) — that profile keeps `opt-level = 3` but drops LTO for ~1s relinks.
 
-If you ever add `catch_unwind` (e.g. driving the GUI from a worker thread that must survive a panic), revisit `panic = "abort"`.
+If a release build must ever survive a panic in a job, revisit `panic = "abort"`.
+
+`node web/build.mjs` builds the web page with this profile, `node web/build.mjs quick`
+with `[profile.quick]` ([WEBPAGE.md](WEBPAGE.md)).
 
 ### Workspace dependencies & lints
 
 Every dependency shared by two or more workspace members is pinned **once** in the
 root `[workspace.dependencies]` block (`clap`, `serde`, `serde_json`, `toml`,
-`thiserror`, `camino`, `blake3`, `rand`, `image`, `egui`, `eframe`, `rfd`,
-`tempfile`). Members reference them with `name.workspace = true` and add any
-crate-specific features inline (`name = { workspace = true, features = [...] }`).
+`thiserror`, `camino`, `blake3`, `image`, `egui`, `eframe`, `web-time`,
+`wasm-bindgen`, `tempfile`, `criterion`; `rfd`, `js-sys` and `flate2` are there too,
+though one member uses each). Members reference them with `name.workspace = true`
+and add any crate-specific features inline
+(`name = { workspace = true, features = [...] }`).
 To bump a shared dep, edit the root block — never re-pin a version inside a member
-manifest (RUST_FIXES.md TF-S-3 / QW-C-4). Single-use deps (`rand_chacha`,
-`rustc-hash`, `rayon`, `dhat`, `proptest`, `criterion`) stay in the crate that uses
+manifest (RUST_FIXES.md TF-S-3 / QW-C-4). Single-use deps (`rand`, `rand_chacha`,
+`rustc-hash`, `rayon`, `dhat`, `proptest`) stay in the crate that uses
 them — hoisting them would add indirection for no dedup win.
 
 Clippy lint **levels** are hoisted too: `[workspace.lints.clippy]` sets
@@ -4191,17 +4403,18 @@ Clippy lint **levels** are hoisted too: `[workspace.lints.clippy]` sets
 [`builder/clippy.toml`](builder/clippy.toml) and [`viewer/clippy.toml`](viewer/clippy.toml)
 (the paint-primitive wall described in §8.2) — that ban is crate-scoped, so `gui-core`
 deliberately has no `clippy.toml` and the root has none either.
+[`web/clippy.toml`](web/clippy.toml) is the list for the page build (§15.2).
 
 ### Code-level perf conventions
 
 These hold across the crate and are enforced by review, not lints:
 
-- **`sort_unstable*` by default.** `Vec::sort` is a stable mergesort — it allocates and runs slower than `sort_unstable*`. Use `sort_unstable_by` / `sort_unstable_by_key` / `sort_unstable` whenever the sort key is totally ordered (typed IDs, integers, owned strings). Stable sort is reserved for partial-cmp float sorts where ties matter for determinism (see [src/analysis/search.rs:1283](src/analysis/search.rs#L1283), [src/gen/world_pool.rs:365](src/gen/world_pool.rs#L365), [src/validate/diff.rs:773](src/validate/diff.rs#L773)) — leave those as `sort_by`.
+- **`sort_unstable*` by default.** `Vec::sort` is a stable mergesort — it allocates and runs slower than `sort_unstable*`. Use `sort_unstable_by` / `sort_unstable_by_key` / `sort_unstable` whenever the sort key is totally ordered (typed IDs, integers, owned strings). Stable sort is reserved for float sorts where ties matter for determinism (the near-misses in [src/analysis/search.rs](src/analysis/search.rs), `top_by_weight` in [src/gen/world_pool.rs](src/gen/world_pool.rs), `compute_faction_deltas` in [src/validate/diff.rs](src/validate/diff.rs)) — leave those as `sort_by`.
 - **Build an index once.** When a function does repeated `find` / linear scans by key, build a `HashMap<&str, &T>` up front and pass it in. Example: [src/analysis/search.rs](src/analysis/search.rs) `build_faction_index` is built once in `evaluate_all` and shared across every constraint evaluation, replacing O(C·F) with O(C+F).
 - **`std::mem::take(&mut v)` over `v.drain(..)`** when the loop body needs to reassign `v` afterwards. `drain(..)` keeps the original allocation but obscures intent; `mem::take` is one move and lets the compiler reason about the move-out.
 - **`unwrap_or_else(|| ...)` when the fallback is not a trivial copy.** `unwrap_or(expr)` evaluates `expr` eagerly even on the happy path. For `&str` borrows of fields owned by surrounding scope, `unwrap_or_else` avoids the spurious borrow.
 - **`x.to_string()` over `format!("{}", x)`** for single-argument display — skips the format machinery and a temporary `Arguments` struct.
-- **`Vec::with_capacity(n)`** in hot loops when the upper bound is known. The crate already does this in most generation paths; see [src/gen/generation/mod.rs:419](src/gen/generation/mod.rs#L419) where the systems vector is pre-sized from the placement count.
+- **`Vec::with_capacity(n)`** in hot loops when the upper bound is known. The crate already does this in most generation paths; see `generate_prefix` in [src/gen/generation/mod.rs](src/gen/generation/mod.rs), where the systems vector is pre-sized from the placement count.
 - **Keep golden tests cached and format-scoped.** Reuse the cached `fixture_sector()` in [tests/it/shared.rs](tests/it/shared.rs) for assertions that only need the default m42 sector. Export tests should set `formats` to the artifact under test (JSON/Markdown unless explicitly checking images) so they do not render 4K sector/system PNGs as incidental work.
 
 ### Math-accuracy lints (intentionally NOT applied)
@@ -4216,7 +4429,7 @@ Lookup maps and sets across the crate use `rustc_hash::FxHashMap`/`FxHashSet` (t
 
 ### Optimization review backlog
 
-See [docs/OPTIMIZE.txt](docs/OPTIMIZE.txt) for the current optimization review against `rust_sectorforge_existing_app_optimization_prompt_v4.txt`. GUI preview job revision/cancellation handling and off-thread GUI exports are now implemented; the next highest-priority items are derivation-cache digest error handling, benchmark phase coverage, and PNG pixel-golden tests.
+[docs/OPTIMIZE.txt](docs/OPTIMIZE.txt) is an optimization review against `rust_sectorforge_existing_app_optimization_prompt_v4.txt`. Its points on digests (3, 4), benchmark phases (5), PNG golden tests (6) and the job runner (8) are done.
 
 ### Profiling profile (docs/OPTIMIZE.txt G5)
 
@@ -4293,12 +4506,10 @@ The builder's own large-sector mutation bench
 times `BuilderState::run` for `move_system_cheap`, `rename_system_cheap`, and
 `auto_assign_archetypes_heavy`; `invariants_check` times `check_sector`; `derive`
 times `recompute_economy` (cold) vs cache-gated `ensure_fresh` (warm). All
-`command_apply` medians now clear the <1 ms PERF1 budget — the synchronous
-`check_sector` invariant re-check was deferred off `run`/`undo`/`redo` to the §V3
-debounced pump, dropping the heavy `auto_assign_archetypes` apply from ~1.31 ms to
-523 µs (move 78 µs, rename 76 µs). These timings predate T8 (4d1fa79, which moved
-the per-iteration command clone into `iter_batched` setup), so they include that
-clone.
+`command_apply` medians clear the <1 ms PERF1 budget (`auto_assign_archetypes_heavy`
+523 µs, move 78 µs, rename 76 µs), because the `check_sector` invariant re-check
+waits for the §V3 debounced pump. These timings include the clone of the command,
+which the bench leaves out.
 
 The gui-core map-redraw bench
 [gui-core/benches/sector_view_render.rs](gui-core/benches/sector_view_render.rs)
@@ -4338,20 +4549,19 @@ no changes; consumers that want the histogram can filter for
 ### Shared implementation
 
 World taxonomy variants, iteration order, and display labels are declared together
-with `world_enum!` in [src/worlds.rs](src/worlds.rs). Slug enums opt into their
-existing `Display` behavior with `enum_slug!(..., display)`. Search constraints
-reuse the domain stance and system-state enums; their count and decimal report
-helpers retain integer comparisons, float conversion order, and printed precision.
+with `world_enum!` in [src/worlds.rs](src/worlds.rs). Slug enums get a `Display`
+that writes the slug with `enum_slug!(..., display)`. Search constraints
+reuse the domain stance and system-state enums; `minimum_count` / `maximum_count`
+compare whole numbers, `minimum_value` / `maximum_value` decimals.
 
 CLI commands own their `clap::Args` structs in [src/cli/](src/cli/), keeping flags,
 defaults, and help text beside each handler. The nine derived-report commands
 share one `common::ReportArgs` (`--project`/`--sector`/`--out`/`--json`).
 `history`/`personae`/`relations`/`economy` take it directly.
 `hooks`/`missions`/`prose`/`sites`/`interestingness` put
-`#[command(flatten)] pub report: ReportArgs` first in their own `*Args`, so flag
-order and `--help` text are unchanged. Public facade names remain available
-as re-exports where no adaptation is needed. Validation retains every rule and
-diagnostic string; shared codes are string constants.
+`#[command(flatten)] pub report: ReportArgs` first in their own `*Args`, so these
+flags come first in `--help`. Public facade names are re-exports where no
+adaptation is needed.
 
 PNG and SVG share label predicates, legend metadata (`render_core/legend.rs`: row
 tables, `legend_lines`, `faction_row`, `legend_width`), the FACTIONS legend rows
@@ -4359,11 +4569,11 @@ tables, `legend_lines`, `faction_row`, `legend_width`), the FACTIONS legend rows
 legend), heat tint calculation
 (`grid::compute_heat_tints`), the `f32` hex layout (`render_core/geom.rs`), and test
 fixtures (`test_fixtures::sample_sector`) in
-[src/export/render_core/](src/export/render_core/). Each backend keeps its original
-rounding: bitmap rounds hex centres and truncates map bounds. The viewer's feature
+[src/export/render_core/](src/export/render_core/). Each backend rounds in its own
+way: bitmap rounds hex centres and truncates map bounds. The viewer's feature
 pages share a frame helper
 (`page`), and the sector map and route planner share cursor-anchored zoom (hex size
-clamped to 5–250) and drag handling (`update_map_navigation`) in
+clamped to 2–250) and drag handling (`update_map_navigation`) in
 [viewer/src/app/mod.rs](viewer/src/app/mod.rs).
 
 In [gui-core/](gui-core/src/lib.rs) the culled route passes share `visible_segment`,
@@ -4378,8 +4588,8 @@ Archetype rules update each system directly without staging maps. Regional route
 effects share the stability update while preserving distance floors, bridge
 protection, tags (`region:<condition slug>`, plus `region:perilous_applied` /
 `region:connectivity_preserved`), and progress events. Public route
-generation consumes no RNG. Builder undo shares world lookup (`world_mut`) while
-retaining its no-op for missing worlds.
+generation consumes no RNG. Builder undo finds worlds with `world_mut` and skips a
+missing one.
 
 The history chroniclers for systems, worlds and routes share one cap / re-sort /
 emit tail (`flush_capped` in
@@ -4406,18 +4616,102 @@ In addition to the JSON-byte test in
 
 ## 15. The web page (`web/`)
 
-[web/](web/) runs the generator in a browser. The
-[pages workflow](.github/workflows/pages.yml) publishes it on GitHub Pages after
-every push to `main`, once [web/parity.mjs](web/parity.mjs) has confirmed that the
-page and the desktop program make the same sector. [WEBPAGE.md](WEBPAGE.md) has the
-build and publishing steps.
+The CLI, the builder and the viewer are also compiled for browsers
+(`wasm32-unknown-unknown`) and shown on three pages. There is one code base: a page
+runs the same `src/main.rs`, `builder/src/main.rs` and `viewer/src/main.rs` as the
+desktop. The [pages workflow](.github/workflows/pages.yml) builds and checks the page
+for every pull request and publishes it after every push to `main`.
+[WEBPAGE.md](WEBPAGE.md) describes what visitors get, and how to build, check and
+publish it.
 
-Two rules keep the page working when the engine changes:
+### 15.1 What stands in for the operating system
+
+| Desktop | Page | Where |
+|---|---|---|
+| `std::fs` | a file tree in memory with the same calls | `sectorforge::fs` ([src/fs/](src/fs/)) |
+| a thread for each job | a web worker for each job | [gui-core/src/jobs.rs](gui-core/src/jobs.rs) |
+| the system's file windows (`rfd`) | the page's list of files, a question for a name, or a download | [gui-core/src/dialogs.rs](gui-core/src/dialogs.rs) |
+| `std::time` | `performance.now()` and `Date` | the `web_time` crate |
+| a terminal | the text and log on the Generator page | [src/page.rs](src/page.rs) |
+| a window | a canvas | [gui-core/src/web.rs](gui-core/src/web.rs) |
+| crash notes in the temporary folder | a window that says why the program stopped | [gui-core/src/diagnostics.rs](gui-core/src/diagnostics.rs) |
+
+The JavaScript half is [web/site/app.js](web/site/app.js) (files, downloads, jobs),
+[web/site/worker.js](web/site/worker.js) (one job) and
+[web/site/index.js](web/site/index.js) (the Generator page, where `$SECTOR` in a command
+stands for the folder of the sector on the page).
+
+**Files.** [web/build.mjs](web/build.mjs) packs the presets and examples that Git knows
+into `dist/files.json`. A page writes them into its file tree when it opens, then adds
+what this browser has stored in IndexedDB. After every frame and every job the page
+takes the changes, stores them, and sends them to the other open pages. A preset or an
+example is stored only while the visitor's version differs, so that it follows new
+versions of the page. Three folders have a meaning:
+
+- `/Projects` holds what the visitor made.
+- `/Downloads` is where exports go. The page hands over what appears there, a folder as a
+  `.zip`, and empties it.
+- `/tmp` is never stored.
+
+A page has 4 GB of memory. A `.toml` file above 8 MB or any file of about 2 GB or more
+gives an error message, and the open projects stay as they are.
+
+**Jobs.** A worker shares no memory with its page. It gets the compiled program, a copy
+of all files and the job as JSON. It sends back its progress and at the end the result
+and the files that changed. Cancelling ends the worker at once. The page loads the
+scripts of the worker once, when it opens, so that jobs still run without a connection
+and after a new version was published. Each `.wasm` carries its own script (section
+`glue`, see [web/build.mjs](web/build.mjs)), because for some minutes after an update
+GitHub can answer with files of two versions.
+
+### 15.2 Rules that keep the page working
+
+What breaks one of these still compiles. `cargo clippy` with
+[web/clippy.toml](web/clippy.toml) finds most of the direct calls, and the pages workflow
+runs it.
 
 - **Draw random numbers over `u64`, never `usize`.** `usize` is 32 bits wide in a
   browser, so a `usize` draw gives a different sector there.
-- **Generation must not use the disk, `std::time`, threads or the process id.** The
-  code still compiles for the web and fails only when the page runs.
+- **Use `sectorforge::fs` instead of `std::fs`**, including `fs::exists`, `fs::is_dir` and
+  `fs::is_file` instead of the methods of `Path`.
+- **Pass an id through `export::file_stem` before it becomes a file name**, and through
+  `export::sanitize_dir_name` before it becomes a folder. Visitors open projects that
+  strangers made, and an id such as `../other` must not reach another project. The file
+  tree takes `\` for `/`, so that projects from Windows open.
+- **Measure lengths for exported files with `render_core::geom::length`**, not with
+  `f32::hypot`, which each platform rounds in its own way.
+- **Use `web_time` instead of `std::time`** for the clock.
+- **Do not start threads.** Work that takes longer than about a second is a `Job`: a
+  struct with the input, and a `run` that returns the result, both plain data for
+  `serde`. Start it with `jobs::start_job` and add it to `run_job` in
+  [builder/src/page.rs](builder/src/page.rs) or [viewer/src/page.rs](viewer/src/page.rs),
+  whichever program starts it. Anything slow outside a job freezes the browser tab.
+- **A list that grows with the sector lays out only the rows in view**, with
+  `ScrollArea::show_rows`, as [relations_view.rs](viewer/src/app/relations_view.rs) does.
+  Where the scroll area holds more than the list, use `ui_kit::list_entry`
+  ([ui_kit.rs](gui-core/src/ui_kit.rs)) or, in the viewer, `rows_in_view`
+  ([ui_helpers.rs](viewer/src/editor/ui_helpers.rs)). Both draw a little more than the
+  view, because the Tab key finds only what is drawn. Everything else is laid out again
+  for every picture: the 34,000 history events of an 80 x 80 sector stopped the page for
+  minutes.
+- **Ask for files and folders through `gui_core::dialogs`.** `open_file` and
+  `open_folder` get their answer in a later frame on a page. Call them in every frame
+  with `clicked`, not only after the click.
+- **A panic ends the program** on a page, as it does in a desktop release build, because
+  `catch_unwind` catches nothing there.
+
+### 15.3 Checks
+
+- [web/parity.mjs](web/parity.mjs) runs the same commands in the desktop program and in
+  the page's build of it, and compares the text, the exit code and every file. Add a
+  line to its list for a new subcommand.
+- [web/check.mjs](web/check.mjs) opens the three pages in Chrome without a window. They
+  must start, make a sector, draw it, run a job and keep its files.
+- `builder/src/builder/job_test.rs`, `exports_are_the_same_in_a_worker` in
+  `viewer/src/app/export_ui.rs` and `a_new_project_gets_its_sector_from_a_worker` in
+  `viewer/src/app/lifecycle.rs` send jobs through JSON, as a worker gets them, and check
+  the results.
+- `src/fs/memory.rs` tests the file tree on the desktop.
 
 ## Random baselines (themed presets)
 
@@ -4440,13 +4734,14 @@ overlay and every output format is enabled, tuned to the theme:
 Pick one two ways:
 
 ```bash
-# CLI — defaults to _full when --baseline is omitted (unchanged behaviour)
+# CLI — defaults to _full when --baseline is omitted
 cargo run --bin sectorforge -- random --size medium --baseline dead-sector
 ```
 
 In the **builder**, the *Random sector* wizard (RANDOM.md §7.3) has a
-**Baseline** dropdown next to Size; the choice is threaded through
-`RandomGenState::spawn` → `random_sector::generate_random_sector_from_with_progress`.
+**Theme** dropdown next to Size; the choice is threaded through
+`RandomGenState::spawn` → `RandomJob` →
+`random_sector::generate_random_sector_from_with_progress`.
 
 **Semantics (RANDOM.md §6).** The baseline only swaps the scaffolded data tree.
 The rolled `[generation]` config is byte-identical for a given `(size, seed)`

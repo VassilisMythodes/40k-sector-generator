@@ -4,13 +4,13 @@
 //! interactions (tool dispatch, drag-to-move, route picking, delete) are
 //! layered on top via [`SectorGeom`] hit-testing.
 
-use egui::{Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Pos2, RichText, Sense, Ui};
 
 use sectorforge::ids::SystemId;
 use sectorforge::sector_model::HexCoord;
 use sectorforge_gui_core::sector_view::{SectorGeom, SectorMapCache, SectorView};
 
-use crate::palette::{self, HEX_OUTLINE};
+use crate::palette;
 
 use super::state::{Dialog, EditorState, RouteEndpoint, SectorEditTool, Selection};
 
@@ -84,7 +84,6 @@ pub(crate) fn show_map(ui: &mut Ui, state: &mut EditorState) {
     let mut drag_drop_finalize: Option<(SystemId, HexCoord)> = None;
     let mut click_action: Option<ClickAction> = None;
     let mut delete_id: Option<SystemId> = None;
-    let mut dirty = false;
 
     {
         let sector = state
@@ -149,40 +148,16 @@ pub(crate) fn show_map(ui: &mut Ui, state: &mut EditorState) {
     }
 
     // Apply side-effects
-    if let Some((drag_id, coord)) = drag_drop_finalize {
-        if let Some(sector) = state.sector.as_mut() {
-            let occupied = sector
-                .systems
-                .iter()
-                .any(|s| s.coord == coord && s.id != drag_id);
-            if !occupied {
-                let mut moved = false;
-                if let Some(sys) = sector.systems.iter_mut().find(|s| s.id == drag_id) {
-                    sys.coord = coord;
-                    moved = true;
-                }
-                if moved {
-                    sector.recompute_route_distances();
-                    dirty = true;
-                }
-            }
+    if let (Some((id, coord)), Some(sector)) = (drag_drop_finalize, state.sector.as_mut()) {
+        let moves = sector.get_system(&id).is_some_and(|s| s.coord != coord);
+        // Refuses a hex that another system is on.
+        if moves && sector.move_system(&id, coord).is_ok() {
+            state.mark_dirty();
         }
     }
 
     if let Some(id) = delete_id {
-        if let Some(sector) = state.sector.as_mut() {
-            // F11: route the delete through the shared `remove_system`, which (unlike
-            // the old hand-rolled retain here) also scrubs the system + its worlds
-            // from every faction's system_presence/world_presence — closing the
-            // orphaned-presence divergence with the App-side path. The editor still
-            // deliberately does NOT reindex IDs afterward (see the F7 note below).
-            if sector.remove_system(&id).is_ok() {
-                dirty = true;
-                if matches!(&state.selection, Selection::System(sid) if *sid == id) {
-                    state.selection = Selection::None;
-                }
-            }
-        }
+        state.delete_system(&id);
     }
 
     if let Some(action) = click_action {
@@ -200,50 +175,32 @@ pub(crate) fn show_map(ui: &mut Ui, state: &mut EditorState) {
             }
             ClickAction::AddRoute(from, to) => {
                 if let Some(sector) = state.sector.as_mut() {
-                    // F11: shared route construction (canonical id, dedup, distance
-                    // from endpoint coords) — a default StableWarpLane/Stable lane,
-                    // matching the old `empty_route` + recompute.
-                    if sector
-                        .add_route(
-                            &from,
-                            &to,
-                            sectorforge::sector_model::RouteType::StableWarpLane,
-                            sectorforge::sector_model::RouteStability::Stable,
-                        )
-                        .is_ok()
-                    {
-                        dirty = true;
-                    }
+                    let added = sector.add_route(
+                        &from,
+                        &to,
+                        sectorforge::sector_model::RouteType::StableWarpLane,
+                        sectorforge::sector_model::RouteStability::Stable,
+                    );
+                    state.finish(added);
                 }
             }
             ClickAction::RoutePick(idx, ep, sys_id) => {
-                if let Some(sector) = state.sector.as_mut() {
-                    if let Some(route) = sector.routes.get_mut(idx) {
-                        match ep {
-                            RouteEndpoint::From => route.from_system_id = sys_id,
-                            RouteEndpoint::To => route.to_system_id = sys_id,
-                        }
-                        route.id =
-                            sectorforge::ids::route_id(&route.from_system_id, &route.to_system_id);
-                    }
-                    sector.recompute_route_distances();
-                }
                 state.route_pick = None;
-                dirty = true;
+                let moved = state.sector.as_mut().and_then(|sector| {
+                    let route = sector.routes.get(idx)?;
+                    let (from, to) = (route.from_system_id.clone(), route.to_system_id.clone());
+                    let (from, to) = match ep {
+                        RouteEndpoint::From => (sys_id, to),
+                        RouteEndpoint::To => (from, sys_id),
+                    };
+                    Some(sector.move_route(idx, &from, &to))
+                });
+                if let Some(moved) = moved {
+                    state.finish(moved);
+                }
             }
         }
     }
-
-    if dirty {
-        // F7 note: unlike the App-side live-edit path (`mark_live_sector_dirty`,
-        // which calls `reindex_ids`), the editor deliberately does NOT reindex
-        // system/route IDs after an edit — IDs stay stable under the user during
-        // an editing session. The two paths now share route-distance recompute
-        // (`recompute_route_distances`); the reindex difference is intentional.
-        state.mark_dirty();
-    }
-
-    draw_toolbox(ui, state);
 }
 
 enum ClickAction {
@@ -253,42 +210,129 @@ enum ClickAction {
     RoutePick(usize, RouteEndpoint, SystemId),
 }
 
-fn draw_toolbox(ui: &mut Ui, state: &mut EditorState) {
-    let rect = ui.max_rect();
-    let toolbox_rect = Rect::from_min_size(
-        Pos2::new(rect.min.x + 10.0, rect.min.y + 10.0),
-        Vec2::new(140.0, 130.0),
-    );
-    palette::paint_rect_filled(ui, toolbox_rect, toolbox_rect, 4.0, palette::chrome_panel());
-    palette::paint_rect_stroke(
-        ui,
-        toolbox_rect,
-        toolbox_rect,
-        4.0,
-        Stroke::new(1.0, HEX_OUTLINE),
-    );
+/// The tools for the map. They stand below it, where they cover no hexes and stay in view.
+pub(crate) fn show_tools(ui: &mut Ui, state: &mut EditorState) {
+    for (tool, label) in [
+        (SectorEditTool::Select, "SELECT / DRAG"),
+        (SectorEditTool::AddSystem, "ADD SYSTEM"),
+        (SectorEditTool::AddRoute, "ADD ROUTE"),
+        (SectorEditTool::Delete, "DELETE"),
+    ] {
+        if ui
+            .selectable_label(state.tool == tool, RichText::new(label))
+            .clicked()
+        {
+            state.tool = tool;
+            state.pending_route_start = None;
+        }
+    }
+}
 
-    ui.put(toolbox_rect, |ui: &mut Ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space(5.0);
-            ui.label(RichText::new("TOOLBOX").color(palette::chrome_text_dim()));
-            ui.add_space(5.0);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::ui_helpers::feed;
+    use sectorforge::sector_model::{empty_sector, RouteStability, RouteType};
 
-            for (tool, label) in [
-                (SectorEditTool::Select, "SELECT / DRAG"),
-                (SectorEditTool::AddSystem, "ADD SYSTEM"),
-                (SectorEditTool::AddRoute, "ADD ROUTE"),
-                (SectorEditTool::Delete, "DELETE"),
-            ] {
-                if ui
-                    .selectable_label(state.tool == tool, RichText::new(label))
-                    .clicked()
-                {
-                    state.tool = tool;
-                    state.pending_route_start = None;
-                }
-            }
+    /// The mouse goes to each place, and its button goes down or up there.
+    fn mouse(state: &mut EditorState, steps: &[(Pos2, Option<bool>)]) {
+        let events = steps.iter().flat_map(|&(pos, pressed)| {
+            let button = pressed.map(|pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            [Some(egui::Event::PointerMoved(pos)), button]
         });
-        ui.response()
-    });
+        feed(&events.flatten().collect::<Vec<_>>(), |ctx| {
+            let panel = egui::CentralPanel::default().frame(egui::Frame::none());
+            panel.show(ctx, |ui| show_map(ui, state));
+        });
+    }
+
+    fn place(state: &EditorState, hex: &HexCoord) -> Pos2 {
+        SectorGeom::new(state.hex_size, Pos2::ZERO).hex_center(hex.q, hex.r)
+    }
+
+    /// Clicks on the systems at `clicks`, one after the other.
+    fn click(state: &mut EditorState, clicks: &[HexCoord]) {
+        let places = clicks.iter().map(|hex| place(state, hex));
+        let steps = places.flat_map(|pos| [(pos, Some(true)), (pos, Some(false))]);
+        let steps: Vec<_> = steps.collect();
+        mouse(state, &steps);
+    }
+
+    #[test]
+    fn a_drag_moves_a_system_to_another_free_hex() {
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        let hexes = [0, 2, 4, 6].map(|q| HexCoord { q, r: 0 });
+        let add = |hex| sector.add_system(hex, "S").unwrap();
+        let [a, b, _] = [hexes[0], hexes[1], hexes[2]].map(add);
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        sector.add_route(&a, &b, kind, stability).unwrap();
+        // The second hex has the other system of the route, the third one has the last system.
+        for (to, distance) in [(0, 2), (2, 2), (3, 4)] {
+            let mut state = EditorState::default();
+            state.set_sector(sector.clone(), None);
+            let (from, to) = (place(&state, &hexes[0]), place(&state, &hexes[to]));
+            let shake = egui::vec2(8.0, 0.0);
+            let steps = [(from, Some(true)), (from + shake, None), (to, Some(false))];
+            mouse(&mut state, &steps);
+            assert_eq!(state.sector.unwrap().routes[0].distance, distance);
+            assert_eq!(state.dirty, distance != 2);
+        }
+    }
+
+    #[test]
+    fn delete_asks_and_names_what_goes_with_the_system() {
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        let (here, there) = (HexCoord { q: 0, r: 0 }, HexCoord { q: 2, r: 0 });
+        let id = sector.add_system(here, "Solace").unwrap();
+        let other = sector.add_system(there, "Other").unwrap();
+        sector.add_world_to_system(&id, "World").unwrap();
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        sector.add_route(&id, &other, kind, stability).unwrap();
+        let left = |confirm| {
+            let mut state = EditorState::default();
+            state.set_sector(sector.clone(), None);
+            (state.tool, state.confirm) = (SectorEditTool::Delete, confirm);
+            click(&mut state, &[here]);
+            state.sector.unwrap().systems.len()
+        };
+        assert_eq!(left(|_| false), 2);
+        assert_eq!(
+            left(|q| q.contains("Solace with its worlds (1) and routes (1)")),
+            1
+        );
+    }
+
+    #[test]
+    fn a_route_that_the_map_cannot_make_has_a_reason() {
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        let hexes = [0, 2, 4].map(|q| HexCoord { q, r: 0 });
+        let ids = hexes.map(|hex| sector.add_system(hex, "S").unwrap());
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        sector.add_route(&ids[0], &ids[1], kind, stability).unwrap();
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        // Where the only route leads, and whether there is a reason.
+        let after = |state: &mut EditorState, clicks: &[HexCoord]| {
+            state.dialog = Dialog::None;
+            click(state, clicks);
+            let [route] = &state.sector.as_ref().unwrap().routes[..] else {
+                panic!("there is not one route");
+            };
+            let reason = matches!(state.dialog, Dialog::Message(_));
+            (route.to_system_id.clone(), reason)
+        };
+
+        state.tool = SectorEditTool::AddRoute;
+        assert_eq!(after(&mut state, &hexes[..2]), (ids[1].clone(), true));
+        state.tool = SectorEditTool::Select;
+        state.route_pick = Some((0, RouteEndpoint::To));
+        assert_eq!(after(&mut state, &hexes[..1]), (ids[1].clone(), true));
+        state.route_pick = Some((0, RouteEndpoint::To));
+        assert_eq!(after(&mut state, &hexes[2..]), (ids[2].clone(), false));
+    }
 }

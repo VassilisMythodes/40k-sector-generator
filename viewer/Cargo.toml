@@ -15,7 +15,9 @@ clap.workspace = true
 camino.workspace = true
 eframe.workspace = true
 egui.workspace = true
-rfd.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

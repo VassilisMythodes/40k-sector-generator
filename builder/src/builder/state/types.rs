@@ -27,6 +27,8 @@ pub enum ModalKind {
         seed: String,
         width: u32,
         height: u32,
+        /// Why the last try created nothing.
+        error: Option<String>,
     },
     OpenProject {
         path: Option<Utf8PathBuf>,
@@ -38,6 +40,8 @@ pub enum ModalKind {
         preset_id: String,
         dest: Utf8PathBuf,
         seed: String,
+        /// Why the last try created nothing.
+        error: Option<String>,
     },
     /// RANDOM.md §7.3: "Random sector" wizard. On confirm the host synthesises
     /// a fully-randomised project under a chosen folder, generates it, and
@@ -55,8 +59,19 @@ pub enum ModalKind {
         /// while the layout is fully rolled from the seed. `_full` (the
         /// default) means "every feature, balanced".
         baseline: String,
+        /// Why the last try created nothing.
+        error: Option<String>,
     },
     Message(String),
+    /// §SR3: the sector of a found seed is being generated. It replaces the working sector, so
+    /// the popup also keeps the user from editing until then.
+    ApplySeed {
+        seed: String,
+        commit: bool,
+    },
+    /// The iterative wizard generates its whole sector and writes it as a new project. The
+    /// popup keeps the user from editing until then.
+    CommitIterative,
     /// §P5: an external file change was detected and the in-memory buffer is
     /// dirty. The user must decide whether to reload from disk (losing the
     /// in-memory edits) or keep the in-memory buffer (potentially overwriting
@@ -74,10 +89,10 @@ pub enum ModalKind {
         id: FactionId,
         name: String,
     },
-    /// Confirm a destructive, non-undoable catalogue/config edit (transform #7 of
+    /// Confirm a destructive catalogue/config edit (transform #7 of
     /// `docs/FRIENDLY_PANEL_PASS.md`). Rendered by [`crate::app`] as a Yes/Cancel
     /// window; on confirm it dispatches `action` to the owning panel's
-    /// `pub(crate)` delete fn. Used for edits that bypass the undo command bus so a
+    /// `pub(crate)` delete fn. Used so that a
     /// single misclick can't silently drop authored content. `title` / `body` are
     /// the window title and a one-line description of what is removed. Keyed by a
     /// stable id where one exists; index-keyed actions assume the target list is
@@ -98,7 +113,7 @@ pub enum ModalKind {
     },
 }
 
-/// Payload for [`ModalKind::ConfirmDestructive`]: the specific non-undoable edit
+/// Payload for [`ModalKind::ConfirmDestructive`]: the specific edit
 /// to perform once the user confirms. Each variant maps to one `pub(crate)`
 /// delete/clear fn on the owning panel module (dispatched in [`crate::app`]).
 /// Data-only so [`ModalKind`] stays `Clone + Debug`.
@@ -110,12 +125,16 @@ pub enum ConfirmAction {
     /// name, discarding the commands logged after it. Confirmed because the
     /// rewind drops the redo tail and can't itself be undone.
     RevertToSnapshot(String),
+    /// PROJECT → Generation: put the preview in the place of the edited sector.
+    ApplyPreview,
     /// SUBSECTORS: drop every manual move / capital / colour override.
     ClearSubsectorOverrides,
-    /// SEGMENTUM: remove the child sector with this id from the grid.
-    DeleteSegmentumChild(String),
+    /// SEGMENTUM: remove the child sector at this index from the grid. Two can have one id.
+    DeleteSegmentumChild(usize),
     /// SEGMENTUM: remove the inter-sector link at this index.
     DeleteSegmentumLink(usize),
+    /// SEGMENTUM: close the open segmentum, which has unsaved changes.
+    CloseSegmentum,
     /// PROJECT → World data: delete the worlds.toml generation row at this index.
     DeleteWorldGenRow(usize),
     /// HOOKS: delete the manual hook at this index.
@@ -132,6 +151,14 @@ pub enum ConfirmAction {
     DeleteRelationKindRule(usize),
     /// RELATIONS: delete the disposition rule at this index.
     DeleteRelationDispositionRule(usize),
+    /// Close the active workspace, which has unsaved changes.
+    CloseWorkspace,
+    /// Open this project in the place of the open one, which has unsaved changes.
+    OpenProject(Utf8PathBuf),
+    /// ITERATIVE: drop the sector that the wizard is building.
+    DiscardIterative,
+    /// MAP: put this built-in theme in the place of the user's own colours.
+    UseMapTheme(String),
 }
 
 impl ConfirmAction {
@@ -141,8 +168,28 @@ impl ConfirmAction {
     pub fn confirm_label(&self) -> &'static str {
         match self {
             Self::RevertToSnapshot(_) => "↩  Revert",
+            Self::ApplyPreview => "Replace my sector",
+            Self::CloseWorkspace | Self::CloseSegmentum => "✖  Close",
+            Self::OpenProject(_) => "📂  Open",
+            Self::DiscardIterative => "✖  Discard",
+            Self::UseMapTheme(_) => "Replace my theme",
             _ => "🗑  Delete",
         }
+    }
+
+    /// Whether Ctrl+Z brings the item back.
+    pub fn is_undoable(&self) -> bool {
+        matches!(
+            self,
+            Self::DeleteWorldGenRow(_)
+                | Self::DeleteManualHook(_)
+                | Self::DeleteManualMission(_)
+                | Self::DeleteManualPersona(_)
+                | Self::DeleteManualSite(_)
+                | Self::DeleteRelationPair(_)
+                | Self::DeleteRelationKindRule(_)
+                | Self::DeleteRelationDispositionRule(_)
+        )
     }
 }
 
@@ -206,7 +253,9 @@ impl BuilderTab {
     pub fn is_catalog_editor(self) -> bool {
         matches!(
             self,
-            Self::Factions
+            Self::Project
+                | Self::Routes
+                | Self::Factions
                 | Self::Regions
                 | Self::Economy
                 | Self::Relations
@@ -461,22 +510,29 @@ pub struct TickLogEntry {
     pub visible_after: Option<FactionId>,
 }
 
-/// §S2 cache backing the MAP panel renderer. `digest` is a BLAKE3 hex string
-/// over the slice of `GeneratedSector` (systems, routes, regions) that drives
-/// the subsector clustering + per-hex lookup tables. The panel rebuilds the
-/// cache when the live digest no longer matches.
+/// §S2 cache behind the MAP and SUBSECTORS tabs: the subsector clustering and
+/// the per-hex lookup tables. Rebuilt once `sector` is not the live sector any
+/// more: while a `Weak` points at it, `Arc::make_mut` gives every edit a new
+/// address, so no change can be missed. After an edit of regions alone only the
+/// tables are made again.
 pub struct MapViewCache {
-    pub digest: String,
+    pub sector: std::sync::Weak<sectorforge::sector_model::GeneratedSector>,
     pub subsectors: Vec<sectorforge::subsectors::Subsector>,
     pub lookup: sectorforge_gui_core::sector_view::SectorMapCache,
+    /// The colours of the overlay that the MAP tab showed last.
+    pub tint: (
+        ControlOverlay,
+        Option<std::collections::HashMap<SystemId, sectorforge_gui_core::heatmap::HeatCell>>,
+    ),
 }
 
 /// §35 T5: cached per-system bitmap preview. The SYSTEM tab renders the focused
 /// system through the same `system_map` PNG renderer the exporter uses, uploads
-/// it once as an egui texture, and reuses it until `key` changes (system id /
-/// theme / faction_fill / scale).
+/// it once as an egui texture, and reuses it until the sector changes (as in
+/// [`MapViewCache`]) or `key` does (system id / theme / faction_fill / scale).
 pub struct SystemBitmapPreview {
     pub key: String,
+    pub sector: std::sync::Weak<sectorforge::sector_model::GeneratedSector>,
     pub texture: egui::TextureHandle,
     /// Pixel dimensions of the rendered image, for aspect-correct display.
     pub size: [usize; 2],

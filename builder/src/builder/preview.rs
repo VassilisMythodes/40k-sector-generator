@@ -13,13 +13,21 @@
 
 use std::sync::mpsc::TryRecvError;
 
-use sectorforge::sector_model::GeneratedSector;
-use sectorforge::{SectorError, SectorProgress};
+use serde::{Deserialize, Serialize};
 
-use sectorforge_gui_core::jobs::{spawn_job, JobHandle};
+use sectorforge::input::ProjectInput;
+use sectorforge::sector_model::GeneratedSector;
+use sectorforge::{SectorError, Stage};
+
+use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
+
+use super::state::iterative_gen::preview_progress_fraction;
+
+use super::project_io::size_fault;
 
 /// Outcome the worker posts back. Mirrors the legacy editor's variant.
 #[allow(clippy::large_enum_variant)]
+#[derive(Serialize, Deserialize)]
 pub enum PreviewJobResult {
     Ready(GeneratedSector),
     Cancelled,
@@ -28,7 +36,7 @@ pub enum PreviewJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for PreviewJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!("preview panicked: {message}")))
+        Some(Self::Failed(stopped("The generator", &message)))
     }
 }
 
@@ -113,7 +121,7 @@ impl PreviewState {
         &mut self,
         ctx: &egui::Context,
         now: f64,
-        build_input: impl FnOnce() -> Option<sectorforge::input::ProjectInput>,
+        build_input: impl FnOnce() -> Option<ProjectInput>,
     ) -> bool {
         if let Some(due) = self.timer {
             if now >= due {
@@ -122,13 +130,12 @@ impl PreviewState {
                     if let Some(job) = &self.job {
                         job.cancel();
                     }
-                    let revision = self.revision;
-                    self.job = Some(spawn_job(
-                        "builder-preview",
-                        revision,
+                    self.job = Some(start_job(
+                        PreviewJob::NAME,
+                        self.revision,
                         "Generating preview...",
-                        ctx.clone(),
-                        move |job_ctx| run_preview_worker(input, job_ctx),
+                        ctx,
+                        PreviewJob { input },
                     ));
                 } else {
                     self.error =
@@ -144,7 +151,7 @@ impl PreviewState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    PreviewJobResult::Failed("preview worker disconnected".to_string()),
+                    PreviewJobResult::Failed(stopped("The generator", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             });
@@ -158,47 +165,34 @@ impl PreviewState {
     }
 }
 
-fn run_preview_worker(
-    input: sectorforge::input::ProjectInput,
-    job_ctx: sectorforge_gui_core::jobs::JobContext,
-) -> PreviewJobResult {
-    let result = sectorforge::generate_sector_with_progress_and_cancel(
-        input,
-        |event| job_ctx.set_progress(preview_progress(&event)),
-        || job_ctx.is_cancelled(),
-    );
-    match result {
-        Ok(sector) => PreviewJobResult::Ready(sector),
-        Err(SectorError::GenerationCancelled) => PreviewJobResult::Cancelled,
-        Err(err) => PreviewJobResult::Failed(format!("preview failed: {err}")),
-    }
+/// Generates the sector of `input` without storing it.
+#[derive(Serialize, Deserialize)]
+pub struct PreviewJob {
+    pub input: ProjectInput,
 }
 
-fn preview_progress(event: &SectorProgress) -> f32 {
-    use SectorProgress::*;
-    match event {
-        WorldPoolBuilt { .. } => 0.05,
-        SystemsPlaced { .. } => 0.10,
-        RegionsBuilt { .. } => 0.12,
-        SystemBuilt { current, total, .. } => 0.12 + fraction(*current, *total) * 0.28,
-        FactionsAssigned { .. } | FactionsAggregated { .. } => 0.42,
-        RoutesGenerated { .. }
-        | RegionEffectsApplied { .. }
-        | HiddenRoutesApplied { .. }
-        | RouteControlsDerived { .. } => 0.55,
-        RouteControlsProgress { current, total } => 0.45 + fraction(*current, *total) * 0.08,
-        SystemStateDerived { current, total } => 0.55 + fraction(*current, *total) * 0.10,
-        ManifestBuilt { .. } => 0.66,
-        Complete { .. } => 1.0,
-        _ => 0.70,
-    }
-}
+impl Job for PreviewJob {
+    const NAME: &'static str = "builder-preview";
+    type Output = PreviewJobResult;
 
-fn fraction(current: usize, total: usize) -> f32 {
-    if total == 0 {
-        0.0
-    } else {
-        current as f32 / total as f32
+    fn run(self, job_ctx: &JobContext) -> PreviewJobResult {
+        if let Some(fault) = size_fault(&self.input.config.generation) {
+            return PreviewJobResult::Failed(fault);
+        }
+        let result = sectorforge::generate_sector_with_progress_and_cancel(
+            self.input,
+            |event| {
+                if let Some(f) = preview_progress_fraction(&event, Stage::LAST) {
+                    job_ctx.set_progress(f);
+                }
+            },
+            || job_ctx.is_cancelled(),
+        );
+        match result {
+            Ok(sector) => PreviewJobResult::Ready(sector),
+            Err(SectorError::GenerationCancelled) => PreviewJobResult::Cancelled,
+            Err(err) => PreviewJobResult::Failed(format!("preview failed: {err}")),
+        }
     }
 }
 

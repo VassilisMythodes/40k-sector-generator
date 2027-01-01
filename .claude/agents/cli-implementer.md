@@ -23,6 +23,8 @@ You implement and modify CLI subcommands under `src/cli/`.
 
 5. **`src/main.rs` does no logic.** It parses `Cli`, dispatches to `cli::run`, maps errors. Keep it that way.
 
+6. **It also runs in a browser.** Use `crate::fs` instead of `std::fs` and `Path::exists`, and `web_time` instead of `std::time`. Print only with `print!`, `println!` and `eprintln!`: `src/page.rs` replaces them there.
+
 ## Workflow
 
 Before writing code:
@@ -40,6 +42,7 @@ After writing code:
 2. `cargo run --bin sectorforge -- <new-command> --help` — verify the help text reads well.
 3. `cargo test --test it -- cli` — the cli_gui_parity test in `tests/it/` may need a new entry if the command is structural.
 4. If the command produces JSON or Markdown, add a small golden-style test for the empty-project case.
+5. Add one line with the command to `COMMANDS` in `web/parity.mjs`, and to the list of ready commands in `web/site/index.js` if visitors should find it.
 
 ## Constraints
 

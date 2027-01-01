@@ -3,15 +3,20 @@
 //! [`BuilderState::run`], invariants re-check, the ring buffer trims, and the
 //! auto-save fires when configured.
 
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
+
+use sectorforge::sector_model::GeneratedSector;
+use sectorforge::MutationError;
+use sectorforge_gui_core::sector_view::SectorMapCache;
+use web_time::Instant;
 
 use super::super::command::BuilderCommand;
-use super::super::derivation_cache::DepClass;
+use super::super::derivation_cache::{DepClass, DerivationKind};
 use super::super::errors::BuilderError;
 use super::super::index::BuilderIndex;
 use super::super::snapshot::Snapshot;
-use super::BuilderState;
+use super::{BuilderState, LiveSector, MapViewCache};
 
 /// Audit finding #46: decide whether a mutation's [`DepClass`] set can change
 /// the [`BuilderIndex`] (the ID → positional-index maps for systems / worlds /
@@ -35,6 +40,25 @@ fn dep_classes_touch_index(classes: &[DepClass]) -> bool {
             DepClass::SystemsWorlds | DepClass::Factions | DepClass::Routes
         )
     })
+}
+
+/// Runs an `edit` of these `classes`. The subsectors of the map know nothing of regions, and
+/// in a large sector it takes long to make them.
+pub(super) fn edit_sector<R>(
+    sector: &mut LiveSector,
+    map: &mut Option<MapViewCache>,
+    classes: &[DepClass],
+    edit: impl FnOnce(&mut GeneratedSector) -> R,
+) -> R {
+    let before = Arc::downgrade(&sector.share());
+    let result = edit(sector);
+    if let Some(map) = map.as_mut().filter(|m| m.sector.ptr_eq(&before)) {
+        if classes == [DepClass::Regions] {
+            map.sector = Arc::downgrade(&sector.share());
+            map.lookup = SectorMapCache::new(sector, &map.subsectors);
+        }
+    }
+    result
 }
 
 impl BuilderState {
@@ -69,16 +93,41 @@ impl BuilderState {
     /// the report exposes the violation so the user can choose to undo. This
     /// matches the spec's "soft" invariant policy outside of export.
     pub fn run(&mut self, mut cmd: BuilderCommand) -> Result<(), BuilderError> {
-        cmd.apply(self.sector_mut())?;
+        if let BuilderCommand::Several(commands) = &mut cmd {
+            match commands.len() {
+                0 => return Ok(()),
+                1 => cmd = commands.remove(0),
+                _ => {}
+            }
+        }
+        // All that one drag does to the same thing is one step.
+        let mut dragged = false;
+        if self.drag_step == Some(self.command_cursor) {
+            if let Some(last) = self.command_log.pop_if(|last| cmd.replaces(last)) {
+                let (map, classes) = (&mut self.map_view.cache, last.dep_classes());
+                edit_sector(&mut self.sector, map, classes, |s| last.revert(s))?;
+                self.command_cursor -= 1;
+                dragged = true;
+            }
+        }
+        self.apply(&mut cmd)?;
+        // Not a step, so what was taken back can still be redone. A drag back to where it
+        // began is none either, but what was derived on the way is old.
+        let nothing = cmd.changed_nothing(&self.sector);
+        if nothing && !dragged {
+            return Ok(());
+        }
         // Audit finding #8: `EditCatalog::apply` is a no-op on the sector; the
         // catalog/override slice it carries is swapped here, sequentially after
         // the (borrowed-mut) sector apply, so the two never borrow at once. The
         // live edits already match `after` (the panel mutated `data_catalogs`
         // in place), so this clone is a harmless idempotent re-assign for the
         // first apply — but it is what makes `redo` re-install the slice.
-        if let BuilderCommand::EditCatalog { after, .. } = &cmd {
-            let after = (**after).clone();
-            self.restore_catalogs(after);
+        if let Some((_, after)) = cmd.lists() {
+            self.restore_catalogs(after.clone());
+        }
+        if let Some(forgotten) = self.forget_own_values(&cmd.newcomers()) {
+            cmd = BuilderCommand::Several(vec![cmd, forgotten]);
         }
         // Audit finding #46: only rebuild the structural lookup index when this
         // command's `dep_classes` could have changed it. A field-only edge of
@@ -90,14 +139,47 @@ impl BuilderState {
         }
         // LD2: stale exactly the overlays this mutation's inputs feed.
         self.derivations.invalidate(classes);
-        self.command_log.truncate(self.command_cursor);
-        self.command_log.push(cmd);
+        self.truncate_command_log(self.command_cursor);
+        if !nothing {
+            self.command_log.push(cmd);
+        }
         self.command_cursor = self.command_log.len();
         self.enforce_command_log_capacity();
+        let step = if nothing {
+            usize::MAX
+        } else {
+            self.command_cursor
+        };
+        self.drag_step = self.drag_step.map(|_| step);
         self.dirty = true;
         self.mark_validation_dirty();
         self.trigger_auto_save();
         Ok(())
+    }
+
+    /// Conflict ticks read the relations out of the sector, and each edit makes these old.
+    fn apply(&mut self, cmd: &mut BuilderCommand) -> Result<(), MutationError> {
+        if let BuilderCommand::AdvanceConflictTicks { relations, .. } = cmd {
+            let old = self.derivations.is_stale(DerivationKind::Relations);
+            let now = || match old {
+                true => Arc::new(self.derive_relations()),
+                false => self.sector.relations.clone(),
+            };
+            relations.get_or_insert_with(now);
+        }
+        let (map, classes) = (&mut self.map_view.cache, cmd.dep_classes());
+        edit_sector(&mut self.sector, map, classes, |s| cmd.apply(s))
+    }
+
+    /// Keeps the first `len` commands. A snapshot taken after them no longer knows
+    /// how it came about. Every change of the document comes by here.
+    pub(crate) fn truncate_command_log(&mut self, len: usize) {
+        self.search.may_replace = false;
+        self.command_log.truncate(len);
+        self.command_cursor = len;
+        for snap in &mut self.snapshots {
+            snap.command_log_position = snap.command_log_position.filter(|p| *p <= len);
+        }
     }
 
     /// §U2: drop the oldest commands when the log exceeds the configured
@@ -113,7 +195,8 @@ impl BuilderState {
         self.command_log.drain(0..drop);
         self.command_cursor = self.command_cursor.saturating_sub(drop);
         for snap in &mut self.snapshots {
-            snap.command_log_position = snap.command_log_position.saturating_sub(drop);
+            let position = snap.command_log_position;
+            snap.command_log_position = position.and_then(|p| p.checked_sub(drop));
         }
     }
 
@@ -134,18 +217,17 @@ impl BuilderState {
         // Always owe a write after a mutation; the question is only *when*.
         self.auto_save_pending = true;
         // Audit finding #22: while a re-establishment burst is in progress
-        // (undo/redo recomputing in-sector derived state) never write — defer
-        // so only the final, fully-consistent sector reaches disk.
+        // (`refresh_for_save` recomputing in-sector derived state) never write —
+        // defer so only the final, fully-consistent sector reaches disk.
         if self.suspend_auto_save_writes {
             return;
         }
         // ponytail: no `refresh_for_save` here or in `tick_auto_save` — a
         // synchronous recompute per edit would sit on the editing hot path.
-        // Ceiling: a mid-edit auto-save can carry stale relations/chronicle, as
-        // any save can carry a stale economy (explicit saves and the close
-        // flush refresh only relations/chronicle first). Auto-save is test-only
-        // today: `auto_save_path` is never set outside tests. Upgrade: refresh
-        // before every write.
+        // Ceiling: a mid-edit auto-save can carry stale economy / relations /
+        // chronicle (explicit saves and the close flush refresh them first).
+        // Auto-save is test-only today: `auto_save_path` is never set outside
+        // tests. Upgrade: refresh before every write.
         let due = self
             .last_auto_save
             .is_none_or(|t| t.elapsed() >= Self::AUTO_SAVE_MIN_INTERVAL);
@@ -185,7 +267,7 @@ impl BuilderState {
     /// Audit finding #30: force the pending auto-save to disk *now*, ignoring
     /// the debounce interval. Wired to app close/exit so the trailing edit of
     /// a burst is never dropped. No-op when nothing is owed or no path is set.
-    /// Refreshes the in-sector relations / chronicle first, like an explicit save.
+    /// Refreshes the in-sector derived state first, like an explicit save.
     pub fn flush_auto_save(&mut self) {
         if self.auto_save_pending && self.auto_save_path.is_some() {
             self.refresh_for_save();
@@ -210,7 +292,7 @@ impl BuilderState {
                 return;
             }
         };
-        match std::fs::write(Path::new(path.as_std_path()), text) {
+        match sectorforge::fs::write(path, text) {
             Ok(()) => {
                 self.dirty = false;
                 self.auto_save_pending = false;
@@ -225,6 +307,8 @@ impl BuilderState {
 
     /// Undo the most recent command. No-op when the cursor is at 0.
     pub fn undo(&mut self) -> Result<(), BuilderError> {
+        // Else the next catalogue edit would count from before this undo.
+        self.flush_catalog_session()?;
         if self.command_cursor == 0 {
             return Ok(());
         }
@@ -234,11 +318,9 @@ impl BuilderState {
         // reverting the sector so we never hold a `&self.command_log` borrow and
         // a `&mut self` borrow at once. `revert` is a no-op on the sector for
         // `EditCatalog`; the slice restore happens right after.
-        let restore_before = match cmd {
-            BuilderCommand::EditCatalog { before, .. } => Some((**before).clone()),
-            _ => None,
-        };
-        cmd.revert(&mut self.sector)?;
+        let restore_before = cmd.lists().map(|(before, _)| before.clone());
+        let map = &mut self.map_view.cache;
+        edit_sector(&mut self.sector, map, classes, |s| cmd.revert(s))?;
         if let Some(before) = restore_before {
             self.restore_catalogs(before);
         }
@@ -251,30 +333,23 @@ impl BuilderState {
         self.derivations.invalidate(classes);
         self.dirty = true;
         self.mark_validation_dirty();
-        // Audit finding #22: re-establish the derived state that lives *inside*
-        // the sector (and is therefore serialized into `sector.json`) so an
-        // auto-save flush can never persist a sector whose `economy` /
-        // `relations` / `chronicle` describe the pre-undo graph. Must run before
-        // `trigger_auto_save` so the (possibly immediate) write sees the
-        // recomputed, self-consistent pair.
-        self.reestablish_persisted_derived();
         self.trigger_auto_save();
         Ok(())
     }
 
     /// Re-apply a previously undone command. No-op past the log tail.
     pub fn redo(&mut self) -> Result<(), BuilderError> {
+        self.flush_catalog_session()?;
         if self.command_cursor >= self.command_log.len() {
             return Ok(());
         }
         let mut cmd = self.command_log[self.command_cursor].clone();
         let classes = cmd.dep_classes();
-        cmd.apply(self.sector_mut())?;
+        self.apply(&mut cmd)?;
         // Audit finding #8: re-install the catalog/override slice the redone
         // `EditCatalog` carries (its `apply` is a no-op on the sector).
-        if let BuilderCommand::EditCatalog { after, .. } = &cmd {
-            let after = (**after).clone();
-            self.restore_catalogs(after);
+        if let Some((_, after)) = cmd.lists() {
+            self.restore_catalogs(after.clone());
         }
         self.command_log[self.command_cursor] = cmd;
         self.command_cursor += 1;
@@ -286,33 +361,26 @@ impl BuilderState {
         self.derivations.invalidate(classes);
         self.dirty = true;
         self.mark_validation_dirty();
-        // Audit finding #22: same as `undo` — recompute the in-sector derived
-        // state before any auto-save flush so the serialized artifact is
-        // self-consistent with the redone graph.
-        self.reestablish_persisted_derived();
         self.trigger_auto_save();
         Ok(())
     }
 
-    /// Audit finding #22: after an `undo` / `redo` re-establish the derived
-    /// state that is stored *inside* the `GeneratedSector` and thus serialized
-    /// into `sector.json` — `economy` (`sector.economy`), `relations`
-    /// (`sector.relations`), and `chronicle` (`sector.chronicle`). Each is
-    /// recomputed via [`Self::ensure_fresh`], which is a no-op unless the
-    /// command's `dep_classes` invalidation actually staled that overlay *and*
-    /// it was previously derived (a cold overlay's in-sector value was already
-    /// restored verbatim by `revert`/`apply`). The other tracked overlays
-    /// (`personae` / `hooks` / …) live on `BuilderState` fields, not in the
-    /// sector, so they do not affect the persisted artifact and are refreshed
-    /// lazily by the normal LD3/LD4 pump.
-    fn reestablish_persisted_derived(&mut self) {
-        use crate::builder::derivation_cache::DerivationKind;
+    /// Audit finding #22: before a save or an export, re-establish the derived
+    /// state that is stored *inside* the
+    /// `GeneratedSector` and thus serialized into `sector.json` — `economy`
+    /// (`sector.economy`), `relations` (`sector.relations`), and `chronicle`
+    /// (`sector.chronicle`). Each is recomputed via [`Self::ensure_fresh`],
+    /// which is a no-op unless the command's `dep_classes` invalidation
+    /// actually staled that overlay. Not after each `run` / `undo` / `redo` or a
+    /// revert: in the largest sector it takes about half a second. The other tracked
+    /// overlays (`personae` / `hooks` / …) live on `BuilderState` fields, not in
+    /// the sector, so they do not affect the persisted artifact and are
+    /// refreshed lazily by the normal LD3/LD4 pump.
+    pub(crate) fn refresh_for_save(&mut self) {
         // Suspend immediate auto-save writes so the internal `recompute_*`
         // writes during this burst collapse into the single trailing
         // `trigger_auto_save` the caller issues against the consistent sector —
-        // never persisting an Economy-fresh / Relations-stale intermediate (the
-        // §E4 feed-stability nudge re-stales Relations + History, which the
-        // ordering below then refreshes against the nudged graph).
+        // never persisting an Economy-fresh / Relations-stale intermediate.
         let prev = std::mem::replace(&mut self.suspend_auto_save_writes, true);
         self.ensure_fresh(DerivationKind::Economy);
         self.ensure_fresh(DerivationKind::Relations);
@@ -320,37 +388,51 @@ impl BuilderState {
         self.suspend_auto_save_writes = prev;
     }
 
-    /// Save-time refresh (`save_project_as`, the export bundle and
-    /// [`Self::flush_auto_save`]): re-derive the in-sector `relations` and
-    /// `chronicle` if stale, so `sector.json` never persists what an un-viewed
-    /// edit left stale. Economy is left as cached: its §E4 feed-stability
-    /// nudge would let a save change stability, which the pre-D2 background
-    /// derivations never did.
-    pub(crate) fn refresh_for_save(&mut self) {
-        use crate::builder::derivation_cache::DerivationKind;
-        let prev = std::mem::replace(&mut self.suspend_auto_save_writes, true);
-        self.ensure_fresh(DerivationKind::Relations);
-        self.ensure_fresh(DerivationKind::History);
-        self.suspend_auto_save_writes = prev;
+    /// Capture a named snapshot at the current command-log position. Returns its
+    /// name: the first free one of `name`, `name-2`, `name-3` …
+    pub fn snapshot(&mut self, name: impl Into<String>) -> String {
+        // Else the undo step of a catalogue edit would lie after the snapshot.
+        let _ = self.flush_catalog_session();
+        let wanted = name.into();
+        let mut name = wanted.clone();
+        let mut n = 2;
+        while self.snapshots.iter().any(|s| s.name == name) {
+            name = format!("{wanted}-{n}");
+            n += 1;
+        }
+        self.snapshots.push(Snapshot {
+            name: name.clone(),
+            sector: (*self.sector).clone(),
+            seed: self.config.generation.seed.clone(),
+            catalogs: self.snapshot_catalogs(),
+            subsector_target_systems: self.subsector_target_systems,
+            subsector_system_overrides: self.subsector_system_overrides.clone(),
+            subsector_manual: self.subsector_manual.clone(),
+            subsector_capital_overrides: self.subsector_capital_overrides.clone(),
+            subsector_colour_overrides: self.subsector_colour_overrides.clone(),
+            command_log_position: Some(self.command_cursor),
+        });
+        name
     }
 
-    /// Capture a named snapshot at the current command-log position.
-    pub fn snapshot(&mut self, name: impl Into<String>) {
-        self.snapshots.push(Snapshot::new(
-            name,
-            (*self.sector).clone(),
-            self.command_cursor,
-        ));
-    }
-
-    /// Revert to a named snapshot: restores the sector and rewinds the
-    /// command cursor. Subsequent `run` calls evict the redo tail.
+    /// Revert to a named snapshot: restores all that it holds, and drops the
+    /// commands after it, or all of them when they do not lead to it.
     pub fn revert_to_snapshot(&mut self, name: &str) -> bool {
+        // Else the next catalogue edit would count from before the revert.
+        let _ = self.flush_catalog_session();
         let Some(snap) = self.snapshots.iter().find(|s| s.name == name).cloned() else {
             return false;
         };
         self.sector = snap.sector.into();
-        self.command_cursor = snap.command_log_position.min(self.command_log.len());
+        self.config.generation.seed = snap.seed;
+        self.restore_catalogs(snap.catalogs);
+        self.subsector_target_systems = snap.subsector_target_systems;
+        self.subsector_system_overrides = snap.subsector_system_overrides;
+        self.subsector_manual = snap.subsector_manual;
+        self.subsector_capital_overrides = snap.subsector_capital_overrides;
+        self.subsector_colour_overrides = snap.subsector_colour_overrides;
+        self.index = BuilderIndex::rebuild(&self.sector);
+        self.truncate_command_log(snap.command_log_position.unwrap_or(0));
         self.derivations.invalidate_all();
         self.dirty = true;
         self.mark_validation_dirty();

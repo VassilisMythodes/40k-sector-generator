@@ -293,7 +293,7 @@ impl SystemGeom {
         // (e.g. 2:1 wide preview) don't draw planets taller than the viewport.
         let base_dim = side.min(height);
         let star_r = base_dim * 0.065;
-        let planet_r = (base_dim * 0.04).max(16.0);
+        let mut planet_r = (base_dim * 0.04).max(16.0);
         let (orbit_base, orbit_step) = match layout {
             SystemLayout::Orbital => {
                 let usable = base_dim * 0.45;
@@ -306,10 +306,12 @@ impl SystemGeom {
                 // and a small breathing gap. Right pad reserves room for the
                 // outermost planet disc + its name label.
                 let left_pad = star_r * 1.5 + 8.0;
-                let right_pad = planet_r * 1.8 + 8.0;
+                let right_pad = planet_r * 2.2 + 8.0;
                 let star_x = left_pad;
                 let usable = (side - left_pad - right_pad).max(planet_r * 2.5);
-                let step = (usable / max_orbit).max(planet_r * 2.5);
+                let step = usable / max_orbit;
+                // With many orbits the planets get smaller, else the last ones are out of view.
+                planet_r = planet_r.min(step / 2.5);
                 (star_x, step)
             }
         };
@@ -375,6 +377,34 @@ mod tests {
         w.orbit = orbit;
         sys.worlds.push(w);
         sys
+    }
+
+    #[test]
+    fn the_name_of_the_last_world_fits_into_the_picture() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        for (orbit, side) in [(3, 400.0), (3, 800.0), (20, 400.0), (20, 1200.0)] {
+            let mut system = sys_with_world(orbit);
+            system.worlds[0].name = "Howling Octavia".into();
+            let view = SystemView {
+                system: &system,
+                selected: SystemSelection::None,
+                side,
+                height: side,
+                layout: SystemLayout::Horizontal,
+            };
+            let mut view = Some(view);
+            let output = ctx.run(Default::default(), |ctx| {
+                let panel = egui::CentralPanel::default().frame(egui::Frame::none());
+                panel.show(ctx, |ui| view.take().unwrap().show(ui));
+            });
+            let ends = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.visual_bounding_rect().right()),
+                _ => None,
+            });
+            let end = ends.fold(0.0, f32::max);
+            assert!(end <= side, "{orbit}: {end} {side}");
+        }
     }
 
     #[test]

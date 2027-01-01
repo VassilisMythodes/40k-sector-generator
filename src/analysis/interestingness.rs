@@ -358,22 +358,19 @@ fn aggregate(scores: &[MetricScore]) -> (u8, Vec<String>, Vec<String>) {
 }
 
 fn describe(s: &MetricScore, strong: bool) -> String {
-    if strong {
-        format!(
-            "{}: {:.2} within target {:.2}..={:.2}",
-            s.name, s.observed, s.target_low, s.target_high
-        )
+    let place = if (s.target_low..=s.target_high).contains(&s.observed) {
+        "within target"
+    } else if strong {
+        "close to target"
     } else if s.observed < s.target_low {
-        format!(
-            "{}: {:.2} below target band {:.2}..={:.2}",
-            s.name, s.observed, s.target_low, s.target_high
-        )
+        "below target band"
     } else {
-        format!(
-            "{}: {:.2} above target band {:.2}..={:.2}",
-            s.name, s.observed, s.target_low, s.target_high
-        )
-    }
+        "above target band"
+    };
+    format!(
+        "{}: {:.2} {place} {:.2}..={:.2}",
+        s.name, s.observed, s.target_low, s.target_high
+    )
 }
 
 // ── Markdown rendering ─────────────────────────────────────────────────────────
@@ -501,6 +498,29 @@ mod tests {
             weight: 1.0,
         };
         assert_eq!(band_fit(0.0, &t), 0.0);
+    }
+
+    #[test]
+    fn a_strength_beside_the_band_is_close_to_target() {
+        let line = |observed| {
+            let score = MetricScore {
+                name: "faction_count".into(),
+                observed,
+                target_low: 5.0,
+                target_high: 12.0,
+                fit: 0.95,
+                weight: 1.0,
+            };
+            describe(&score, true)
+        };
+        assert_eq!(
+            line(12.0),
+            "faction_count: 12.00 within target 5.00..=12.00"
+        );
+        assert_eq!(
+            line(13.0),
+            "faction_count: 13.00 close to target 5.00..=12.00"
+        );
     }
 
     #[test]

@@ -5,9 +5,8 @@ use egui::{RichText, Ui};
 use sectorforge::sector_model::{RouteStability, RouteType};
 
 use super::enums::{ROUTE_STABILITIES, ROUTE_TYPES};
-use super::state::{EditorState, RouteEndpoint};
-use super::ui_helpers::{combo_kv, combo_kv_id, dim, label, section};
-use sectorforge::ids::SystemId;
+use super::state::{Dialog, EditorState, RouteEndpoint};
+use super::ui_helpers::{combo_kv, combo_kv_id, dim, field_height, label, rows_in_view, section};
 
 pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
     let current_pick = state.route_pick;
@@ -19,34 +18,33 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
     section(ui, &format!("ROUTES ({})", sector.routes.len()));
     dim(ui, "tip: click PICK then click a system on the map");
 
-    let system_options: Vec<SystemId> = sector.systems.iter().map(|s| s.id.clone()).collect();
-    if system_options.len() < 2 {
+    if sector.systems.len() < 2 {
         dim(ui, "need ≥2 systems to add routes");
     }
-    let system_labels: Vec<(SystemId, String)> = sector
+    let opt_kv: Vec<(&str, &str)> = sector
         .systems
         .iter()
-        .map(|s| (s.id.clone(), s.name.to_string()))
-        .collect();
-    let opt_kv: Vec<(&str, &str)> = system_labels
-        .iter()
-        .map(|(id, name)| (id.as_str(), name.as_str()))
+        .map(|s| (s.id.as_str(), &*s.name))
         .collect();
 
     let mut dirty = false;
-    let mut remove_idx: Option<usize> = None;
+    let mut new_ends = None;
+    let mut remove = None;
     let mut new_pick: Option<Option<(usize, RouteEndpoint)>> = None;
 
-    for (i, route) in sector.routes.iter_mut().enumerate() {
+    let line = field_height(ui);
+    // Two lines of fields and the separator.
+    let row = 2.0 * (line + ui.spacing().item_spacing.y) + 6.0;
+    let routes = &mut sector.routes;
+    rows_in_view(ui, "routes", row, routes.len(), |ui, i| {
+        let route = &mut routes[i];
+        let (mut from, mut to) = (route.from_system_id.clone(), route.to_system_id.clone());
+        let mut moved = false;
+        ui.spacing_mut().interact_size.y = line;
         ui.horizontal(|ui| {
             label(ui, "FROM");
-            if combo_kv_id(
-                ui,
-                &format!("r_from_{i}"),
-                &mut route.from_system_id,
-                &opt_kv,
-            ) {
-                dirty = true;
+            if combo_kv_id(ui, &format!("r_from_{i}"), &mut from, &opt_kv) {
+                moved = true;
             }
             let from_active = current_pick == Some((i, RouteEndpoint::From));
             let from_btn = if from_active { "PICKING…" } else { "PICK" };
@@ -58,8 +56,8 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
                 });
             }
             label(ui, "TO");
-            if combo_kv_id(ui, &format!("r_to_{i}"), &mut route.to_system_id, &opt_kv) {
-                dirty = true;
+            if combo_kv_id(ui, &format!("r_to_{i}"), &mut to, &opt_kv) {
+                moved = true;
             }
             let to_active = current_pick == Some((i, RouteEndpoint::To));
             let to_btn = if to_active { "PICKING…" } else { "PICK" };
@@ -71,6 +69,9 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
                 });
             }
         });
+        if moved {
+            new_ends = Some((i, from, to));
+        }
         ui.horizontal(|ui| {
             let mut rtype = route.route_type.as_slug().to_string();
             label(ui, "TYPE");
@@ -88,58 +89,38 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
                     dirty = true;
                 }
             }
-            label(ui, "DIST");
-            let mut d = route.distance as i32;
-            if ui.add(egui::DragValue::new(&mut d).range(0..=99)).changed() {
-                route.distance = d.max(0) as u32;
-                dirty = true;
-            }
+            label(ui, &format!("DIST {}", route.distance));
             if ui.small_button(RichText::new("x")).clicked() {
-                remove_idx = Some(i);
+                remove = Some(route.id.clone());
             }
         });
         ui.separator();
-    }
+    });
 
-    if let Some(i) = remove_idx {
-        // `i` is a live row index, so the route exists; use the shared
-        // `remove_route` mutation helper (keeps `manifest.route_count` in sync)
-        // instead of a bare `Vec::remove`.
-        let id = sector.routes[i].id.clone();
-        let _ = sector.remove_route(&id);
-        dirty = true;
-        // Clear/reindex pick after deletion.
-        new_pick = Some(match current_pick {
-            Some((idx, _)) if idx == i => None,
-            Some((idx, ep)) if idx > i => Some((idx - 1, ep)),
-            other => other,
-        });
+    let mut all_taken = false;
+    if sector.systems.len() >= 2 && ui.button(RichText::new("+ ADD ROUTE")).clicked() {
+        let ids: Vec<_> = sector.systems.iter().map(|s| s.id.clone()).collect();
+        let after = |(i, a)| ids[i + 1..].iter().map(move |b| (a, b));
+        let mut pairs = ids.iter().enumerate().flat_map(after);
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        // The first two systems without a route get one.
+        all_taken = pairs.all(|(a, b)| sector.add_route(a, b, kind, stability).is_err());
+        dirty |= !all_taken;
     }
+    let moved = new_ends.map(|(i, from, to)| sector.move_route(i, &from, &to));
 
-    if system_options.len() >= 2 && ui.button(RichText::new("+ ADD ROUTE")).clicked() {
-        let from = system_options[0].clone();
-        let to = system_options[1].clone();
-        // F11: shared route construction (canonical id, dedup, distance from
-        // endpoint coords) — a default StableWarpLane/Stable lane.
-        if sector
-            .add_route(
-                &from,
-                &to,
-                RouteType::StableWarpLane,
-                RouteStability::Stable,
-            )
-            .is_ok()
-        {
-            dirty = true;
-        }
-    }
-
-    // Refresh IDs after potential FROM/TO changes so they stay unique-ish.
     if dirty {
-        for r in &mut sector.routes {
-            r.id = sectorforge::ids::route_id(&r.from_system_id, &r.to_system_id);
-        }
         state.mark_dirty();
+    }
+    if all_taken {
+        let text = "Every system already has a route to every other system.";
+        state.dialog = Dialog::Message(text.into());
+    }
+    if let Some(moved) = moved {
+        state.finish(moved);
+    }
+    if let Some(id) = remove {
+        state.delete_route(&id);
     }
     if let Some(p) = new_pick {
         state.route_pick = p;
@@ -159,6 +140,11 @@ fn route_stab_from_str(s: &str) -> Option<RouteStability> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::ui_helpers::{feed, key, press};
+    use egui::{Context, Event, Key};
+    use sectorforge::ids::route_id;
+    use sectorforge::random_sector::MAX_CUSTOM_DIM;
+    use sectorforge::sector_model::{empty_sector, HexCoord};
 
     // Gap 231: route stability key <-> enum round-trips over all four named
     // variants (`#[non_exhaustive]`, so no assertion on a hypothetical 5th).
@@ -200,5 +186,68 @@ mod tests {
             RouteType::from_key("dangerous_passage"),
             Some(RouteType::ChartedPassage)
         );
+    }
+    #[test]
+    fn the_distance_follows_the_ends() {
+        let far = MAX_CUSTOM_DIM as i32 - 1;
+        let mut sector = empty_sector("t", "T", "s", MAX_CUSTOM_DIM, MAX_CUSTOM_DIM);
+        let mut add = |q, r| sector.add_system(HexCoord { q, r }, "S").unwrap();
+        let (first, a, b) = (add(far, far), add(0, 0), add(1, 0));
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        sector.add_route(&a, &b, kind, stability).unwrap();
+        sector.add_route(&a, &first, kind, stability).unwrap();
+        // Trade and history name a hidden lane by an id of its own.
+        let other = ("route-smuggling".into(), 7);
+        (sector.routes[1].id, sector.routes[1].distance) = other.clone();
+        let routes = |keys: &[Event]| -> Vec<_> {
+            let mut state = EditorState::default();
+            state.set_sector(sector.clone(), None);
+            feed(keys, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_routes(ui, &mut state));
+            });
+            let routes = state.sector.unwrap().routes.into_iter();
+            routes.map(|r| (r.id, r.distance)).collect()
+        };
+        let (tab, space) = (key(Key::Tab), key(Key::Space));
+
+        // FROM is the first field. Its first entry is the system in the far corner.
+        let choose = [&tab, &space, &tab, &tab, &space].map(Clone::clone);
+        let moved = (route_id(&first, &b), 118);
+        assert_eq!(routes(&choose), [moved, other]);
+    }
+
+    #[test]
+    fn two_systems_get_one_route_and_a_refusal_has_a_reason() {
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        let mut system = |q, name| sector.add_system(HexCoord { q, r: 0 }, name).unwrap();
+        let (a, b) = (system(0, "Ash"), system(1, "Bone"));
+        let lane = (RouteType::SmugglingLane, RouteStability::Stable);
+        sector.add_route(&a, &b, lane.0, lane.1).unwrap();
+        sector.routes[0].id = "route-smuggling".into();
+        let show = |state: &mut EditorState, ctx: &Context| {
+            egui::CentralPanel::default().show(ctx, |ui| show_routes(ui, state));
+        };
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+
+        // + ADD ROUTE is the eighth field. The distance is none.
+        press(8, |ctx| show(&mut state, ctx));
+        assert_eq!(state.sector.as_ref().unwrap().routes.len(), 1);
+        assert!(matches!(&state.dialog, Dialog::Message(_)) && !state.dirty);
+
+        state.dialog = Dialog::None;
+        let sector = state.sector.as_mut().unwrap();
+        let c = sector.add_system(HexCoord { q: 2, r: 0 }, "Cinder");
+        press(8, |ctx| show(&mut state, ctx));
+        let routes = &state.sector.as_ref().unwrap().routes;
+        assert_eq!(routes[1].id, route_id(&a, &c.unwrap()));
+        assert!(matches!(state.dialog, Dialog::None) && state.dirty);
+
+        // TO is the third field. Its first entry is Ash, where the route starts.
+        let mut keys = vec![key(Key::Tab); 3];
+        keys.extend([Key::Space, Key::Tab, Key::Tab, Key::Space].map(key));
+        feed(&keys, |ctx| show(&mut state, ctx));
+        assert_eq!(state.sector.as_ref().unwrap().routes[0].to_system_id, b);
+        assert!(matches!(&state.dialog, Dialog::Message(text) if text.contains("two different")));
     }
 }

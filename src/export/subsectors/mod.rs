@@ -493,21 +493,21 @@ fn cluster_systems(
     let mut seed_coords: Vec<HexCoord> = vec![coords[first_seed]];
     let mut is_seed: Vec<bool> = vec![false; n];
     is_seed[first_seed] = true;
+    // The distance of each system to the nearest of these seeds.
+    let mut near: Vec<u32> = coords
+        .iter()
+        .map(|c| hex_distance(coords[first_seed], *c))
+        .collect();
 
     while seeds.len() < k {
         // Maximize min hex distance to existing seeds, ties favor higher score
         // then lower sector index.
-        let mut best: Option<(i64, i32, usize, usize)> = None; // (min_d, score, sys.index, idx)
+        let mut best: Option<(u32, i32, usize, usize)> = None; // (min_d, score, sys.index, idx)
         for i in 0..n {
             if is_seed[i] {
                 continue;
             }
-            let min_d = seed_coords
-                .iter()
-                .map(|sc| hex_distance(*sc, coords[i]) as i64)
-                .min()
-                .unwrap_or(0);
-            let cand = (min_d, score_by_idx[i], sector.systems[i].index, i);
+            let cand = (near[i], score_by_idx[i], sector.systems[i].index, i);
             let take = match &best {
                 None => true,
                 Some(b) => {
@@ -524,6 +524,9 @@ fn cluster_systems(
             seeds.push(b.3);
             seed_coords.push(coords[b.3]);
             is_seed[b.3] = true;
+            for (d, c) in near.iter_mut().zip(&coords) {
+                *d = (*d).min(hex_distance(coords[b.3], *c));
+            }
         } else {
             break;
         }

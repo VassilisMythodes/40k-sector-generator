@@ -205,33 +205,7 @@ pub enum Constraint {
 
 pub use crate::relations::Stance as StanceName;
 
-/// §5 NEW.md mirror of [`crate::regions::RegionConditionKind`].
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum RegionKindName {
-    WarpStorm,
-    Turbulence,
-    CalmCorridor,
-    Blackout,
-    Anomaly,
-}
-
-enum_slug!(RegionKindName {
-    WarpStorm => "warp_storm",
-    Turbulence => "turbulence",
-    CalmCorridor => "calm_corridor",
-    Blackout => "blackout",
-    Anomaly => "anomaly",
-});
-
-impl RegionKindName {
-    /// Slug-for-slug mirror of [`crate::regions::RegionConditionKind`], so
-    /// equal slugs mean the same kind (kinds this mirror lacks never match).
-    fn matches(self, k: crate::regions::RegionConditionKind) -> bool {
-        self.as_slug() == k.as_slug()
-    }
-}
+pub use crate::regions::RegionConditionKind as RegionKindName;
 
 fn default_one() -> u32 {
     1
@@ -343,7 +317,7 @@ pub struct SearchProgress {
 /// [`SectorError::ConfigParse`] if the TOML is malformed.
 pub fn load_wishes(path: impl AsRef<Utf8Path>) -> Result<WishesFile, SectorError> {
     let p = path.as_ref();
-    let text = std::fs::read_to_string(p).map_err(|e| SectorError::io(p.as_str(), e))?;
+    let text = crate::fs::read_to_string(p).map_err(|e| SectorError::io(p.as_str(), e))?;
     toml::from_str(&text).map_err(|e| SectorError::config_parse(p.as_str(), e.to_string()))
 }
 
@@ -806,7 +780,7 @@ fn evaluate(
             let n = sector
                 .regions
                 .iter()
-                .filter(|r| region_kind.matches(r.kind))
+                .filter(|r| r.kind == *region_kind)
                 .count() as u32;
             minimum_count(format!("region_count_min:{region_kind:?}"), n, *min)
         }
@@ -814,7 +788,7 @@ fn evaluate(
             let n = sector
                 .regions
                 .iter()
-                .filter(|r| region_kind.matches(r.kind))
+                .filter(|r| r.kind == *region_kind)
                 .count() as u32;
             maximum_count(format!("region_count_max:{region_kind:?}"), n, *max)
         }
@@ -982,16 +956,13 @@ pub fn run_search_with_progress(
     let mut winning: Option<CandidateReport> = None;
 
     for slot in slots {
-        match slot {
-            Slot::Skipped => {}
-            Slot::Report(r) => {
-                if r.passed && winning.is_none() {
-                    winning = Some(*r);
-                } else if !r.passed {
-                    insert_top_n(&mut near_misses, *r, report_top);
-                }
-            }
+        let Slot::Report(r) = slot else { continue };
+        if r.passed {
+            winning = Some(*r);
+            // Which later candidates were evaluated depends on the threads.
+            break;
         }
+        insert_top_n(&mut near_misses, *r, report_top);
     }
 
     // Match sequential semantics: serial code increments `evaluated` once per
@@ -1158,6 +1129,14 @@ mod tests {
         assert_ne!(a, b);
         let d = derive_candidate_seed("different-base", 1);
         assert_ne!(b, d);
+    }
+
+    #[test]
+    fn every_region_kind_can_be_asked_for() {
+        for kind in crate::regions::RegionConditionKind::ALL {
+            let wish = format!("kind = \"region_count_min\"\nregion_kind = \"{kind}\"\nmin = 1");
+            toml::from_str::<Constraint>(&wish).unwrap();
+        }
     }
 
     #[test]

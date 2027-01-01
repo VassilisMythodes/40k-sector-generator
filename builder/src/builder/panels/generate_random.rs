@@ -5,7 +5,7 @@
 //! → derive → export pipeline to a background worker via
 //! [`crate::builder::random_run::RandomGenState`], so big grids (up to
 //! `80 × 80`) don't freeze the UI. While the worker runs, this same modal turns
-//! into a progress popup driven by the live [`RandomProgress`] snapshot.
+//! into a progress popup driven by the progress of that worker.
 //!
 //! The wizard owns the whole job lifecycle (there is no central job pump in
 //! `app.rs`): each frame [`show`] drains the worker, and on completion reopens
@@ -15,15 +15,13 @@
 //! Like the new-project wizard this is a session boundary, not a command-bus
 //! mutation (§R4 carve-out): it legitimately replaces the whole document and
 //! clears undo.
-//!
-//! [`RandomProgress`]: sectorforge::random_sector::RandomProgress
 
-use camino::Utf8PathBuf;
 use egui::RichText;
 use sectorforge::random_sector::{self, SectorSize, MAX_CUSTOM_DIM};
 use sectorforge_gui_core::ui_kit::{self, labeled};
+use sectorforge_gui_core::{dialogs, modal, palette};
 
-use crate::builder::project_io::open_project;
+use crate::builder::project_io::{free_folder, open_project};
 use crate::builder::random_run::RandomJobResult;
 use crate::builder::{BuilderState, ModalKind};
 
@@ -86,8 +84,7 @@ const BASELINES: &[(&str, &str, &str)] = &[
 /// (created, cancelled, or surfaced an error message).
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     // While a background generation is in flight the modal becomes a progress
-    // popup (RANDOM.md §7.4). The host pump reopens the project / surfaces any
-    // error on completion; here we only animate progress + offer a cancel.
+    // popup (RANDOM.md §7.4).
     if state.random_gen.is_running() {
         // Drain a finished job here: there is no central job pump and the modal
         // window has no close affordance, so the wizard owns the whole
@@ -105,6 +102,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         custom_h,
         seed,
         baseline,
+        error,
     } = state.feedback.modal.clone().unwrap_or_else(default_modal)
     else {
         return false;
@@ -116,9 +114,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut seed = seed;
     let mut baseline = baseline;
     let mut close = false;
+    let keys = modal::Keys::new(ui);
 
-    ui.heading("Random sector");
-    ui.add_space(2.0);
     ui.label(
         "Pick a size and a theme. The layout — systems, worlds, routes, regions \
          — is rolled from the seed, while the theme seeds the content (factions, \
@@ -200,44 +197,44 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         "Seed",
         "Word or number that makes the result repeatable — the same seed always rolls the same sector. Leave blank to mint a fresh one.",
         |ui| {
-            ui.add(egui::TextEdit::singleline(&mut seed).hint_text("blank = random"));
+            let field = egui::TextEdit::singleline(&mut seed).hint_text("blank = random");
+            keys.first_field(&ui.add(field));
         },
     );
     ui.small("Leave the seed blank to mint a fresh random one (echoed in the project title).");
+    if let Some(error) = &error {
+        ui.colored_label(palette::danger(), error);
+    }
+    if let Some(warning) = super::lost_work(state) {
+        ui.colored_label(palette::warning(), warning);
+    }
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {
-        if ui
-            .button("📂  Choose folder & create…")
-            .on_hover_text("Pick a parent folder, then roll and save the new sector there")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Random sector parent folder")
-                .pick_folder()
-            {
-                if let Ok(parent) = Utf8PathBuf::from_path_buf(folder) {
-                    let seed_val = if seed.trim().is_empty() {
-                        random_sector::mint_seed()
-                    } else {
-                        seed.trim().to_string()
-                    };
-                    let dest =
-                        parent.join(format!("random-{}", random_sector::dir_slug(&seed_val)));
-                    let sector_size = resolve_size(&size, custom_w, custom_h);
-                    // Off-thread: the popup animates while the worker runs; the
-                    // host reopens `dest` once the job lands (RANDOM.md §7.4).
-                    state
-                        .random_gen
-                        .spawn(ui.ctx(), sector_size, baseline.clone(), seed_val, dest);
-                }
+        let create = ui
+            .button(dialogs::CREATE_LABEL)
+            .on_hover_text("Roll the sector, save it in a new folder and open it");
+        if keys.ok(&create) {
+            if let Some(parent) = dialogs::new_project_parent("Random sector parent folder") {
+                let seed_val = if seed.trim().is_empty() {
+                    random_sector::mint_seed()
+                } else {
+                    seed.trim().to_string()
+                };
+                let name = format!("random-{}", random_sector::dir_slug(&seed_val));
+                let dest = free_folder(&parent, &name);
+                let sector_size = resolve_size(&size, custom_w, custom_h);
+                // Off-thread: the popup animates while the worker runs; the
+                // host reopens `dest` once the job lands (RANDOM.md §7.4).
+                state
+                    .random_gen
+                    .spawn(ui.ctx(), sector_size, baseline.clone(), seed_val, dest);
             }
         }
-        if ui
+        let cancel = ui
             .button("Cancel")
-            .on_hover_text("Close without creating a sector")
-            .clicked()
-        {
+            .on_hover_text("Close without creating a sector");
+        if keys.cancel(&cancel) {
             close = true;
         }
     });
@@ -255,37 +252,35 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         custom_h,
         seed,
         baseline,
+        error,
     });
     false
 }
 
-/// Consume a finished generation job. Always returns `true` (dismiss): success
-/// replaces the whole session with the freshly reopened project (whose `modal`
-/// is already `None`, so the window closes); a failure swaps in a message modal.
+/// Consume a finished generation job. Success replaces the whole session with
+/// the freshly reopened project (whose `modal` is already `None`, so the window
+/// closes) and returns `true`; a failure goes into the form, which comes back.
 fn apply_result(state: &mut BuilderState, result: RandomJobResult) -> bool {
-    match result {
+    let why = match result {
         RandomJobResult::Done { dest } => match open_project(&dest) {
-            Ok(new_state) => *state = new_state,
-            Err(e) => {
-                state.feedback.modal = Some(ModalKind::Message(format!(
-                    "Generated the sector but reopening it failed: {e}"
-                )));
+            Ok(new_state) => {
+                *state = new_state;
+                return true;
             }
+            Err(e) => format!("Generated the sector but reopening it failed: {e}"),
         },
-        RandomJobResult::Failed(message) => {
-            state.feedback.modal = Some(ModalKind::Message(message));
-        }
+        RandomJobResult::Failed(message) => message,
+    };
+    if let Some(ModalKind::GenerateRandom { error, .. }) = &mut state.feedback.modal {
+        *error = Some(why);
     }
-    true
+    false
 }
 
-/// Progress popup shown while the background generation worker runs. Reads the
-/// live [`sectorforge::random_sector::RandomProgress`] snapshot; returns `true`
-/// (dismiss the modal) only when the user cancels — completion is handled by the
-/// host pump in `app.rs`.
+/// Progress popup shown while the background generation worker runs. Returns `true`
+/// (dismiss the modal) only when the user cancels — completion is handled by [`show`].
 fn show_progress(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
-    ui.heading("Generating random sector");
-    ui.add_space(4.0);
+    let keys = modal::Keys::new(ui);
     ui.label(
         "Synthesising systems, worlds, factions, routes, regions, economy, and \
          history. Large grids take a moment.",
@@ -299,21 +294,19 @@ fn show_progress(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
             .animate(true),
     );
     ui.add_space(4.0);
-    match state.random_gen.progress_snapshot() {
-        Some(progress) => ui.label(progress.label()),
-        None => ui.label("Starting…"),
-    };
+    let status = state.random_gen.status_text();
+    ui.label(status.unwrap_or_else(|| "Starting…".to_string()));
     ui.add_space(8.0);
 
     let mut dismiss = false;
-    if ui
+    let cancel = ui
         .button("Cancel")
-        .on_hover_text("Stop generating and close — anything created so far is discarded")
-        .clicked()
-    {
-        // Detach the worker (it finishes in the background; its result is
-        // dropped on the next pump because the revision no longer matches) and
-        // close the wizard — `show_modal` only dismisses via `state.feedback.modal`.
+        .on_hover_text("Stop generating and close — anything created so far is discarded");
+    if keys.cancel(&cancel) {
+        // Detach the worker (it finishes in the background and removes its
+        // folder; its result is dropped on the next pump because the revision no
+        // longer matches) and close the wizard — `show_modal` only dismisses via
+        // `state.feedback.modal`.
         state.random_gen.cancel();
         state.feedback.modal = None;
         dismiss = true;
@@ -363,5 +356,6 @@ fn default_modal() -> ModalKind {
         custom_h: 16,
         seed: String::new(),
         baseline: "_full".to_string(),
+        error: None,
     }
 }

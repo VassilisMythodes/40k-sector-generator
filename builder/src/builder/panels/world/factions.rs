@@ -1,6 +1,6 @@
 //! WORLD tab — faction presence section (§W presence rows).
 
-use egui::{Color32, Ui};
+use egui::Ui;
 
 use crate::builder::panels::presence_widgets::{DOMINANCE_STATES, INFLUENCE_TIERS};
 use crate::builder::state::{EntityRef, ModalKind};
@@ -9,7 +9,7 @@ use sectorforge::ids::FactionId;
 use sectorforge::sector_model::{
     DominanceState, FactionInfluence, PresenceDimensions, WorldFactionPresence,
 };
-use sectorforge_gui_core::ui_kit;
+use sectorforge_gui_core::{palette, ui_kit};
 
 // ── factions ──────────────────────────────────────────────────────────────
 
@@ -34,7 +34,7 @@ pub(super) fn show_factions_section(
                     state.focus_entity(EntityRef::Faction(p.faction_id.clone()));
                 }
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     format!(
                         "{} · {} · {}",
                         p.influence, p.relationship_to_government, p.dominance
@@ -78,14 +78,13 @@ pub(super) fn show_add_presence_row(
     // §E5: shared candidate computation; the picker widgets below stay
     // WORLD-specific (extra dominance combo, Display tier labels, wrapped layout)
     // — intentional divergence from the CONTROL row.
-    use crate::builder::panels::presence_widgets::{presence_candidates, PresenceCandidates};
+    use crate::builder::panels::presence_widgets::{
+        presence_candidates, PresenceCandidates, NO_FACTIONS,
+    };
     let candidates =
         match presence_candidates(&state.sector.systems[sys_idx].worlds[w_idx], &factions) {
             PresenceCandidates::NoFactions => {
-                ui_kit::placeholder(
-                    ui,
-                    "No factions in the sector roster yet — add some on the Factions tab first.",
-                );
+                ui_kit::placeholder(ui, NO_FACTIONS);
                 return;
             }
             PresenceCandidates::AllPresent => {
@@ -124,13 +123,16 @@ pub(super) fn show_add_presence_row(
             .find(|(fid, _)| fid == &buf.faction)
             .map(|(_, n)| n.clone())
             .unwrap_or_else(|| candidates[0].1.clone());
-        ui_kit::combo(("w_add_fac", world_id.as_str()), label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(("w_add_fac", world_id.as_str()), label);
+        list.truncate().show_ui(ui, |ui| {
             for (fid, n) in &candidates {
                 if ui.selectable_label(&buf.faction == fid, n).clicked() {
                     buf.faction = (*fid).clone();
                 }
             }
         });
+        // A list does not go to the next line by itself.
+        ui.end_row();
         ui_kit::combo(("w_add_tier", world_id.as_str()), format!("{}", buf.tier)).show_ui(
             ui,
             |ui| {

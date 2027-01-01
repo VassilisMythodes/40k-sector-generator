@@ -4,6 +4,7 @@ pub mod app_icon;
 pub mod card;
 pub mod design;
 pub mod diagnostics;
+pub mod dialogs;
 pub mod fonts;
 pub mod heatmap;
 pub mod info_panel;
@@ -17,6 +18,8 @@ pub mod system_view;
 pub mod theme;
 pub mod ui_kit;
 pub mod visual_tokens;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
 pub mod widgets;
 
 pub use nav::entity_link;

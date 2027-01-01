@@ -9,7 +9,7 @@
 //! assets §31, conflict §28, intel §29, archetype §30) are shown read-only
 //! with deep-link buttons.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::sector_model::{SystemKind, SystemState};
 use sectorforge_gui_core::{
@@ -106,7 +106,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         RichText::new(
             "Inspect and edit one system — its star, worlds, factions, and storyline markers.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
 
@@ -143,24 +143,25 @@ fn show_system_roster(ui: &mut Ui, state: &mut BuilderState) {
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             for sys in &state.sector.systems {
-                let sel = current.as_ref() == Some(&sys.id);
-                // §BEAUTY: animated selectable plate (card::selectable_plate).
-                let (resp, _) = card::selectable_plate(ui, ("system_row", &sys.id), sel, |ui| {
-                    ui.label(
-                        RichText::new(sys.name.to_string())
-                            .color(palette::chrome_text())
-                            .strong(),
-                    );
-                    ui.label(
-                        RichText::new(format!("({})", sys.id))
-                            .color(palette::chrome_text_dim())
-                            .small(),
-                    );
+                ui_kit::list_entry(ui, "system_row", |ui| {
+                    let sel = current.as_ref() == Some(&sys.id);
+                    // §BEAUTY: animated selectable plate (card::selectable_plate).
+                    let (resp, _) =
+                        card::selectable_plate(ui, ("system_row", &sys.id), sel, |ui| {
+                            let name = RichText::new(sys.name.to_string());
+                            let id = RichText::new(format!("({})", sys.id)).small();
+                            card::text_and_end(
+                                ui,
+                                |ui| _ = ui.label(name.color(palette::chrome_text()).strong()),
+                                |ui| _ = ui.label(id.color(palette::chrome_text_dim())),
+                            );
+                        });
+                    if resp.clicked() {
+                        pick = Some(sys.id.clone());
+                    }
                 });
-                if resp.clicked() {
-                    pick = Some(sys.id.clone());
-                }
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some(id) = pick {
         state.selection.system_id = Some(id.clone());
@@ -177,6 +178,7 @@ fn show_system_inspector(ui: &mut Ui, state: &mut BuilderState) {
             .show(ui, |ui| {
                 ui_kit::placeholder(ui, "Select a system from the roster or the MAP tab.");
                 show_bulk_ops(ui, state);
+                ui_kit::follow_focus(ui);
             });
         return;
     };
@@ -250,6 +252,7 @@ fn show_system_inspector(ui: &mut Ui, state: &mut BuilderState) {
             show_regen_section(ui, state, sys_idx);
             ui.add_space(8.0);
             show_bulk_ops(ui, state);
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -313,7 +316,7 @@ fn show_worlds_link(ui: &mut Ui, state: &mut BuilderState, sys_idx: usize) {
             ui_kit::placeholder(ui, "No worlds yet — use Add world above.");
         }
         for (wid, name) in world_ids {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let clicked = sectorforge_gui_core::entity_link(ui, name, true).clicked();
                 ui.label(
                     RichText::new(wid.to_string())
@@ -538,6 +541,73 @@ mod tests {
             .collect();
         assert!(names.contains(&"Bulk-1".to_string()));
         assert!(names.contains(&"Bulk-2".to_string()));
+    }
+
+    /// The undo list holds one step here, so a click that makes two cannot be taken back.
+    #[test]
+    fn one_undo_takes_back_everything_that_a_click_did() {
+        use super::bulk_ops::apply_bulk_clear_factions;
+        use crate::builder::panels::orbital::derive_and_apply_orbital_assets;
+        use crate::builder::panels::system_map::{self, SystemMenuAction};
+        let mut state = crate::builder::smoke_test::generated();
+        state.command_log_capacity = 1;
+        let system = &mut state.sector.systems[0];
+        system.orbital_assets.clear();
+        system.blockade.under_blockade ^= true;
+        let systems = state.sector.systems.iter();
+        let ids: Vec<_> = systems.map(|s| s.id.clone()).collect();
+        state.selection.systems = ids[..5].iter().cloned().collect();
+        state.pinned_systems.insert(ids[1].clone());
+        let text = |s: &BuilderState| serde_json::to_string(&*s.sector).unwrap();
+        let (first, world) = (&ids[0], state.sector.systems[0].worlds[0].id.clone());
+        let duplicate = SystemMenuAction::DuplicateWorld {
+            system: first.clone(),
+            world,
+        };
+        type Click<'a> = &'a dyn Fn(&mut BuilderState);
+        let clicks: [(&str, Click); 8] = [
+            ("rename", &|s| apply_bulk_rename(s, "S-{n}")),
+            ("primary", &|s| apply_bulk_primary_faction(s, "new".into())),
+            ("clear", &apply_bulk_clear_factions),
+            ("control", &|s| apply_bulk_control_state(s, None)),
+            ("reseed", &apply_bulk_reseed),
+            ("add", &|s| system_map::add_world(s, first.clone())),
+            ("duplicate", &|s| {
+                system_map::apply_system_menu_action(s, duplicate.clone());
+            }),
+            ("orbital", &|s| derive_and_apply_orbital_assets(s, first)),
+        ];
+        for (name, click) in clicks {
+            let before = text(&state);
+            click(&mut state);
+            assert!(text(&state) != before, "{name}");
+            state.undo().unwrap();
+            assert!(text(&state) == before, "{name}");
+        }
+    }
+
+    /// As with the Override box in CONTROL.
+    #[test]
+    fn a_choice_for_the_selection_outlives_an_edit_of_the_worlds() {
+        use super::bulk_ops::apply_bulk_clear_factions;
+        let mut state = crate::builder::smoke_test::generated();
+        let systems = state.sector.systems.iter();
+        let worlds = systems.flat_map(|s| s.worlds.iter().map(|w| (s.id.clone(), w.clone())));
+        let (id, world) = { worlds }.find(|(_, w)| w.factions.len() > 1).unwrap();
+        state.selection.systems = [id.clone()].into();
+        let listed = |s: &BuilderState| s.system_by_id(&id).unwrap().primary_factions.clone();
+
+        apply_bulk_primary_faction(&mut state, "new".into());
+        let edit = state.edit_world(world.id.clone(), |w| {
+            w.factions.last_mut().unwrap().dimensions.military = 1e6;
+        });
+        edit.unwrap();
+        assert!(listed(&state).contains(&"new".into()));
+
+        apply_bulk_clear_factions(&mut state);
+        let edit = state.edit_world(world.id, |w| w.factions = world.factions);
+        edit.unwrap();
+        assert!(listed(&state).is_empty());
     }
 
     #[test]

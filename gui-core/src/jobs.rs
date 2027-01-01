@@ -1,10 +1,78 @@
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
-/// Lets [`spawn_job`] turn a *worker panic* into a surfaced failure value of the
+use serde::{de::DeserializeOwned, Serialize};
+
+/// Work that runs beside the window. It is plain data, because a web worker shares no memory
+/// with its page: there the job, its result and the files it writes are sent across.
+pub trait Job: Serialize + DeserializeOwned + Send + 'static {
+    /// Tells a worker which job it received.
+    const NAME: &'static str;
+    type Output: FromJobPanic + Serialize + DeserializeOwned + Send + 'static;
+
+    fn run(self, ctx: &JobContext) -> Self::Output;
+}
+
+/// Runs `job` on a thread, or in a worker on a web page.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn start_job<J: Job>(
+    id: &str,
+    revision: u64,
+    description: &str,
+    ctx: &egui::Context,
+    job: J,
+) -> JobHandle<J::Output> {
+    spawn_job(id, revision, description, ctx.clone(), move |job_ctx| {
+        job.run(&job_ctx)
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn start_job<J: Job>(
+    id: &str,
+    revision: u64,
+    description: &str,
+    _ctx: &egui::Context,
+    job: J,
+) -> JobHandle<J::Output> {
+    let (tx, receiver) = channel();
+    let (progress, status) = (Arc::default(), Arc::default());
+    let done = Box::new(move |result: Result<Vec<u8>, String>| {
+        let output = result.and_then(|json| {
+            serde_json::from_slice(&json).map_err(|e| format!("unreadable result: {e}"))
+        });
+        if let Some(output) = output.map_or_else(J::Output::from_job_panic, Some) {
+            let _ = tx.send(output);
+        }
+    });
+    let running = crate::web::Running {
+        progress: Arc::clone(&progress),
+        status: Arc::clone(&status),
+        done,
+    };
+    let input = serde_json::to_vec(&job).expect("a job is plain data");
+    JobHandle {
+        id: id.to_string(),
+        revision,
+        description: description.to_string(),
+        progress,
+        status,
+        cancelled: Arc::default(),
+        receiver,
+        worker: crate::web::run_in_worker(J::NAME, input, running),
+    }
+}
+
+/// The worker's side of [`start_job`]: takes the job as JSON and returns its result as JSON.
+#[must_use]
+pub fn run_received_job<J: Job>(input: &[u8]) -> Vec<u8> {
+    let job: J = serde_json::from_slice(input).expect("the page sent a job of this kind");
+    let output = job.run(&JobContext::new(egui::Context::default()));
+    serde_json::to_vec(&output).expect("a result is plain data")
+}
+
+/// Lets [`start_job`] turn a *worker panic* into a surfaced failure value of the
 /// job's own result type, instead of letting the panic silently drop the sender
 /// (which the receiver would only ever observe as `Disconnected`).
 ///
@@ -21,8 +89,14 @@ use std::thread;
 /// release fallback.
 pub trait FromJobPanic: Sized {
     /// Build a failure value from a worker panic message, or `None` if this type
-    /// can't represent one.
+    /// can't represent one. [`stopped`] makes the message fit for the window.
     fn from_job_panic(message: String) -> Option<Self>;
+}
+
+/// What the window says about work that ended without a result. `what` begins the sentence.
+#[must_use]
+pub fn stopped(what: &str, why: &str) -> String {
+    format!("{what} stopped before it was done. Try it again. The reason: {why}")
 }
 
 /// Bare payloads used by smoke tests and trivial jobs can't carry a failure, so
@@ -42,11 +116,17 @@ pub struct JobHandle<T> {
     pub status: Arc<Mutex<Option<String>>>,
     pub cancelled: Arc<AtomicBool>,
     pub receiver: Receiver<T>,
+    #[cfg(target_arch = "wasm32")]
+    worker: u32,
 }
 
 impl<T> JobHandle<T> {
+    /// Asks the job to stop. A web worker stops at once and sends no result, so there the
+    /// receiver is disconnected.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
+        #[cfg(target_arch = "wasm32")]
+        crate::web::stop(self.worker);
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -64,8 +144,9 @@ impl<T> JobHandle<T> {
     }
 }
 
-/// Helper to spawn a job and return a handle.
-pub fn spawn_job<T, F>(
+/// Runs `f` on a thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_job<T, F>(
     id: &str,
     revision: u64,
     description: &str,
@@ -77,19 +158,12 @@ where
     F: FnOnce(JobContext) -> T + Send + 'static,
 {
     let (tx, rx) = channel();
-    let progress = Arc::new(AtomicU32::new(0.0f32.to_bits()));
-    let status = Arc::new(Mutex::new(None));
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let job_ctx = JobContext::new(ctx.clone());
+    let progress = job_ctx.progress.clone();
+    let status = job_ctx.status.clone();
+    let cancelled = job_ctx.cancelled.clone();
 
-    let job_ctx = JobContext {
-        progress: progress.clone(),
-        status: status.clone(),
-        cancelled: cancelled.clone(),
-        ui_ctx: ctx.clone(),
-        last_repaint_pct: AtomicU32::new(u32::MAX),
-    };
-
-    thread::spawn(move || {
+    std::thread::spawn(move || {
         // A worker panic must not silently drop the sender — the receiver would
         // then only ever see `Disconnected`, which a caller can't tell apart
         // from a vanished thread. Catch it and convert it into a surfaced
@@ -98,7 +172,7 @@ where
         // again — we only build a fresh failure value from the panic message.
         // (Under release `panic = "abort"` this catch is a no-op; the
         // `diagnostics` panic hook is the fallback there.)
-        let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| f(job_ctx)));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(job_ctx)));
         match outcome {
             Ok(result) => {
                 let _ = tx.send(result);
@@ -130,7 +204,7 @@ where
 /// `Err`, or a panic hook's [`std::panic::PanicHookInfo::payload`]). Panic
 /// payloads are almost always `&str` (from `panic!("literal")`) or `String`
 /// (from `panic!("{}", x)` / `.expect(format!(...))`); anything else degrades to
-/// a placeholder. Shared with [`crate::diagnostics`]'s crash-note writer.
+/// a placeholder. Shared with [`crate::diagnostics`].
 pub(crate) fn panic_message(payload: &dyn std::any::Any) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
@@ -146,24 +220,41 @@ pub struct JobContext {
     status: Arc<Mutex<Option<String>>>,
     cancelled: Arc<AtomicBool>,
     ui_ctx: egui::Context,
-    /// Rounded percent (0..=100) at which we last asked egui to repaint from a
-    /// progress tick. We only repaint when this advances, so a tight worker loop
-    /// (or several parallel workers) can't drive the UI redraw every tick.
-    /// Atomic so `JobContext` stays `Sync` — parallel runners share `&JobContext`.
-    last_repaint_pct: AtomicU32,
 }
 
 impl JobContext {
+    fn new(ui_ctx: egui::Context) -> Self {
+        Self {
+            progress: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+            status: Arc::default(),
+            cancelled: Arc::default(),
+            ui_ctx,
+        }
+    }
+
+    /// Makes the window show the latest progress and status.
+    fn show(&self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let fraction = f32::from_bits(self.progress.load(Ordering::Relaxed));
+            crate::web::report_progress(fraction, self.status.lock().unwrap().clone());
+        }
+        self.ui_ctx.request_repaint();
+    }
+
+    /// Moves the bar forward to `p`. It never goes back: a lower `p` changes nothing.
     pub fn set_progress(&self, p: f32) {
-        self.progress.store(p.to_bits(), Ordering::Relaxed);
+        // Numbers from 0 to 1 are in the same order as their bits.
+        let bits = p.clamp(0.0, 1.0).to_bits();
+        let before = self.progress.fetch_max(bits, Ordering::Relaxed);
         // Throttle repaints to once per advancing whole percent: a worker can
         // call this in a tight loop (and parallel runners share one JobContext),
         // and egui would otherwise redraw every tick. At most ~101 repaints per
         // job; the terminal `request_repaint()` in `spawn_job` always flushes the
         // final state, so throttling here can't leave the UI stuck short of 100%.
-        let pct = (p.clamp(0.0, 1.0) * 100.0) as u32;
-        if self.last_repaint_pct.swap(pct, Ordering::Relaxed) != pct {
-            self.ui_ctx.request_repaint();
+        let percent = |bits| (f32::from_bits(bits) * 100.0) as u32;
+        if percent(bits) > percent(before) {
+            self.show();
         }
     }
 
@@ -171,7 +262,7 @@ impl JobContext {
     /// a large `sector.json` streams to disk).
     pub fn set_status(&self, status: impl Into<String>) {
         *self.status.lock().unwrap() = Some(status.into());
-        self.ui_ctx.request_repaint();
+        self.show();
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -206,6 +297,7 @@ mod tests {
         let (progressed_tx, progressed_rx) = std::sync::mpsc::channel();
         let handle = spawn_job("progress-job", 1, "progress", ctx, move |jc| {
             jc.set_progress(0.42);
+            jc.set_progress(0.1); // a later phase that counts from the start again
             progressed_tx.send(()).unwrap(); // progress is now stored
             checked_rx.recv_timeout(Duration::from_secs(2)).unwrap(); // hold until main reads
             "done"

@@ -15,17 +15,17 @@
 //! §H8  Chronicle snippets appear on the WORLD inspector — wired from
 //!      `panels/world.rs`.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::history::{
     event_kind_from_str, kind_slug, EventKind, HistoryAnchor, HistoryConsequence,
     HistoryConsequenceKind, HistoryEntityKind, HistoryEntityRef, HistoryEra, HistoryEvent,
     HistoryEventRule,
 };
-use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
-use sectorforge::sector_model::SystemState;
+use sectorforge::ids::{FactionId, SystemId, WorldId};
+use sectorforge::sector_model::{GeneratedSector, SystemState};
 use sectorforge_gui_core::{
-    palette,
+    card, palette,
     ui_kit::{self, labeled},
     widgets,
 };
@@ -68,7 +68,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("History");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "The story of your sector — set the timeframe, shape the eras, then build a chronicle of events.",
     );
     ui.separator();
@@ -125,11 +125,12 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                             let label = path.unwrap_or_else(|| {
                                 format!("will be saved to {DEFAULT_HISTORY_PATH}")
                             });
-                            ui.colored_label(Color32::DARK_GRAY, label);
+                            ui.colored_label(palette::chrome_text_dim(), label);
                         },
                     );
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -148,12 +149,12 @@ fn show_header_actions(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         if widgets::primary_button(ui, "🔄  Regenerate chronicle")
             .on_hover_text(
-                "Rebuild the chronicle from the current sector. Events you added or hand-edited are kept.",
+                "Rebuild the chronicle from the current sector. Events you added or hand-edited are kept, and events you deleted come back.",
             )
             .clicked()
         {
             // D2/D11: undoable regenerate — lands on the command bus.
-            if let Err(e) = state.recompute_chronicle_undoable() {
+            if let Err(e) = state.recompute_chronicle_undoable(true) {
                 state.feedback.last_save_error = Some(format!("chronicle regenerate failed: {e}"));
             }
         }
@@ -207,7 +208,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "First millennium the chronicle can place events in (schema: epoch_start). 40 = M40.",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.epoch_start).range(1..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.epoch_start)
+                        .range(1..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -217,7 +222,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Last millennium the chronicle can place events in (schema: epoch_end).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.epoch_end).range(1..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.epoch_end)
+                        .range(1..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -227,7 +236,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most chronicle events kept for any single world (schema: max_events_per_world).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_events_per_world).range(0..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_events_per_world)
+                        .range(0..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -237,7 +250,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most chronicle events kept for any single system (schema: max_events_per_system).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_events_per_system).range(0..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_events_per_system)
+                        .range(0..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -247,7 +264,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most chronicle events kept for any single route (schema: max_events_per_route).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_events_per_route).range(0..=99))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_events_per_route)
+                        .range(0..=99)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -257,7 +278,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "How many top-weighted events to surface as sector highlights (schema: key_events_top_n).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.key_events_top_n).range(0..=200))
+                .add(
+                    egui::DragValue::new(&mut cfg.key_events_top_n)
+                        .range(0..=200)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -267,7 +292,11 @@ fn show_config_section(ui: &mut Ui, state: &mut BuilderState) {
         "Most chronicle events kept per subsector (schema: max_subsector_events).",
         |ui| {
             changed |= ui
-                .add(egui::DragValue::new(&mut cfg.max_subsector_events).range(0..=1024))
+                .add(
+                    egui::DragValue::new(&mut cfg.max_subsector_events)
+                        .range(0..=1024)
+                        .clamp_existing_to_range(false),
+                )
                 .changed();
         },
     );
@@ -292,26 +321,24 @@ fn show_eras_editor(ui: &mut Ui, state: &mut BuilderState) {
         }
         let mut changed = false;
         let mut remove_idx: Option<usize> = None;
+        let ids: Vec<_> = cfg.eras.iter().map(|era| era.id.clone()).collect();
         for (idx, era) in cfg.eras.iter_mut().enumerate() {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("[{idx}]")).monospace());
                     hint_label(ui, "ID", "Unique identifier for this era (schema: id).");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut era.id)
-                                .desired_width(140.0)
-                                .hint_text("lowercase, no spaces"),
-                        )
-                        .changed();
+                    ui.spacing_mut().text_edit_width = 140.0;
+                    let taken = |new: &str| ids.iter().any(|id| id == new);
+                    if let Some(id) = super::roster::id_field(ui, &era.id, taken) {
+                        era.id = id;
+                        changed = true;
+                    }
                     hint_label(ui, "Name", "Display name for this era (schema: label).");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut era.label)
-                                .desired_width(220.0)
-                                .hint_text("e.g. Age of Discovery"),
-                        )
-                        .changed();
+                    changed |= super::edit_text(ui, &mut era.label, |t| {
+                        egui::TextEdit::singleline(t)
+                            .desired_width(220.0)
+                            .hint_text("e.g. Age of Discovery")
+                    });
                     if ui
                         .button(RichText::new("🗑  Remove").color(palette::danger()))
                         .on_hover_text("Remove this era")
@@ -330,6 +357,7 @@ fn show_eras_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .add(
                             egui::DragValue::new(&mut era.relative_start)
                                 .range(-2000..=2000)
+                                .clamp_existing_to_range(false)
                                 .speed(1),
                         )
                         .changed();
@@ -342,6 +370,7 @@ fn show_eras_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .add(
                             egui::DragValue::new(&mut era.relative_end)
                                 .range(-2000..=2000)
+                                .clamp_existing_to_range(false)
                                 .speed(1),
                         )
                         .changed();
@@ -384,7 +413,7 @@ fn show_eras_editor(ui: &mut Ui, state: &mut BuilderState) {
             .clicked()
         {
             cfg.eras.push(HistoryEra {
-                id: format!("era_{}", cfg.eras.len() + 1),
+                id: super::roster::free_id("era_", |id| cfg.eras.iter().any(|e| e.id == id)),
                 label: "New era".into(),
                 relative_start: 0,
                 relative_end: 0,
@@ -419,22 +448,11 @@ fn show_event_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("[{idx}]")).monospace());
                     hint_label(ui, "Name", "Optional label for this rule (schema: id).");
-                    let mut id_buf = rule.id.clone().unwrap_or_default();
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut id_buf)
-                                .hint_text("optional")
-                                .desired_width(140.0),
-                        )
-                        .changed()
-                    {
-                        rule.id = if id_buf.is_empty() {
-                            None
-                        } else {
-                            Some(id_buf)
-                        };
-                        changed = true;
-                    }
+                    changed |= super::edit_optional_text(ui, &mut rule.id, |t| {
+                        egui::TextEdit::singleline(t)
+                            .hint_text("optional")
+                            .desired_width(140.0)
+                    });
                     if ui
                         .button(RichText::new("🗑  Remove").color(palette::danger()))
                         .on_hover_text("Remove this rule")
@@ -512,6 +530,7 @@ fn show_event_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .add(
                             egui::DragValue::new(&mut rule.minimum_events)
                                 .range(0..=99)
+                                .clamp_existing_to_range(false)
                                 .speed(1),
                         )
                         .changed();
@@ -554,57 +573,45 @@ fn show_events_editor(ui: &mut Ui, state: &mut BuilderState) {
             return;
         }
 
-        let selected = state.selection.history_event.clone();
+        let events = &state.sector.chronicle.events;
+        let row_h = ui.spacing().interact_size.y;
         egui::ScrollArea::vertical()
             .id_salt("h4_events_scroll")
             .max_height(320.0)
-            .show(ui, |ui| {
-                egui::Grid::new("h4_events_grid")
-                    .striped(true)
-                    .num_columns(6)
-                    .show(ui, |ui| {
-                        ui.label(RichText::new("Date").strong());
-                        ui.label(RichText::new("Type").strong());
-                        ui.label(RichText::new("Where").strong());
-                        ui.label(RichText::new("Weight").strong());
-                        ui.label(RichText::new("Source").strong());
-                        ui.label("");
-                        ui.end_row();
-                        // §E9: iterate by reference — the loop only mutates the
-                        // disjoint `selected_history_event` field, so no clone of
-                        // the whole event Vec is needed.
-                        for ev in &state.sector.chronicle.events {
-                            let is_sel = selected.as_deref() == Some(ev.id.as_str());
-                            if ui
-                                .selectable_label(is_sel, RichText::new(&ev.date).monospace())
-                                .clicked()
-                            {
-                                state.selection.history_event = Some(ev.id.clone());
-                            }
+            .min_scrolled_height(320.0)
+            .show_rows(ui, row_h, events.len(), |ui, shown| {
+                for ev in &events[shown] {
+                    let is_sel = state.selection.history_event.as_ref() == Some(&ev.id);
+                    let mut date_clicked = false;
+                    let edit_clicked = list_row(
+                        ui,
+                        row_h,
+                        |ui| {
+                            let date = RichText::new(&ev.date).monospace();
+                            date_clicked = ui.selectable_label(is_sel, date).clicked();
                             ui.label(kind_label(ev.kind));
                             ui.label(anchor_label(&ev.anchor));
-                            ui.label(format!("{}", ev.weight));
+                        },
+                        |ui| {
+                            let edit = ui
+                                .button("✏  Edit")
+                                .on_hover_text("Select this event to edit it below")
+                                .clicked();
+                            ui.label(format!("weight {}", ev.weight));
                             if ev.manual {
                                 ui.colored_label(palette::success(), "hand-added")
                                     .on_hover_text(
                                         "You added or edited this event; it survives regeneration.",
                                     );
-                            } else {
-                                ui.colored_label(Color32::DARK_GRAY, "generated")
-                                    .on_hover_text(
-                                    "Produced by Regenerate chronicle; may change on the next run.",
-                                );
                             }
-                            if ui
-                                .button("✏  Edit")
-                                .on_hover_text("Select this event to edit it below")
-                                .clicked()
-                            {
-                                state.selection.history_event = Some(ev.id.clone());
-                            }
-                            ui.end_row();
-                        }
-                    });
+                            edit
+                        },
+                    );
+                    if date_clicked || edit_clicked {
+                        state.selection.history_event = Some(ev.id.clone());
+                    }
+                }
+                ui_kit::follow_focus(ui);
             });
 
         ui.separator();
@@ -617,7 +624,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
         ui_kit::placeholder(ui, "Select an event above to inspect / edit.");
         return;
     };
-    let Some(idx) = state
+    let Some(index) = state
         .sector
         .chronicle
         .events
@@ -628,17 +635,13 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
         return;
     };
 
-    // §R4: all field edits accumulate on a clone of the chronicle and commit
-    // through `BuilderCommand::EditChronicle` — the widgets bind to
-    // `chron.events[idx].*` so in-frame display is unchanged, but the write is
-    // undoable. `state.run` handles dirty / invariants / validation /
-    // auto-save, so no `on_chronicle_mutated` call is needed afterward.
-    let mut chron = state.sector.chronicle.clone();
+    // §R4: the fields edit a copy, which goes back through the command bus.
+    let before = Box::new(state.sector.chronicle.events[index].clone());
+    let mut ev = before.clone();
     let mut changed = false;
     let mut delete = false;
     let mut highlight = false;
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        let ev = &mut chron.events[idx];
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("ID").strong())
                 .on_hover_text("Unique identifier for this event (schema: id).");
@@ -647,7 +650,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
                 ui.colored_label(palette::success(), "hand-added")
                     .on_hover_text("You added or edited this event; it survives regeneration.");
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "generated")
+                ui.colored_label(palette::chrome_text_dim(), "generated")
                     .on_hover_text("Produced by Regenerate chronicle; editing it pins it so it is kept.");
             }
             if ui
@@ -671,7 +674,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Date",
             "When it happened (schema: date). Imperial dating, e.g. M40.500.",
             |ui| {
-                changed |= ui.text_edit_singleline(&mut ev.date).changed();
+                changed |= super::edit_text(ui, &mut ev.date, |t| egui::TextEdit::singleline(t));
             },
         );
         labeled(
@@ -698,7 +701,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Era name",
             "Name of the era this event falls in (schema: era_label).",
             |ui| {
-                changed |= ui.text_edit_singleline(&mut ev.era_label).changed();
+                changed |= super::edit_text(ui, &mut ev.era_label, |t| egui::TextEdit::singleline(t));
             },
         );
         labeled(
@@ -707,7 +710,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Prominence of the event (schema: weight, 0–100). Higher = more likely to be a highlight.",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut ev.weight).range(0..=100))
+                    .add(egui::DragValue::new(&mut ev.weight).range(0..=100).clamp_existing_to_range(false))
                     .changed();
             },
         );
@@ -716,7 +719,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Summary",
             "One-line summary (schema: summary).",
             |ui| {
-                changed |= ui.text_edit_singleline(&mut ev.summary).changed();
+                changed |= super::edit_text(ui, &mut ev.summary, |t| egui::TextEdit::singleline(t));
             },
         );
         labeled(
@@ -724,9 +727,9 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Narrative",
             "Full prose for this event (schema: narrative).",
             |ui| {
-                changed |= ui
-                    .add(egui::TextEdit::multiline(&mut ev.narrative).desired_rows(3))
-                    .changed();
+                changed |= super::edit_text(ui, &mut ev.narrative, |t| {
+                    egui::TextEdit::multiline(t).desired_rows(3)
+                });
             },
         );
 
@@ -780,7 +783,6 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
         });
     });
     if let Some(fid) = to_add {
-        let ev = &mut chron.events[idx];
         if !ev.factions.iter().any(|f| f == &fid) {
             ev.factions.push(fid);
             changed = true;
@@ -789,7 +791,6 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
 
     // Consequences sub-editor.
     ui_kit::collapsing_section(ui, "hist_consequences", "Consequences", false, |ui| {
-        let ev = &mut chron.events[idx];
         if ev.consequences.is_empty() {
             ui_kit::placeholder(ui, "none yet — add a lasting effect of this event below");
         }
@@ -797,16 +798,20 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
         for (ci, c) in ev.consequences.iter_mut().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("[{ci}]")).monospace());
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut c.description).hint_text("what changed"))
-                    .changed();
+                changed |= super::edit_text(ui, &mut c.description, |t| {
+                    egui::TextEdit::singleline(t).hint_text("what changed")
+                });
                 hint_label(
                     ui,
                     "Severity",
                     "How serious the consequence is (schema: severity, 0–100).",
                 );
                 changed |= ui
-                    .add(egui::DragValue::new(&mut c.severity).range(0..=100))
+                    .add(
+                        egui::DragValue::new(&mut c.severity)
+                            .range(0..=100)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
                 if ui
                     .button(RichText::new("🗑").color(palette::danger()))
@@ -836,33 +841,30 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
         }
     });
 
-    if delete {
-        // §R4: delete via EditChronicle (was `chronicle.events.remove(idx)`).
-        chron.events.remove(idx);
-        if let Err(e) = state.run(BuilderCommand::EditChronicle {
-            before: None,
-            after: Box::new(chron),
-        }) {
-            state.feedback.modal = Some(ModalKind::Message(format!("Chronicle edit failed: {e}")));
-        } else {
-            state.selection.history_event = None;
-        }
-        return;
-    }
     if highlight {
-        focus_anchor(state, idx);
+        state.focus_entity(anchor_target(&ev.anchor));
     }
     if changed {
-        // §R4: commit hand-edits via EditChronicle (was direct field writes +
-        // a manual-pin assignment). Hand-edited events are pinned so they
-        // survive regeneration.
-        chron.events[idx].manual = true;
-        if let Err(e) = state.run(BuilderCommand::EditChronicle {
-            before: None,
-            after: Box::new(chron),
-        }) {
-            state.feedback.modal = Some(ModalKind::Message(format!("Chronicle edit failed: {e}")));
-        }
+        ev.manual = true; // so it survives a regeneration
+    }
+    if delete || changed {
+        run_event_edit(state, index, Some(before), (!delete).then_some(ev));
+    }
+}
+
+/// Adds (`before` is none), changes or removes (`after` is none) one event of the chronicle.
+fn run_event_edit(
+    state: &mut BuilderState,
+    index: usize,
+    before: Option<Box<HistoryEvent>>,
+    after: Option<Box<HistoryEvent>>,
+) {
+    if let Err(e) = state.run(BuilderCommand::EditEvent {
+        index,
+        before,
+        after,
+    }) {
+        state.feedback.modal = Some(ModalKind::Message(format!("Chronicle edit failed: {e}")));
     }
 }
 
@@ -884,50 +886,7 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
             }
             return;
         }
-        // Snapshot the bits we need before taking a mutable borrow on the wizard.
-        let systems: Vec<(SystemId, String)> = state
-            .sector
-            .systems
-            .iter()
-            .map(|s| (s.id.clone(), s.name.to_string()))
-            .collect();
-        let worlds: Vec<(WorldId, String, SystemId)> = state
-            .sector
-            .systems
-            .iter()
-            .flat_map(|s| {
-                let sid = s.id.clone();
-                s.worlds
-                    .iter()
-                    .map(move |w| (w.id.clone(), w.name.to_string(), sid.clone()))
-            })
-            .collect();
-        let routes: Vec<(RouteId, SystemId, SystemId, String)> = state
-            .sector
-            .routes
-            .iter()
-            .map(|r| {
-                (
-                    r.id.clone(),
-                    r.from_system_id.clone(),
-                    r.to_system_id.clone(),
-                    format!("{} ↔ {}", r.from_system_id, r.to_system_id),
-                )
-            })
-            .collect();
-        let regions: Vec<(String, String)> = state
-            .sector
-            .regions
-            .iter()
-            .map(|r| (r.id.clone(), r.name.clone()))
-            .collect();
-        let factions: Vec<(FactionId, String)> = state
-            .sector
-            .factions
-            .iter()
-            .map(|f| (f.id.clone(), f.name.to_string()))
-            .collect();
-
+        let sector = &state.sector;
         let mut close = false;
         let mut commit = false;
         {
@@ -943,6 +902,8 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                         ui.selectable_value(&mut w.anchor_kind, *k, k.label());
                     }
                 });
+            });
+            ui.horizontal_wrapped(|ui| {
                 hint_label(ui, "Event type", "What kind of event this is.");
                 ui_kit::combo("h5_event_kind", kind_label(w.kind)).show_ui(ui, |ui| {
                     for k in EVENT_KINDS {
@@ -963,15 +924,15 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                             .map(|id| id.to_string())
                             .unwrap_or_else(|| "(pick)".into());
                         ui_kit::combo("h5_sys", cur).show_ui(ui, |ui| {
-                            for (id, name) in &systems {
+                            for s in &sector.systems {
                                 if ui
                                     .selectable_label(
-                                        w.anchor_system.as_ref() == Some(id),
-                                        format!("{name} ({id})"),
+                                        w.anchor_system.as_ref() == Some(&s.id),
+                                        format!("{} ({})", s.name, s.id),
                                     )
                                     .clicked()
                                 {
-                                    w.anchor_system = Some(id.clone());
+                                    w.anchor_system = Some(s.id.clone());
                                 }
                             }
                         });
@@ -986,16 +947,18 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                             .map(|id| id.to_string())
                             .unwrap_or_else(|| "(pick)".into());
                         ui_kit::combo("h5_wld", cur).show_ui(ui, |ui| {
-                            for (wid, name, sid) in &worlds {
-                                if ui
-                                    .selectable_label(
-                                        w.anchor_world.as_ref() == Some(wid),
-                                        format!("{name} ({wid}, in {sid})"),
-                                    )
-                                    .clicked()
-                                {
-                                    w.anchor_world = Some(wid.clone());
-                                    w.anchor_system = Some(sid.clone());
+                            for s in &sector.systems {
+                                for world in &s.worlds {
+                                    if ui
+                                        .selectable_label(
+                                            w.anchor_world.as_ref() == Some(&world.id),
+                                            format!("{} ({}, in {})", world.name, world.id, s.id),
+                                        )
+                                        .clicked()
+                                    {
+                                        w.anchor_world = Some(world.id.clone());
+                                        w.anchor_system = Some(s.id.clone());
+                                    }
                                 }
                             }
                         });
@@ -1010,15 +973,18 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                             .map(|id| id.to_string())
                             .unwrap_or_else(|| "(pick)".into());
                         ui_kit::combo("h5_route", cur).show_ui(ui, |ui| {
-                            for (rid, _, _, label) in &routes {
+                            for r in &sector.routes {
                                 if ui
                                     .selectable_label(
-                                        w.anchor_route.as_ref() == Some(rid),
-                                        format!("{label}  ({rid})"),
+                                        w.anchor_route.as_ref() == Some(&r.id),
+                                        format!(
+                                            "{} ↔ {}  ({})",
+                                            r.from_system_id, r.to_system_id, r.id
+                                        ),
                                     )
                                     .clicked()
                                 {
-                                    w.anchor_route = Some(rid.clone());
+                                    w.anchor_route = Some(r.id.clone());
                                 }
                             }
                         });
@@ -1029,15 +995,15 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                         ui.label("Region");
                         let cur = w.anchor_region.clone().unwrap_or_else(|| "(pick)".into());
                         ui_kit::combo("h5_region", cur).show_ui(ui, |ui| {
-                            for (rid, name) in &regions {
+                            for r in sector.regions.iter() {
                                 if ui
                                     .selectable_label(
-                                        w.anchor_region.as_deref() == Some(rid.as_str()),
-                                        format!("{name} ({rid})"),
+                                        w.anchor_region.as_ref() == Some(&r.id),
+                                        format!("{} ({})", r.name, r.id),
                                     )
                                     .clicked()
                                 {
-                                    w.anchor_region = Some(rid.clone());
+                                    w.anchor_region = Some(r.id.clone());
                                 }
                             }
                         });
@@ -1045,20 +1011,17 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                 }
             }
 
-            // Auto-suggest participating factions: per-anchor presence
-            // intersected with the global faction roster. Already-picked
-            // factions render with a darker chip.
-            let suggested = suggest_factions_for_wizard(&systems, &worlds, &factions, w);
             ui.label(RichText::new("Factions involved").strong())
                 .on_hover_text("Click to add or remove a faction as a participant.");
             ui.horizontal_wrapped(|ui| {
-                if suggested.is_empty() {
+                if sector.factions.is_empty() {
                     ui_kit::placeholder(ui, "no suggestions here — add one below");
                 }
-                for (fid, _name) in &suggested {
+                for faction in &sector.factions {
+                    let fid = &faction.id;
                     let active = w.selected_factions.contains(fid);
                     let label = if active {
-                        format!("✓ {fid}")
+                        format!("✔ {fid}")
                     } else {
                         format!("+ {fid}")
                     };
@@ -1074,15 +1037,15 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Add another");
                 ui_kit::combo("h5_add_fac", "(pick one)").show_ui(ui, |ui| {
-                    for (fid, name) in &factions {
+                    for f in &sector.factions {
                         if ui
                             .selectable_label(
-                                w.selected_factions.contains(fid),
-                                format!("{name} ({fid})"),
+                                w.selected_factions.contains(&f.id),
+                                format!("{} ({})", f.name, f.id),
                             )
                             .clicked()
                         {
-                            w.selected_factions.insert(fid.clone());
+                            w.selected_factions.insert(f.id.clone());
                         }
                     }
                 });
@@ -1101,7 +1064,7 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                 );
             });
 
-            let preview = preview_narrative(w, &systems, &worlds, &routes, &regions);
+            let preview = preview_narrative(w, sector);
             ui.label(RichText::new("Narrative").strong()).on_hover_text(
                 "Optional prose. Leave blank to use the auto-generated preview below.",
             );
@@ -1111,7 +1074,7 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                     .hint_text(preview.clone()),
             );
             if !preview.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, format!("preview: {preview}"));
+                ui.colored_label(palette::chrome_text_dim(), format!("preview: {preview}"));
             }
 
             ui.horizontal_wrapped(|ui| {
@@ -1135,23 +1098,10 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
 
         if commit {
             if let Some(w) = state.history_panel.wizard.take() {
-                let ev = build_manual_event(&w, &systems, &worlds, &routes, &regions);
-                // §R4: push + re-sort on a clone and commit via
-                // EditChronicle (was a direct `chronicle.events.push` +
-                // `.sort_by`). `state.run` handles dirty / invariants /
-                // validation / auto-save.
-                let mut chron = state.sector.chronicle.clone();
-                chron.events.push(ev);
-                chron
-                    .events
-                    .sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
-                if let Err(e) = state.run(BuilderCommand::EditChronicle {
-                    before: None,
-                    after: Box::new(chron),
-                }) {
-                    state.feedback.modal =
-                        Some(ModalKind::Message(format!("Chronicle edit failed: {e}")));
-                }
+                let ev = build_manual_event(&w, &state.sector);
+                let events = &state.sector.chronicle.events;
+                let index = events.partition_point(|e| (&e.date, &e.id) < (&ev.date, &ev.id));
+                run_event_edit(state, index, None, Some(Box::new(ev)));
             }
         } else if close {
             state.history_panel.wizard = None;
@@ -1169,16 +1119,10 @@ fn wizard_anchor_ready(w: &HistoryWizardState) -> bool {
     }
 }
 
-fn build_manual_event(
-    w: &HistoryWizardState,
-    systems: &[(SystemId, String)],
-    worlds: &[(WorldId, String, SystemId)],
-    routes: &[(RouteId, SystemId, SystemId, String)],
-    regions: &[(String, String)],
-) -> HistoryEvent {
-    let anchor = wizard_anchor(w, systems, worlds, routes, regions);
+fn build_manual_event(w: &HistoryWizardState, sector: &GeneratedSector) -> HistoryEvent {
+    let anchor = wizard_anchor(w, sector);
     let narrative = if w.narrative.trim().is_empty() {
-        preview_narrative(w, systems, worlds, routes, regions)
+        preview_narrative(w, sector)
     } else {
         w.narrative.clone()
     };
@@ -1187,11 +1131,17 @@ fn build_manual_event(
     } else {
         w.date.clone()
     };
-    let id = format!(
+    let name = format!(
         "evt-manual-{}-{:x}",
         kind_slug(w.kind),
         hash_str(&narrative)
     );
+    let mut id = name.clone();
+    let mut n = 2;
+    while sector.chronicle.events.iter().any(|e| e.id == id) {
+        id = format!("{name}-{n}");
+        n += 1;
+    }
     let mut entities = entities_from_anchor(&anchor);
     for f in &w.selected_factions {
         entities.push(HistoryEntityRef {
@@ -1218,42 +1168,22 @@ fn build_manual_event(
     }
 }
 
-fn wizard_anchor(
-    w: &HistoryWizardState,
-    _systems: &[(SystemId, String)],
-    worlds: &[(WorldId, String, SystemId)],
-    routes: &[(RouteId, SystemId, SystemId, String)],
-    _regions: &[(String, String)],
-) -> HistoryAnchor {
+fn wizard_anchor(w: &HistoryWizardState, sector: &GeneratedSector) -> HistoryAnchor {
     match w.anchor_kind {
         HistoryAnchorKind::Sector => HistoryAnchor::Sector,
         HistoryAnchorKind::System => HistoryAnchor::System {
             system_id: w.anchor_system.clone().unwrap(),
         },
-        HistoryAnchorKind::World => {
-            let wid = w.anchor_world.clone().unwrap();
-            let sid = w
-                .anchor_system
-                .clone()
-                .or_else(|| {
-                    worlds
-                        .iter()
-                        .find(|(id, _, _)| *id == wid)
-                        .map(|(_, _, s)| s.clone())
-                })
-                .unwrap_or_default();
-            HistoryAnchor::World {
-                system_id: sid,
-                world_id: wid,
-            }
-        }
+        HistoryAnchorKind::World => HistoryAnchor::World {
+            system_id: w.anchor_system.clone().unwrap(),
+            world_id: w.anchor_world.clone().unwrap(),
+        },
         HistoryAnchorKind::Route => {
             let rid = w.anchor_route.clone().unwrap();
-            let (from, to) = routes
-                .iter()
-                .find(|(id, _, _, _)| *id == rid)
-                .map(|(_, f, t, _)| (f.clone(), t.clone()))
-                .unwrap_or_else(|| (SystemId::from(""), SystemId::from("")));
+            let route = sector.routes.iter().find(|r| r.id == rid);
+            let (from, to) = route
+                .map(|r| (r.from_system_id.clone(), r.to_system_id.clone()))
+                .unwrap_or_default();
             HistoryAnchor::Route {
                 route_id: rid,
                 from_system_id: from,
@@ -1312,63 +1242,44 @@ fn entities_from_anchor(anchor: &HistoryAnchor) -> Vec<HistoryEntityRef> {
     }
 }
 
-fn preview_narrative(
-    w: &HistoryWizardState,
-    systems: &[(SystemId, String)],
-    worlds: &[(WorldId, String, SystemId)],
-    routes: &[(RouteId, SystemId, SystemId, String)],
-    regions: &[(String, String)],
-) -> String {
+fn preview_narrative(w: &HistoryWizardState, sector: &GeneratedSector) -> String {
     let anchor_name = match w.anchor_kind {
         HistoryAnchorKind::Sector => "the sector".to_string(),
         HistoryAnchorKind::System => w
             .anchor_system
             .as_ref()
-            .and_then(|id| systems.iter().find(|(s, _)| s == id))
-            .map(|(_, n)| n.clone())
+            .and_then(|id| sector.get_system(id))
+            .map(|s| s.name.to_string())
             .unwrap_or_else(|| "an unnamed system".into()),
         HistoryAnchorKind::World => w
             .anchor_world
             .as_ref()
-            .and_then(|id| worlds.iter().find(|(w, _, _)| w == id))
-            .map(|(_, n, _)| n.clone())
+            .and_then(|id| sector.get_world(id))
+            .map(|w| w.name.to_string())
             .unwrap_or_else(|| "an unnamed world".into()),
         HistoryAnchorKind::Route => w
             .anchor_route
             .as_ref()
-            .and_then(|id| routes.iter().find(|(r, _, _, _)| r == id))
-            .map(|(_, _, _, label)| label.clone())
+            .and_then(|id| sector.routes.iter().find(|r| r.id == *id))
+            .map(|r| format!("{} ↔ {}", r.from_system_id, r.to_system_id))
             .unwrap_or_else(|| "an unnamed lane".into()),
         HistoryAnchorKind::Region => w
             .anchor_region
             .as_ref()
-            .and_then(|id| regions.iter().find(|(r, _)| r == id))
-            .map(|(_, name)| name.clone())
+            .and_then(|id| sector.regions.iter().find(|r| r.id == *id))
+            .map(|r| r.name.clone())
             .unwrap_or_else(|| "an unnamed region".into()),
     };
     let factions: Vec<String> = w.selected_factions.iter().map(|f| f.to_string()).collect();
     let actors = if factions.is_empty() {
         "Local authorities".to_string()
     } else {
-        factions.join("and")
+        factions.join(" and ")
     };
     format!(
         "{actors} entered the chronicle around {anchor_name} as a {} event.",
-        kind_label(w.kind)
+        kind_label(w.kind).to_lowercase()
     )
-}
-
-fn suggest_factions_for_wizard(
-    _systems: &[(SystemId, String)],
-    worlds: &[(WorldId, String, SystemId)],
-    factions: &[(FactionId, String)],
-    _w: &HistoryWizardState,
-) -> Vec<(FactionId, String)> {
-    // Minimal heuristic: when an anchor is a world / system, suggest the
-    // sector roster as-is (callers can refine by clicking through). For
-    // route/region/sector anchors we fall back to the full roster.
-    let _ = worlds;
-    factions.to_vec()
 }
 
 // ── §H7 timeline ────────────────────────────────────────────────────────────
@@ -1382,63 +1293,76 @@ fn show_timeline(ui: &mut Ui, state: &mut BuilderState) {
             );
             return;
         }
-        let event_count = state.sector.chronicle.events.len();
+        let events = &state.sector.chronicle.events;
+        let row_h = ui.spacing().interact_size.y + ui.text_style_height(&egui::TextStyle::Body);
+        let mut target = None;
         egui::ScrollArea::vertical()
             .id_salt("h7_timeline_scroll")
             .max_height(280.0)
-            .show(ui, |ui| {
-                for i in 0..event_count {
-                    // §E9: read the display fields under a scoped borrow that ends
-                    // before the row's mutating calls (focus_entity / focus_anchor
-                    // both take `&mut state`), instead of cloning the whole event
-                    // Vec every frame.
-                    let ev = &state.sector.chronicle.events[i];
-                    let date = ev.date.clone();
-                    let kind = ev.kind;
-                    let anchor = anchor_label(&ev.anchor);
-                    let narrative = short_narrative(&ev.narrative);
-                    let id = ev.id.clone();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&date).monospace().strong());
-                        ui.label(kind_label(kind));
-                        ui.colored_label(Color32::DARK_GRAY, format!("({anchor})"));
-                        if sectorforge_gui_core::entity_link(ui, narrative, false)
-                            .on_hover_text("Open this event")
-                            .clicked()
-                        {
-                            state.focus_entity(EntityRef::HistoryEvent(id));
-                        }
-                        if ui
-                            .small_button("◎")
-                            .on_hover_text("Show this event's location on the map")
-                            .clicked()
-                        {
-                            focus_anchor(state, i);
-                        }
-                    });
+            .min_scrolled_height(280.0)
+            .show_rows(ui, row_h, events.len(), |ui, shown| {
+                for ev in &events[shown] {
+                    let mut open = false;
+                    let show = list_row(
+                        ui,
+                        row_h,
+                        |ui| {
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&ev.date).monospace().strong());
+                                    ui.label(kind_label(ev.kind));
+                                    let place = format!("({})", anchor_label(&ev.anchor));
+                                    ui.colored_label(palette::chrome_text_dim(), place);
+                                });
+                                open = sectorforge_gui_core::entity_link(ui, &ev.narrative, false)
+                                    .on_hover_text(format!(
+                                        "{}
+
+Open this event",
+                                        ev.narrative
+                                    ))
+                                    .clicked();
+                            });
+                        },
+                        |ui| {
+                            ui.small_button("◎")
+                                .on_hover_text("Show this event's location on the map")
+                                .clicked()
+                        },
+                    );
+                    if open {
+                        target = Some(EntityRef::HistoryEvent(ev.id.clone()));
+                    } else if show {
+                        target = Some(anchor_target(&ev.anchor));
+                    }
                 }
+                ui_kit::follow_focus(ui);
             });
+        if let Some(target) = target {
+            state.focus_entity(target);
+        }
     });
 }
 
-fn short_narrative(s: &str) -> String {
-    if s.len() <= 110 {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(107).collect();
-        out.push('…');
-        out
-    }
+/// A row of a long list: always `height` high, `end` at the right edge, `text` cut off before it.
+fn list_row<R>(
+    ui: &mut Ui,
+    height: f32,
+    text: impl FnOnce(&mut Ui),
+    end: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let size = egui::vec2(ui.available_width(), height);
+    ui.allocate_ui(size, |ui| {
+        ui.set_min_height(height);
+        card::text_and_end(ui, text, end)
+    })
+    .inner
 }
 
 // ── focus / highlight ───────────────────────────────────────────────────────
 
-fn focus_anchor(state: &mut BuilderState, event_idx: usize) {
-    let Some(ev) = state.sector.chronicle.events.get(event_idx).cloned() else {
-        return;
-    };
-    let target = match ev.anchor {
-        HistoryAnchor::Sector => EntityRef::Tab(BuilderTab::Map),
+fn anchor_target(anchor: &HistoryAnchor) -> EntityRef {
+    match anchor.clone() {
         HistoryAnchor::System { system_id } => EntityRef::System(system_id),
         HistoryAnchor::World {
             system_id,
@@ -1451,8 +1375,7 @@ fn focus_anchor(state: &mut BuilderState, event_idx: usize) {
         HistoryAnchor::Subsector { subsector_id } => EntityRef::Subsector(subsector_id),
         HistoryAnchor::Region { region_id } => EntityRef::Region(region_id),
         _ => EntityRef::Tab(BuilderTab::Map),
-    };
-    state.focus_entity(target);
+    }
 }
 
 // ── shared helpers ──────────────────────────────────────────────────────────
@@ -1465,17 +1388,12 @@ fn ensure_history_catalog_if_needed(state: &mut BuilderState) {
 
 fn on_catalog_edited(state: &mut BuilderState) {
     // Audit finding #8: arm the coalescing session so the history-config edit
-    // itself is undoable. (The chronicle recompute below already routes through
-    // the bus as an `EditChronicle`, a separate undo entry.)
+    // itself is undoable. The chronicle below follows it, also at an undo.
     state.note_catalog_edit();
-    state.mark_catalog_dirty(state.config.inputs.history.clone(), DEFAULT_HISTORY_PATH);
+    state.mark_catalog_dirty(|i| &mut i.history, DEFAULT_HISTORY_PATH);
     state.mark_validation_dirty();
     if state.history_panel.auto_recompute {
-        // D2/D11: route through the bus so the auto-recompute is undoable and
-        // cannot silently diverge from a prior EditChronicle on the undo stack.
-        if let Err(e) = state.recompute_chronicle_undoable() {
-            state.feedback.last_save_error = Some(format!("chronicle regenerate failed: {e}"));
-        }
+        state.recompute_chronicle();
     }
 }
 
@@ -1491,24 +1409,24 @@ pub(crate) fn kind_label(k: EventKind) -> &'static str {
         EventKind::Foundation => "Foundation",
         EventKind::Discovery => "Discovery",
         EventKind::Annexation => "Annexation",
-        EventKind::ImperialMandateGranted => "ImperialMandateGranted",
+        EventKind::ImperialMandateGranted => "Imperial mandate granted",
         EventKind::Consecration => "Consecration",
-        EventKind::CommercialCharter => "CommercialCharter",
-        EventKind::DynasticClaim => "DynasticClaim",
+        EventKind::CommercialCharter => "Commercial charter",
+        EventKind::DynasticClaim => "Dynastic claim",
         EventKind::Secession => "Secession",
         EventKind::Uprising => "Uprising",
         EventKind::Reconquest => "Reconquest",
         EventKind::Purge => "Purge",
-        EventKind::CultExposed => "CultExposed",
-        EventKind::NecronAwakening => "NecronAwakening",
-        EventKind::TyranidContact => "TyranidContact",
-        EventKind::OrkWaaagh => "OrkWaaagh",
-        EventKind::QuarantineDeclared => "QuarantineDeclared",
+        EventKind::CultExposed => "Cult exposed",
+        EventKind::NecronAwakening => "Necron awakening",
+        EventKind::TyranidContact => "Tyranid contact",
+        EventKind::OrkWaaagh => "Ork Waaagh",
+        EventKind::QuarantineDeclared => "Quarantine declared",
         EventKind::Blockade => "Blockade",
-        EventKind::WarpStormSurge => "WarpStormSurge",
-        EventKind::TauContact => "TauContact",
-        EventKind::AeldariActivity => "AeldariActivity",
-        EventKind::ChaosIncursion => "ChaosIncursion",
+        EventKind::WarpStormSurge => "Warp storm surge",
+        EventKind::TauContact => "Tau contact",
+        EventKind::AeldariActivity => "Aeldari activity",
+        EventKind::ChaosIncursion => "Chaos incursion",
         _ => "UNKNOWN",
     }
 }
@@ -1534,10 +1452,7 @@ fn anchor_label(a: &HistoryAnchor) -> String {
     match a {
         HistoryAnchor::Sector => "sector".into(),
         HistoryAnchor::System { system_id } => format!("system:{system_id}"),
-        HistoryAnchor::World {
-            system_id,
-            world_id,
-        } => format!("world:{system_id}/{world_id}"),
+        HistoryAnchor::World { world_id, .. } => format!("world:{world_id}"),
         HistoryAnchor::Route { route_id, .. } => format!("route:{route_id}"),
         HistoryAnchor::Subsector { subsector_id } => format!("subsector:{subsector_id}"),
         HistoryAnchor::Region { region_id } => format!("region:{region_id}"),
@@ -1580,7 +1495,7 @@ pub(crate) fn world_chronicle_events<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sectorforge::sector_model::{GeneratedSector, HexCoord};
+    use sectorforge::sector_model::HexCoord;
 
     fn seed_state() -> BuilderState {
         let mut state = BuilderState::new_blank("h-test", "H", "seed", 8, 8);
@@ -1653,7 +1568,7 @@ mod tests {
             narrative: "test narrative".into(),
             ..HistoryWizardState::default()
         };
-        let ev = build_manual_event(&w, &[], &[], &[], &[]);
+        let ev = build_manual_event(&w, &seed_state().sector);
         assert!(ev.manual);
         assert_eq!(ev.kind, EventKind::Discovery);
         assert!(ev.id.starts_with("evt-manual-"));

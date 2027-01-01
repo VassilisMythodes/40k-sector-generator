@@ -65,13 +65,16 @@ const TREATIES: &[TreatyStatus] = &[
 
 const DEFAULT_RELATIONS_PATH: &str = "data/factions/relations.toml";
 
+/// What a rule needs to stand in one line. With less room it takes two.
+const RULE_WIDTH: f32 = 800.0;
+
 pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     // Audit finding #8: open / settle the catalog-edit coalescing session.
     state.begin_catalog_session();
     ui.heading("Relations");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "How your factions feel about each other — the diplomacy matrix, per-pair pins, and the rules that drive them.",
     );
     ui.separator();
@@ -88,7 +91,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         .show_inside(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
-                .show(ui, |ui| show_cell_editor(ui, state));
+                .show(ui, |ui| {
+                    show_cell_editor(ui, state);
+                    ui_kit::follow_focus(ui);
+                });
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -123,9 +129,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         let label = path.unwrap_or_else(|| {
                             format!("(unset; will write to {DEFAULT_RELATIONS_PATH})")
                         });
-                        ui.colored_label(Color32::DARK_GRAY, label);
+                        ui.colored_label(palette::chrome_text_dim(), label);
                     },
                 );
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -189,12 +196,13 @@ fn show_settings(ui: &mut Ui, state: &mut BuilderState) {
         "Matrix scope",
         "Only factions that appear on at least this many worlds get a row in the matrix (schema: min_world_presence).",
         |ui| {
-            ui.horizontal(|ui| {
-                if ui.add(egui::Slider::new(&mut min_pres, 1..=10)).changed() {
-                    gen_changed = true;
-                }
+            ui.horizontal_wrapped(|ui| {
+                let slider = egui::Slider::new(&mut min_pres, 1..=10);
+                gen_changed = ui
+                    .add(slider.clamping(egui::SliderClamping::Edits))
+                    .changed();
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     "factions present on ≥ this many worlds",
                 );
             });
@@ -232,12 +240,15 @@ fn show_matrix_grid(ui: &mut Ui, state: &mut BuilderState) {
         return;
     }
     let selected = state.relations_panel.selected_pair.clone();
+    // Shows also without the mouse that the table goes on at the side.
+    let bars = &mut ui.spacing_mut().scroll;
+    bars.dormant_handle_opacity = bars.active_handle_opacity;
     egui::ScrollArea::horizontal()
         .id_salt("rel_grid_scroll")
         .show(ui, |ui| {
             egui::Grid::new("rel_grid")
                 .striped(true)
-                .min_col_width(64.0)
+                .min_col_width(0.0)
                 .show(ui, |ui| {
                     ui.label(RichText::new("Faction A").strong())
                         .on_hover_text("First faction in the pair — click to select the row");
@@ -258,10 +269,9 @@ fn show_matrix_grid(ui: &mut Ui, state: &mut BuilderState) {
                         .on_hover_text("Mutual fear, 0–100 (schema: metrics.fear)");
                     ui.label(RichText::new("Rivalry").strong())
                         .on_hover_text("Competitive rivalry, 0–100 (schema: metrics.rivalry)");
-                    ui.label(RichText::new("").strong());
                     ui.end_row();
 
-                    for rel in state.sector.relations.pairs.clone() {
+                    for rel in &state.sector.relations.pairs {
                         let pair = (rel.a.clone(), rel.b.clone());
                         let is_selected = selected.as_ref() == Some(&pair);
                         if ui
@@ -289,29 +299,24 @@ fn show_matrix_grid(ui: &mut Ui, state: &mut BuilderState) {
                         ui.label(metric_text(rel.metrics.trust));
                         ui.label(metric_text(rel.metrics.fear));
                         ui.label(metric_text(rel.metrics.rivalry));
-                        if ui
-                            .button("✏  Edit")
-                            .on_hover_text("Open this pair in the editor on the right")
-                            .clicked()
-                        {
-                            state.relations_panel.selected_pair = Some(pair.clone());
-                        }
                         ui.end_row();
                     }
                 });
+            ui_kit::follow_focus(ui);
         });
 }
 
 fn attitude_color(a: RelationAttitude) -> Color32 {
-    match a {
+    let color = match a {
         RelationAttitude::Allied => Color32::from_rgb(110, 220, 150),
         RelationAttitude::Friendly => Color32::from_rgb(170, 210, 130),
-        RelationAttitude::Transactional => Color32::GRAY,
+        RelationAttitude::Transactional => palette::chrome_text_dim(),
         RelationAttitude::Suspicious => Color32::from_rgb(220, 200, 110),
         RelationAttitude::Hostile => Color32::from_rgb(230, 140, 90),
         RelationAttitude::ExistentialEnemy => Color32::from_rgb(230, 90, 90),
-        _ => Color32::GRAY,
-    }
+        _ => palette::chrome_text_dim(),
+    };
+    palette::readable_on(color, &[palette::chrome_bg(), palette::chrome_panel()])
 }
 
 fn tension_text(t: f32) -> RichText {
@@ -322,7 +327,7 @@ fn tension_text(t: f32) -> RichText {
     } else if t >= 15.0 {
         palette::warning()
     } else {
-        Color32::GRAY
+        palette::chrome_text_dim()
     };
     RichText::new(format!("{t:>5.1}")).color(colour).monospace()
 }
@@ -333,7 +338,7 @@ fn metric_text(v: u8) -> RichText {
     } else if v >= 40 {
         palette::success()
     } else {
-        Color32::GRAY
+        palette::chrome_text_dim()
     };
     RichText::new(format!("{v:>3}")).color(colour).monospace()
 }
@@ -343,7 +348,10 @@ fn metric_text(v: u8) -> RichText {
 fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Pair editor").strong());
     let Some(pair) = state.relations_panel.selected_pair.clone() else {
-        ui_kit::placeholder(ui, "Pick a pair in the matrix on the left to edit it.");
+        ui_kit::placeholder(
+            ui,
+            "Click a faction in the matrix on the left to edit that pair.",
+        );
         return;
     };
     let Some(rel) = state
@@ -364,7 +372,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{} ↔ {}", rel.a, rel.b)).strong());
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             format!(
                 "now: public {}, secret {}, treaty {}, tension {:.1}",
                 rel.public_attitude.label(),
@@ -382,7 +390,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
         }
     });
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         format!(
             "Why: {}",
             if rel.cause.is_empty() {
@@ -434,11 +442,11 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.label(RichText::new("One way at a time").italics());
-        ui.horizontal_wrapped(|ui| {
+        ui.vertical(|ui| {
             ui.vertical(|ui| {
                 ui.label(format!("{} → {}", rel.a, rel.b));
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     format!(
                         "now: public {}, secret {}",
                         rel.a_to_b.public_attitude.label(),
@@ -468,7 +476,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
             ui.vertical(|ui| {
                 ui.label(format!("{} → {}", rel.b, rel.a));
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     format!(
                         "now: public {}, secret {}",
                         rel.b_to_a.public_attitude.label(),
@@ -556,17 +564,9 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.label(RichText::new("Reason for this override").italics());
-        let mut buf = ov.reason.clone().unwrap_or_default();
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut buf)
-                    .hint_text("why is this pair pinned? (optional)"),
-            )
-            .changed()
-        {
-            ov.reason = if buf.is_empty() { None } else { Some(buf) };
-            changed = true;
-        }
+        changed |= super::edit_optional_text(ui, &mut ov.reason, |text| {
+            egui::TextEdit::singleline(text).hint_text("why is this pair pinned? (optional)")
+        });
     });
 
     let pinned = ov_has_any_value(&ov);
@@ -587,7 +587,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
         let badge = if pinned {
             RichText::new("● override pinned").color(palette::success())
         } else {
-            RichText::new("○ following the rules").color(Color32::DARK_GRAY)
+            RichText::new("○ following the rules").color(palette::chrome_text_dim())
         };
         ui.label(badge);
         if ui
@@ -703,24 +703,16 @@ fn override_combo<T: Copy + PartialEq>(
     labeled(ui, label, help, |ui| {
         let current_label = field.map_or("(inherit)", |v| names(v).0);
         ui_kit::combo(id_salt, current_label).show_ui(ui, |ui| {
-            if ui
-                .selectable_label(field.is_none(), "(inherit)")
+            changed |= ui
+                .selectable_value(field, None, "(inherit)")
                 .on_hover_text("Keep whatever the rules derive for this pair")
-                .clicked()
-            {
-                *field = None;
-                changed = true;
-            }
+                .changed();
             for &v in variants {
                 let (name, slug) = names(v);
-                if ui
-                    .selectable_label(*field == Some(v), name)
+                changed |= ui
+                    .selectable_value(field, Some(v), name)
                     .on_hover_text(format!("key: {slug}"))
-                    .clicked()
-                {
-                    *field = Some(v);
-                    changed = true;
-                }
+                    .changed();
             }
         });
     });
@@ -731,14 +723,10 @@ fn stance_combo(ui: &mut Ui, id_salt: &str, field: &mut Stance) -> bool {
     let mut changed = false;
     ui_kit::combo(id_salt, field.label()).show_ui(ui, |ui| {
         for v in STANCES {
-            if ui
-                .selectable_label(*field == *v, v.label())
+            changed |= ui
+                .selectable_value(field, *v, v.label())
                 .on_hover_text(format!("key: {}", v.as_slug()))
-                .clicked()
-            {
-                *field = *v;
-                changed = true;
-            }
+                .changed();
         }
     });
     changed
@@ -759,13 +747,12 @@ fn u8_slider(ui: &mut Ui, label: &str, help: &str, field: &mut Option<u8>, deriv
         let mut value = field.unwrap_or(derived);
         let resp = ui.add_enabled(
             enabled,
-            egui::Slider::new(&mut value, 0..=100).clamping(egui::SliderClamping::Always),
+            egui::Slider::new(&mut value, 0..=100).clamping(egui::SliderClamping::Edits),
         );
         if resp.changed() {
             *field = Some(value);
             changed = true;
         }
-        ui.colored_label(Color32::DARK_GRAY, format!("rules say: {derived}"));
     });
     changed
 }
@@ -788,25 +775,20 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
         return;
     };
 
-    ui.collapsing(format!("{} pinned", cfg.pair_overrides.len()), |ui| {
+    let header = format!("{} pinned", cfg.pair_overrides.len());
+    let header = egui::CollapsingHeader::new(header).id_salt("rel_pinned");
+    header.show(ui, |ui| {
+        let narrow = ui.available_width() < RULE_WIDTH;
         for (idx, row) in cfg.pair_overrides.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("{} ↔ {}", row.a, row.b)).monospace());
+                if narrow {
+                    ui.end_row();
+                }
                 if stance_combo(ui, &format!("rel_po_st_{idx}"), &mut row.stance) {
                     changed = true;
                 }
-                let mut cause = row.cause.clone().unwrap_or_default();
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut cause)
-                            .hint_text("why? (optional)")
-                            .desired_width(220.0),
-                    )
-                    .changed()
-                {
-                    row.cause = if cause.is_empty() { None } else { Some(cause) };
-                    changed = true;
-                }
+                changed |= cause_field(ui, &mut row.cause);
                 if ui
                     .button(RichText::new("🗑").color(palette::danger()))
                     .on_hover_text("Remove this pin")
@@ -823,20 +805,23 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
         if factions.len() < 2 {
             ui_kit::placeholder(ui, "Add at least two factions before pinning a pair.");
         } else {
-            let a_default = factions[0].clone();
-            let b_default = factions[1].clone();
-            let mut add_a = a_default;
-            let mut add_b = b_default;
-            let mut add_stance = Stance::Neutral;
-            ui.horizontal(|ui| {
+            let key = egui::Id::new("rel_po_add");
+            let (mut add_a, mut add_b, mut add_stance) = ui
+                .data(|d| d.get_temp::<(FactionId, FactionId, Stance)>(key))
+                .filter(|(a, b, _)| factions.contains(a) && factions.contains(b))
+                .unwrap_or_else(|| (factions[0].clone(), factions[1].clone(), Stance::Neutral));
+            ui.horizontal_wrapped(|ui| {
                 faction_combo(ui, "rel_po_add_a", &factions, &mut add_a);
                 faction_combo(ui, "rel_po_add_b", &factions, &mut add_b);
+                if narrow {
+                    ui.end_row();
+                }
                 stance_combo(ui, "rel_po_add_st", &mut add_stance);
                 if ui
-                    .button("➕  Add")
+                    .add_enabled(add_a != add_b, egui::Button::new("➕  Add"))
                     .on_hover_text("Pin this faction pair to the chosen stance")
+                    .on_disabled_hover_text("Choose two different factions")
                     .clicked()
-                    && add_a != add_b
                 {
                     let (lo, hi) = if add_a <= add_b {
                         (add_a.to_string(), add_b.to_string())
@@ -853,6 +838,7 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
                     changed = true;
                 }
             });
+            ui.data_mut(|d| d.insert_temp(key, (add_a, add_b, add_stance)));
         }
     });
 
@@ -871,6 +857,15 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
             action: ConfirmAction::DeleteRelationPair(idx),
         });
     }
+}
+
+fn cause_field(ui: &mut Ui, cause: &mut Option<String>) -> bool {
+    let width = (ui.available_width() - 42.0).min(220.0); // the × needs room too
+    super::edit_optional_text(ui, cause, |text| {
+        egui::TextEdit::singleline(text)
+            .hint_text("why? (optional)")
+            .desired_width(width)
+    })
 }
 
 fn faction_combo(ui: &mut Ui, id_salt: &str, options: &[FactionId], value: &mut FactionId) {
@@ -896,44 +891,29 @@ fn show_kind_rules(ui: &mut Ui, state: &mut BuilderState) {
         ui_kit::placeholder(ui, "No rules yet — edit any pair above to start one.");
         return;
     };
-    ui.collapsing(format!("{} rule(s)", cfg.kind_rules.len()), |ui| {
+    let header = format!("{} rule(s)", cfg.kind_rules.len());
+    let header = egui::CollapsingHeader::new(header).id_salt("rel_kind_rules");
+    header.show(ui, |ui| {
+        let narrow = ui.available_width() < RULE_WIDTH;
         for (idx, row) in cfg.kind_rules.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut row.a)
-                            .desired_width(140.0)
-                            .hint_text("type A (e.g. ork)"),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut row.b)
-                            .desired_width(140.0)
-                            .hint_text("type B (e.g. tyranid)"),
-                    )
-                    .changed()
-                {
-                    changed = true;
+            ui.horizontal_wrapped(|ui| {
+                changed |= super::edit_text(ui, &mut row.a, |text| {
+                    egui::TextEdit::singleline(text)
+                        .desired_width(140.0)
+                        .hint_text("type A (e.g. ork)")
+                });
+                changed |= super::edit_text(ui, &mut row.b, |text| {
+                    egui::TextEdit::singleline(text)
+                        .desired_width(140.0)
+                        .hint_text("type B (e.g. tyranid)")
+                });
+                if narrow {
+                    ui.end_row();
                 }
                 if stance_combo(ui, &format!("rel_kr_st_{idx}"), &mut row.stance) {
                     changed = true;
                 }
-                let mut cause = row.cause.clone().unwrap_or_default();
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut cause)
-                            .hint_text("why? (optional)")
-                            .desired_width(220.0),
-                    )
-                    .changed()
-                {
-                    row.cause = if cause.is_empty() { None } else { Some(cause) };
-                    changed = true;
-                }
+                changed |= cause_field(ui, &mut row.cause);
                 if ui
                     .button(RichText::new("🗑").color(palette::danger()))
                     .on_hover_text("Remove this rule")
@@ -990,31 +970,29 @@ fn show_disposition_rules(ui: &mut Ui, state: &mut BuilderState) {
         ui_kit::placeholder(ui, "No rules yet — edit any pair above to start one.");
         return;
     };
-    ui.collapsing(format!("{} rule(s)", cfg.disposition_rules.len()), |ui| {
+    let header = format!("{} rule(s)", cfg.disposition_rules.len());
+    let header = egui::CollapsingHeader::new(header).id_salt("rel_disposition_rules");
+    header.show(ui, |ui| {
+        let narrow = ui.available_width() < RULE_WIDTH;
         for (idx, row) in cfg.disposition_rules.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                changed |= super::edit_text(ui, &mut row.a, |text| {
+                    egui::TextEdit::singleline(text)
+                        .desired_width(140.0)
+                        .hint_text("disposition A")
+                });
+                changed |= super::edit_text(ui, &mut row.b, |text| {
+                    egui::TextEdit::singleline(text)
+                        .desired_width(140.0)
+                        .hint_text("disposition B")
+                });
                 if ui
                     .add(
-                        egui::TextEdit::singleline(&mut row.a)
-                            .desired_width(140.0)
-                            .hint_text("disposition A"),
+                        egui::DragValue::new(&mut row.delta)
+                            .range(-3..=3)
+                            .clamp_existing_to_range(false)
+                            .speed(1),
                     )
-                    .changed()
-                {
-                    changed = true;
-                }
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut row.b)
-                            .desired_width(140.0)
-                            .hint_text("disposition B"),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
-                if ui
-                    .add(egui::DragValue::new(&mut row.delta).range(-3..=3).speed(1))
                     .on_hover_text(
                         "Stance shift: negative warms them up, positive turns them hostile",
                     )
@@ -1022,18 +1000,10 @@ fn show_disposition_rules(ui: &mut Ui, state: &mut BuilderState) {
                 {
                     changed = true;
                 }
-                let mut cause = row.cause.clone().unwrap_or_default();
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut cause)
-                            .hint_text("why? (optional)")
-                            .desired_width(220.0),
-                    )
-                    .changed()
-                {
-                    row.cause = if cause.is_empty() { None } else { Some(cause) };
-                    changed = true;
+                if narrow {
+                    ui.end_row();
                 }
+                changed |= cause_field(ui, &mut row.cause);
                 if ui
                     .button(RichText::new("🗑").color(palette::danger()))
                     .on_hover_text("Remove this rule")
@@ -1181,10 +1151,7 @@ pub(crate) fn delete_disposition_rule(state: &mut BuilderState, idx: usize) {
 /// `note_catalog_edit` so the discrete-delete path does not re-open a session
 /// after its own commit.
 fn after_catalog_commit(state: &mut BuilderState) {
-    state.mark_catalog_dirty(
-        state.config.inputs.relations.clone(),
-        DEFAULT_RELATIONS_PATH,
-    );
+    state.mark_catalog_dirty(|i| &mut i.relations, DEFAULT_RELATIONS_PATH);
     state.mark_validation_dirty();
     if state.relations_panel.auto_recompute {
         state.recompute_relations();

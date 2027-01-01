@@ -19,7 +19,7 @@
 //! [`sectorforge::sector_model::GeneratedWorld::intel`] field. Per-observer
 //! views live under `intel.by_observer`, keyed by `FactionId.as_str()`.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::ids::FactionId;
 use sectorforge::intel::{
@@ -57,11 +57,11 @@ pub(crate) fn show_map_intel_controls(ui: &mut Ui, state: &mut BuilderState) {
                     }
                 }
             });
-        ui.separator();
+        ui.end_row();
         ui.label("Hide below:")
             .on_hover_text("Confidence cutoff. Presences this faction is less sure of than the cutoff are hidden from the map.");
         ui.add(egui::Slider::new(&mut state.history_panel.intel_player_min_confidence, 0..=100).text("min confidence"));
-        ui.separator();
+        ui.end_row();
         if ui
             .button("↺  Re-derive baseline intel")
             .on_hover_text("Recomputes what every faction would know about each system and world from the current map. Replaces existing intel records.")
@@ -198,10 +198,10 @@ fn show_baseline_row(ui: &mut Ui, state: &mut BuilderState) {
                 format!("Viewing as: {obs}"),
             );
         } else {
-            ui.colored_label(Color32::DARK_GRAY, "Viewing as: everyone (omniscient)");
+            ui.colored_label(palette::chrome_text_dim(), "Viewing as: everyone (omniscient)");
         }
         ui.colored_label(
-            Color32::DARK_GRAY,
+            palette::chrome_text_dim(),
             format!("Hide below confidence: {}", state.history_panel.intel_player_min_confidence),
         );
     });
@@ -282,7 +282,10 @@ fn show_view_editor(
         "How sure this faction is of the current picture, 0–100 (schema: confidence).",
         |ui| {
             dirty |= ui
-                .add(egui::Slider::new(&mut view.confidence, 0..=100))
+                .add(
+                    egui::Slider::new(&mut view.confidence, 0..=100)
+                        .clamping(egui::SliderClamping::Edits),
+                )
                 .changed();
         },
     );
@@ -331,11 +334,15 @@ fn show_view_editor(
                 &format!("{id_salt}_{observer}_src_{i}"),
                 &mut sus.source,
             );
-            ui.separator();
+            // A list and a slider do not go to the next line by themselves.
+            ui.end_row();
             ui.label("confidence")
                 .on_hover_text("Certainty for this one faction, 0–100 (schema: confidence).");
             dirty |= ui
-                .add(egui::Slider::new(&mut sus.confidence, 0..=100))
+                .add(
+                    egui::Slider::new(&mut sus.confidence, 0..=100)
+                        .clamping(egui::SliderClamping::Edits),
+                )
                 .changed();
             if ui
                 .small_button("🗑")
@@ -421,14 +428,15 @@ fn show_add_observer_row(
         }
         // Free-text observer (covers external observers that are not in the
         // faction roster — useful for tests + imported sectors).
-        let id = egui::Id::new(format!("{id_salt}_new_obs_text"));
+        let field = egui::Id::new(format!("{id_salt}_new_obs_text"));
+        let id = field.with("text");
         let mut text = ui
             .data_mut(|d| d.get_temp::<String>(id).clone())
             .unwrap_or_default();
         if ui
             .add(
                 egui::TextEdit::singleline(&mut text)
-                    .id(id)
+                    .id(field)
                     .desired_width(140.0)
                     .hint_text("other observer id…"),
             )

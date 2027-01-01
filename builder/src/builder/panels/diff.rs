@@ -8,10 +8,11 @@
 //! `min_faction_delta` filters. §DF5 writes `diff.md` + `diff.json`.
 
 use camino::Utf8PathBuf;
-use egui::{Color32, RichText};
+use egui::RichText;
 
-use sectorforge::diff::SectorDiff;
+use sectorforge::diff::{conflict_text, SectorDiff};
 use sectorforge::sector_model::GeneratedSector;
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
@@ -23,30 +24,37 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Diff");
     ui.label(
         RichText::new("Compare two sectors, or simulate conflict and see what changed.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.separator();
 
-    show_mode(ui, state);
-    ui.separator();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            show_mode(ui, state);
+            ui.separator();
 
-    match state.diff.mode {
-        DiffMode::TwoSector => show_two_sector_inputs(ui, state),
-        DiffMode::Ticks => show_tick_inputs(ui, state),
-    }
-    ui.separator();
+            match state.diff.mode {
+                DiffMode::TwoSector => show_two_sector_inputs(ui, state),
+                DiffMode::Ticks => show_tick_inputs(ui, state),
+            }
+            ui.separator();
 
-    show_filters(ui, state);
-    ui.separator();
+            show_filters(ui, state);
+            ui.separator();
 
-    show_actions(ui, state);
+            if show_actions(ui, state) {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
 
-    if let Some(err) = state.diff.error.clone() {
-        ui.colored_label(palette::danger(), err);
-    }
-    ui.separator();
+            if let Some(err) = state.diff.error.clone() {
+                ui.colored_label(palette::danger(), err);
+            }
+            ui.separator();
 
-    show_report(ui, state);
+            show_report(ui, state);
+            ui_kit::follow_focus(ui);
+        });
 }
 
 // ── §DF1 / §DF2 mode toggle ────────────────────────────────────────────────
@@ -121,7 +129,7 @@ fn slot_picker(
 
         match *kind {
             SlotKind::Current => {
-                ui.colored_label(Color32::DARK_GRAY, "the sector you're editing now");
+                ui.colored_label(palette::chrome_text_dim(), "the sector you're editing now");
             }
             SlotKind::Snapshot => {
                 if snap_names.is_empty() {
@@ -150,29 +158,22 @@ fn slot_picker(
                 }
             }
             SlotKind::File => {
-                if ui
+                let clicked = ui
                     .button("📂  Choose file…")
                     .on_hover_text("Load a saved sector (sector.json) from disk")
-                    .clicked()
-                {
-                    if let Some(picked) = rfd::FileDialog::new()
-                        .set_title("Load sector.json")
-                        .add_filter("sector json", &["json"])
-                        .pick_file()
-                    {
-                        match Utf8PathBuf::from_path_buf(picked) {
-                            Ok(path) => match load_sector_file(path) {
-                                Ok(loaded) => *file = Some(loaded),
-                                Err(e) => error = Some(e),
-                            },
-                            Err(_) => error = Some("That file path isn't valid text.".to_string()),
-                        }
+                    .clicked();
+                let title = format!("Load sector.json ({id_salt})");
+                let filter = ("sector json", "json");
+                if let Some(path) = dialogs::open_file(&title, filter, None, clicked) {
+                    match load_sector_file(path) {
+                        Ok(loaded) => *file = Some(loaded),
+                        Err(e) => error = Some(e),
                     }
                 }
                 match file.as_ref() {
                     Some(f) => {
                         ui.colored_label(
-                            Color32::DARK_GRAY,
+                            palette::chrome_text_dim(),
                             format!("{} (seed {})", f.path, f.sector.seed),
                         );
                     }
@@ -193,7 +194,8 @@ fn slot_kind_label(kind: SlotKind) -> &'static str {
 }
 
 fn load_sector_file(path: Utf8PathBuf) -> Result<LoadedFile, String> {
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("Couldn't open {path}: {e}"))?;
+    let text =
+        sectorforge::fs::read_to_string(&path).map_err(|e| format!("Couldn't open {path}: {e}"))?;
     let sector: GeneratedSector = serde_json::from_str(&text)
         .map_err(|e| format!("{path} isn't a valid sector file: {e}"))?;
     Ok(LoadedFile { path, sector })
@@ -209,12 +211,12 @@ fn show_tick_inputs(ui: &mut egui::Ui, state: &mut BuilderState) {
         |ui| {
             ui.add(egui::DragValue::new(&mut state.diff.ticks).range(1..=1000));
             ui.label(
-                RichText::new("turns to advance, then compare").color(Color32::DARK_GRAY),
+                RichText::new("turns to advance, then compare").color(palette::chrome_text_dim()),
             );
         },
     );
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "Runs the same conflict simulation as the rest of the app — nothing is changed permanently.",
     );
 }
@@ -263,39 +265,35 @@ fn show_filters(ui: &mut egui::Ui, state: &mut BuilderState) {
 
 // ── compute + export actions ───────────────────────────────────────────────
 
-fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
+/// Returns whether a diff was computed.
+fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
+    let mut computed = false;
     ui.horizontal(|ui| {
         if widgets::primary_button(ui, "▶  Compute diff")
             .on_hover_text("Compare the two inputs above and show what changed")
             .clicked()
         {
             compute(state);
+            computed = true;
         }
         if ui
             .button("📸  Snapshot as 'before'")
             .on_hover_text("Save the current sector as a snapshot and use it as the before")
             .clicked()
         {
-            let name = format!("diff-before-{}", state.snapshots.len());
-            state.snapshot(name.clone());
+            let name = state.snapshot(format!("diff-before-{}", state.snapshots.len()));
             state.diff.before_kind = SlotKind::Snapshot;
             state.diff.before_snapshot = Some(name);
         }
         ui.separator();
-        if ui
-            .button("📂  Choose folder…")
-            .on_hover_text("Pick where to save the exported diff files")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Choose diff export folder")
-                .pick_folder()
-            {
-                if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                    state.diff.export_dir = Some(path);
-                }
-            }
-        }
+        dialogs::export_folder_button(
+            ui,
+            &mut state.diff.export_dir,
+            "/Downloads/diff",
+            "📂  Choose folder…",
+            "Pick where to save the exported diff files",
+            "Choose diff export folder",
+        );
         let has_report = state.diff.report.is_some();
         let has_dir = state.diff.export_dir.is_some();
         if ui
@@ -310,10 +308,11 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
     });
     match state.diff.export_dir.as_ref() {
         Some(p) => {
-            ui.colored_label(Color32::DARK_GRAY, format!("Saves to: {p}"));
+            ui.colored_label(palette::chrome_text_dim(), format!("Saves to: {p}"));
         }
         None => ui_kit::placeholder(ui, "no export folder chosen yet"),
     }
+    computed
 }
 
 fn compute(state: &mut BuilderState) {
@@ -441,34 +440,29 @@ fn show_report(ui: &mut egui::Ui, state: &mut BuilderState) {
         );
     }
 
-    egui::ScrollArea::vertical()
-        .id_salt("diff_tree_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            // §COLUMNS — the SectorDiff is one unified delta tree (each line is a
-            // baked before→after change, not a naturally two-sided A|B table), so
-            // rather than a side-by-side split we flow the six stratum cards
-            // across a responsive 2-column board. Collapses to one column when
-            // narrow via the `% n` round-robin.
-            ui_kit::columns_responsive(ui, 2, 420.0, |cols| {
-                let n = cols.len();
-                let mut next = 0usize;
-                macro_rules! col {
-                    () => {{
-                        let c = &mut cols[next % n];
-                        next += 1;
-                        c
-                    }};
-                }
-                show_systems(col!(), d);
-                show_routes(col!(), d);
-                show_factions(col!(), d);
-                show_regions(col!(), d);
-                show_relations(col!(), d);
-                show_economy(col!(), d);
-                let _ = next; // final col!() bump is intentionally unread
-            });
-        });
+    // §COLUMNS — the SectorDiff is one unified delta tree (each line is a
+    // baked before→after change, not a naturally two-sided A|B table), so
+    // rather than a side-by-side split we flow the six stratum cards
+    // across a responsive 2-column board. Collapses to one column when
+    // narrow via the `% n` round-robin.
+    ui_kit::columns_responsive(ui, 2, 420.0, |cols| {
+        let n = cols.len();
+        let mut next = 0usize;
+        macro_rules! col {
+            () => {{
+                let c = &mut cols[next % n];
+                next += 1;
+                c
+            }};
+        }
+        show_systems(col!(), d);
+        show_routes(col!(), d);
+        show_factions(col!(), d);
+        show_regions(col!(), d);
+        show_relations(col!(), d);
+        show_economy(col!(), d);
+        let _ = next; // final col!() bump is intentionally unread
+    });
 }
 
 fn show_systems(ui: &mut egui::Ui, d: &SectorDiff) {
@@ -518,6 +512,9 @@ fn show_systems(ui: &mut egui::Ui, d: &SectorDiff) {
                         c.occupier_before.as_ref().map(ToString::to_string),
                         c.occupier_after.as_ref().map(ToString::to_string),
                     );
+                    if let (Some(a), Some(b)) = (&c.conflict_before, &c.conflict_after) {
+                        ui.label(format!("  conflict: {}", conflict_text(a, b)));
+                    }
                     for f in &c.primary_factions_added {
                         ui.label(format!("  + primary faction {f}"));
                     }
@@ -550,6 +547,9 @@ fn show_systems(ui: &mut egui::Ui, d: &SectorDiff) {
                                     "contested {} → {}",
                                     w.contested_before, w.contested_after
                                 ));
+                            }
+                            if let (Some(a), Some(b)) = (&w.conflict_before, &w.conflict_after) {
+                                bits.push(format!("conflict: {}", conflict_text(a, b)));
                             }
                             if !w.claims_added.is_empty() || !w.claims_removed.is_empty() {
                                 bits.push(format!(

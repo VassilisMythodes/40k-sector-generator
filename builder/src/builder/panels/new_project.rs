@@ -7,13 +7,14 @@
 //! the command bus — a new project is a session boundary, not a single
 //! undo-able command.
 
-use camino::Utf8PathBuf;
 use egui::RichText;
 
+use sectorforge::export::file_stem;
 use sectorforge_gui_core::ui_kit::labeled;
+use sectorforge_gui_core::{dialogs, modal, palette};
 
 use crate::builder::project_io::{new_project, NewProjectOptions};
-use crate::builder::{BuilderState, ModalKind};
+use crate::builder::{BuilderError, BuilderState, ModalKind};
 
 /// Render the wizard. Returns `true` when the modal consumed the close click
 /// (e.g. user pressed Cancel) so the caller can drop it from
@@ -25,6 +26,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         seed,
         width,
         height,
+        error,
     } = state.feedback.modal.clone().unwrap_or_else(default_modal())
     else {
         return false;
@@ -35,11 +37,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut seed = seed;
     let mut width = width;
     let mut height = height;
+    let mut error = error;
     let mut close = false;
     let mut create = false;
+    let keys = modal::Keys::new(ui);
 
-    ui.heading("New project");
-    ui.add_space(4.0);
     let tutorial_match = name == "tutorial-sector"
         && title == "Tutorial Sector"
         && seed == "walkthrough-1"
@@ -67,10 +69,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         "Project id",
         "Short folder-safe name for the project. Lowercase, no spaces — used for the project folder and files.",
         |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut name)
-                    .hint_text("e.g. my-sector")
-                    .desired_width(200.0),
+            keys.first_field(
+                &ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .hint_text("e.g. my-sector")
+                        .desired_width(200.0),
+                ),
             );
         },
     );
@@ -132,48 +136,48 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
             .weak(),
     )
     .on_hover_text("Sectors must be square, so changing one side updates the other automatically.");
+    if let Some(error) = &error {
+        ui.colored_label(palette::danger(), error);
+    }
+    if let Some(warning) = super::lost_work(state) {
+        ui.colored_label(palette::warning(), warning);
+    }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if ui
-            .button("📁  Choose folder & create…")
-            .on_hover_text("Pick where to save the project, then scaffold and open it")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("New project folder")
-                .pick_folder()
-            {
-                if let Ok(dest) = Utf8PathBuf::from_path_buf(folder) {
-                    let dest = dest.join(&name);
-                    let opts = NewProjectOptions {
-                        dest: dest.clone(),
-                        id: name.clone(),
-                        title: title.clone(),
-                        seed: seed.clone(),
-                        width,
-                        height,
-                        preset: None,
-                    };
-                    match new_project(opts) {
-                        Ok(new_state) => {
-                            *state = new_state;
-                            create = true;
-                            close = true;
-                        }
-                        Err(e) => {
-                            state.feedback.modal =
-                                Some(ModalKind::Message(format!("New project failed: {e}")));
-                            return;
-                        }
+        let create_button = ui
+            .button(dialogs::CREATE_LABEL)
+            .on_hover_text("Create the project in a new folder and open it");
+        if keys.ok(&create_button) {
+            let id = project_id(&name);
+            if id.is_empty() {
+                error = Some("Type a project id first, for example my-sector.".into());
+            } else if let Some(parent) = dialogs::new_project_parent("New project folder") {
+                let opts = NewProjectOptions {
+                    dest: parent.join(&id),
+                    id,
+                    title: title.clone(),
+                    seed: seed.clone(),
+                    width,
+                    height,
+                    preset: None,
+                };
+                match new_project(opts) {
+                    Ok(new_state) => {
+                        *state = new_state;
+                        create = true;
+                        close = true;
                     }
+                    Err(e @ BuilderError::FolderTaken(_)) => {
+                        error = Some(format!("Choose another project id: {e}."));
+                    }
+                    Err(e) => error = Some(format!("New project failed: {e}")),
                 }
             }
         }
-        if ui
+        let cancel = ui
             .button("Cancel")
-            .on_hover_text("Close without creating a project")
-            .clicked()
-        {
+            .on_hover_text("Close without creating a project");
+        if keys.cancel(&cancel) {
             close = true;
         }
     });
@@ -185,11 +189,19 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
             seed,
             width,
             height,
+            error,
         });
     } else if !create {
         state.feedback.modal = None;
     }
     close
+}
+
+/// The id is also the name of the project's folder: that one must stay in the chosen
+/// folder, and the list of files on the page leaves out names that begin with a dot.
+fn project_id(typed: &str) -> String {
+    let name = file_stem(typed.trim());
+    name.trim_start_matches('.').to_string()
 }
 
 fn default_modal() -> impl FnOnce() -> ModalKind {
@@ -199,5 +211,27 @@ fn default_modal() -> impl FnOnce() -> ModalKind {
         seed: "seed-1".to_string(),
         width: 8,
         height: 8,
+        error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::project_id;
+
+    #[test]
+    fn a_project_id_names_a_visible_folder_inside_the_chosen_one() {
+        for (typed, id) in [
+            ("my-sector", "my-sector"),
+            (" Vögel 2 ", "Vögel 2"),
+            ("../x", "_x"),
+            ("/tmp/x", "_tmp_x"),
+            ("C:\\x", "C__x"),
+            (".hidden", "hidden"),
+            ("..", ""),
+            (" ", ""),
+        ] {
+            assert_eq!(project_id(typed), id, "{typed}");
+        }
     }
 }

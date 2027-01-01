@@ -1,12 +1,20 @@
-use std::process::ExitCode;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{process::ExitCode, sync::atomic::Ordering};
+
+#[cfg(target_arch = "wasm32")]
+mod page;
 
 use camino::Utf8PathBuf;
 use clap::Parser;
 use sectorforge::ids::FactionId;
 use sectorforge_builder::builder::open_project;
+#[cfg(not(target_arch = "wasm32"))]
+use sectorforge_builder::builder::preferences;
 use sectorforge_builder::builder::state::BuilderTab;
 use sectorforge_builder::BuilderApp;
 use sectorforge_gui_core::theme::Theme;
+
+const TITLE: &str = "sectorforge - builder";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -22,11 +30,13 @@ struct Cli {
     /// exit. Backs the autonomous visual-feedback loop (BEAUTY.md §0) — a way to
     /// *look at* a chrome change instead of beautifying blind. Implies a
     /// one-shot, non-interactive run.
+    #[cfg(not(target_arch = "wasm32"))]
     #[arg(long, value_name = "PNG")]
     screenshot: Option<Utf8PathBuf>,
 
     /// Frames to render before capturing, so layout + the first derivations
     /// settle. Only meaningful together with `--screenshot`.
+    #[cfg(not(target_arch = "wasm32"))]
     #[arg(long, default_value_t = 12)]
     screenshot_frames: u32,
 
@@ -60,40 +70,52 @@ fn parse_theme(s: &str) -> Option<Theme> {
         .find(|t| t.label().eq_ignore_ascii_case(s))
 }
 
+/// Opens what `cli` names.
+fn open(cli: &Cli) -> Result<BuilderApp, String> {
+    let mut app = if let Some(dir) = &cli.project {
+        let mut state =
+            open_project(dir).map_err(|e| format!("failed to open project '{dir}': {e}"))?;
+        // Dev capture conveniences (no-ops in normal interactive use).
+        if let Some(tab) = cli.tab.as_deref().and_then(parse_tab) {
+            state.set_active_tab(tab);
+        }
+        if let Some(fid) = cli.select_faction.as_deref() {
+            state.select_faction(Some(FactionId::new(fid)));
+        }
+        BuilderApp::with_initial_state(state)
+    } else {
+        BuilderApp::new()
+    };
+    if let Some(theme) = cli.theme.as_deref().and_then(parse_theme) {
+        app.set_theme(theme);
+    }
+    Ok(app)
+}
+
+/// A page calls [`page::start`] instead.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
     // Install the crash-note panic hook before any other work: under release
     // `panic = "abort"` a panic is an otherwise-silent hard crash, so this drops
     // a breadcrumb to the OS temp dir first. See `gui-core/src/diagnostics.rs`.
     sectorforge_gui_core::diagnostics::install_panic_hook("builder");
     let cli = Cli::parse();
-    let mut app = if let Some(dir) = cli.project {
-        match open_project(&dir) {
-            Ok(mut state) => {
-                // Dev capture conveniences (no-ops in normal interactive use).
-                if let Some(tab) = cli.tab.as_deref().and_then(parse_tab) {
-                    state.set_active_tab(tab);
-                }
-                if let Some(fid) = cli.select_faction.as_deref() {
-                    state.select_faction(Some(FactionId::new(fid)));
-                }
-                BuilderApp::with_initial_state(state)
-            }
-            Err(e) => {
-                eprintln!("failed to open project '{dir}': {e}");
-                return ExitCode::from(2);
-            }
+    // The project of a capture stays out of the user's recent projects.
+    preferences::OFF.store(cli.screenshot.is_some(), Ordering::Relaxed);
+    let app = match open(&cli) {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
         }
-    } else {
-        BuilderApp::new()
     };
-
-    if let Some(theme) = cli.theme.as_deref().and_then(parse_theme) {
-        app.set_theme(theme);
-    }
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1400.0, 900.0])
-        .with_title("sectorforge - builder");
+        .with_title(TITLE);
     if let Some(icon) = sectorforge_gui_core::app_icon::load_app_icon() {
         viewport = viewport.with_icon(icon);
     }
@@ -140,6 +162,7 @@ fn main() -> ExitCode {
 /// egui 0.29 specifics: `ViewportCommand::Screenshot` is a *unit* variant (it
 /// gained a `UserData` argument only in 0.30), and the captured image arrives
 /// the following frame as `Event::Screenshot { image, .. }`.
+#[cfg(not(target_arch = "wasm32"))]
 struct ScreenshotApp {
     inner: BuilderApp,
     path: Utf8PathBuf,
@@ -148,8 +171,10 @@ struct ScreenshotApp {
     requested: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ScreenshotApp {
-    fn new(inner: BuilderApp, path: Utf8PathBuf, capture_at: u32) -> Self {
+    fn new(mut inner: BuilderApp, path: Utf8PathBuf, capture_at: u32) -> Self {
+        inner.confirm = |_| true; // nobody is there to answer
         Self {
             inner,
             path,
@@ -160,6 +185,7 @@ impl ScreenshotApp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl eframe::App for ScreenshotApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         eframe::App::update(&mut self.inner, ctx, frame);

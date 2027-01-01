@@ -4,7 +4,7 @@
 //!       systems, dominant faction).
 //! §SUB2 "Recluster" button. Adjusts
 //!       [`BuilderState::subsector_target_systems`] which feeds the live
-//!       [`MapViewCache`](crate::builder::state::MapViewCache) digest.
+//!       [`MapViewCache`](crate::builder::state::MapViewCache).
 //! §SUB3 Manual reassignment of systems between subsectors. Writes a
 //!       [`BuilderState::subsector_system_overrides`] entry per move; the
 //!       destination cell is flagged in
@@ -41,7 +41,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             "Groups of nearby systems on the map. Re-cluster them, move systems between groups, \
              and override each group's capital and colour.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.separator();
 
@@ -63,7 +63,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     egui::CentralPanel::default().show_inside(ui, |ui| show_inspector(ui, state, &subsectors));
 }
 
-// ── Public helper used by [`map.rs::refresh_map_cache`] ─────────────────────
+// ── Public helper used by [`super::map::refresh_map_cache`] ─────────────────
 
 /// Apply §SUB3 / §SUB4 overrides to the freshly clustered subsector list.
 /// `subs` is mutated in place: systems move between cells per
@@ -122,26 +122,9 @@ pub(crate) fn apply_subsector_overrides(subs: &mut [Subsector], state: &BuilderS
 // ── §SUB1 helpers ───────────────────────────────────────────────────────────
 
 fn current_subsectors(state: &mut BuilderState) -> Vec<Subsector> {
-    if let Some(cache) = state.map_view.cache.as_ref() {
-        return cache.subsectors.clone();
-    }
-    let mut subs = match catch_build_subsectors(
-        &state.sector,
-        SubsectorConfig {
-            target_systems_per_subsector: state.subsector_target_systems.max(1),
-        },
-    ) {
-        Ok(v) => {
-            state.feedback.last_subsector_error = None;
-            v
-        }
-        Err(e) => {
-            state.feedback.last_subsector_error = Some(e);
-            Vec::new()
-        }
-    };
-    apply_subsector_overrides(&mut subs, state);
-    subs
+    super::map::refresh_map_cache(state);
+    let cache = state.map_view.cache.as_ref();
+    cache.map(|c| c.subsectors.clone()).unwrap_or_default()
 }
 
 /// Robustness (#25): run [`build_subsectors`] but also catch an engine panic —
@@ -166,7 +149,7 @@ pub(crate) fn catch_build_subsectors(
         Ok(Ok(subs)) => Ok(subs),
         Ok(Err(e)) => Err(e.to_string()),
         Err(payload) => Err(format!(
-            "subsectors panicked: {}",
+            "they could not be made. The reason: {}",
             panic_msg(payload.as_ref())
         )),
     }
@@ -219,7 +202,12 @@ fn show_recluster_bar(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector])
         let mut value = state.subsector_target_systems.max(1);
         let old = value;
         let response = ui
-            .add(egui::DragValue::new(&mut value).range(1..=max).speed(0.25))
+            .add(
+                egui::DragValue::new(&mut value)
+                    .range(1..=max)
+                    .clamp_existing_to_range(false)
+                    .speed(0.25),
+            )
             .on_hover_text("Roughly how many systems each subsector should contain.");
         if response.changed() && value != old {
             state.subsector_target_systems = value;
@@ -228,7 +216,7 @@ fn show_recluster_bar(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector])
         if ui
             .button("↺  Recluster")
             .on_hover_text(
-                "Re-group the systems using the target above. The map regroups on its next refresh; manual moves and capital overrides are kept on top.",
+                "Group the systems again with this target. Your own moves and capitals stay on top.",
             )
             .clicked()
         {
@@ -262,13 +250,13 @@ fn show_recluster_bar(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector])
                 action: ConfirmAction::ClearSubsectorOverrides,
             });
         }
-        ui.label(RichText::new(format!("{} group(s)", subs.len())).color(Color32::DARK_GRAY));
+        ui.label(RichText::new(format!("{} group(s)", subs.len())).color(palette::chrome_text_dim()));
     });
     ui.label(
         RichText::new(
-            "Recluster re-groups the systems and refreshes the map. Your manual moves and capital overrides are reapplied on top, so they are never lost.",
+            "Recluster groups the systems again. Your own moves and capitals stay on top of the new groups. They last until the builder closes: Save does not store them.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
 }
 
@@ -311,15 +299,23 @@ fn show_cluster_list(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector]) 
                 if state.subsector_colour_overrides.contains_key(s.id.as_ref()) {
                     flags.push("custom colour");
                 }
+                let own = state.subsector_colour_overrides.get(s.id.as_ref());
+                let [r, g, b] = own
+                    .copied()
+                    .unwrap_or_else(|| default_subsector_colour(&state.sector, s));
                 // §BEAUTY: animated selectable plate. Two-line row — the summary
                 // line over a dim override-flags subline — so the closure opens a
                 // vertical. Flag text/colour are meaning-bearing and preserved.
                 let (resp, _) = card::selectable_plate(ui, ("sub_row", &s.id), selected, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(line));
+                        ui.style_mut().wrap_mode = None;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(Color32::from_rgb(r, g, b), "●");
+                            ui.label(RichText::new(line));
+                        });
                         if !flags.is_empty() {
                             ui.colored_label(
-                                Color32::DARK_GRAY,
+                                palette::chrome_text_dim(),
                                 RichText::new(format!("   {}", flags.join(" · "))).size(11.0),
                             )
                             .on_hover_text(
@@ -338,6 +334,7 @@ fn show_cluster_list(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector]) 
                     pick = Some(s.id.to_string());
                 }
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some(id) = pick {
         state.selection.subsector_id = Some(id);
@@ -362,7 +359,10 @@ fn show_inspector(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector]) {
 
     egui::ScrollArea::vertical()
         .auto_shrink([false; 2])
-        .show(ui, |ui| show_inspector_body(ui, state, target, subs));
+        .show(ui, |ui| {
+            show_inspector_body(ui, state, target, subs);
+            ui_kit::follow_focus(ui);
+        });
 }
 
 fn show_inspector_body(
@@ -375,7 +375,7 @@ fn show_inspector_body(
         ui.horizontal(|ui| {
             ui.label(RichText::new(&*target.label).strong().monospace());
             ui.label(target.name.as_ref());
-            ui.label(RichText::new(format!("id: {}", target.id)).color(Color32::DARK_GRAY))
+            ui.label(RichText::new(format!("id: {}", target.id)).color(palette::chrome_text_dim()))
                 .on_hover_text("Internal identifier for this subsector (schema: id).");
             if ui
                 .button("🗺  Show on map")
@@ -400,7 +400,7 @@ fn show_inspector_body(
                 .map(|f| format!("{} ({})", f.id, f.score))
                 .collect();
             ui.colored_label(
-                Color32::DARK_GRAY,
+                palette::chrome_text_dim(),
                 format!("Strongest factions here: {}", chips.join(", ")),
             )
             .on_hover_text("Factions with the most presence in this subsector, with their score.");
@@ -422,7 +422,7 @@ fn show_capital_override(ui: &mut Ui, state: &mut BuilderState, target: &Subsect
         .subsector_capital_overrides
         .get(sub_id.as_str())
         .cloned();
-    ui_kit::section(ui, "Capital (§SUB4)", |ui| {
+    ui_kit::section(ui, "Capital", |ui| {
         labeled(
             ui,
             "Capital system",
@@ -504,21 +504,22 @@ fn show_colour_override(ui: &mut Ui, state: &mut BuilderState, target: &Subsecto
         .get(sub_id.as_str())
         .copied()
         .unwrap_or(default_rgb);
-    ui_kit::section(ui, "Colour (§SUB5)", |ui| {
+    ui_kit::section(ui, "Colour", |ui| {
         labeled(
             ui,
-            "Region colour",
-            "Fill colour for this subsector on the map (schema: subsector_colour_overrides). The default comes from the controlling faction's colour.",
+            "Subsector colour",
+            "Colour of this subsector in the list on this tab. The map and the exports do not use it. The default is the colour of the controlling faction.",
             |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    let shown = rgb; // an open picker reports its own rounding as a change
                     let response = ui.color_edit_button_srgb(&mut rgb);
-                    if response.changed() {
+                    if response.changed() && rgb != shown {
                         state.subsector_colour_overrides.insert(sub_id.clone(), rgb);
                         state.subsector_manual.insert(sub_id.clone());
                         state.dirty = true;
                     }
                     ui.colored_label(
-                        Color32::DARK_GRAY,
+                        palette::chrome_text_dim(),
                         format!(
                             "default: #{:02X}{:02X}{:02X} (controlling faction)",
                             default_rgb[0], default_rgb[1], default_rgb[2]
@@ -555,7 +556,7 @@ fn show_manual_reassign(
     target: &Subsector,
     subs: &[Subsector],
 ) {
-    ui.label(RichText::new("Move systems (§SUB3)").strong())
+    ui.label(RichText::new("Move systems").strong())
         .on_hover_text("Reassign individual systems to another subsector. Manual moves survive reclustering (schema: subsector_system_overrides).");
     if subs.len() <= 1 {
         ui_kit::placeholder(
@@ -617,7 +618,7 @@ fn show_manual_reassign(
                             if has_ov {
                                 palette::warning()
                             } else {
-                                Color32::DARK_GRAY
+                                palette::chrome_text_dim()
                             },
                             if has_ov { "yes" } else { "" },
                         );
@@ -632,6 +633,7 @@ fn show_manual_reassign(
                         ui.end_row();
                     }
                 });
+            ui_kit::follow_focus(ui);
         });
     for (sid, target_id) in moves {
         state
@@ -780,6 +782,24 @@ mod tests {
     }
 
     #[test]
+    fn the_list_shows_the_colour_of_a_subsector() {
+        let mut state = blank(8, 8);
+        let at = HexCoord { q: 1, r: 1 };
+        state.sector.add_system(at, "Alpha").unwrap();
+        let id = current_subsectors(&mut state)[0].id.to_string();
+        state.subsector_colour_overrides.insert(id, [1, 2, 3]);
+        let picture = egui::Context::default().run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut state));
+        });
+        assert!(picture.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "●" => {
+                t.galley.job.sections[0].format.color == Color32::from_rgb(1, 2, 3)
+            }
+            _ => false,
+        }));
+    }
+
+    #[test]
     fn default_colour_falls_back_to_grey_when_no_controlling_faction() {
         let mut state = blank(8, 8);
         state
@@ -839,6 +859,8 @@ mod tests {
         super::clear_all_overrides(&mut state);
         assert_eq!(state.snapshots.len(), 1, "clear-all should snapshot first");
         assert_eq!(state.snapshots[0].name, "auto: clear subsector overrides");
+        assert!(state.revert_to_snapshot("auto: clear subsector overrides"));
+        assert!(state.subsector_manual.contains("subsector-x"));
     }
 
     // #25: the `catch_build_subsectors` wrapper. A well-formed sector returns

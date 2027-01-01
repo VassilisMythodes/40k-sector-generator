@@ -43,10 +43,12 @@ fn ring_buffer_shifts_snapshot_positions() {
     add_n_systems(&mut state, 2);
     state.snapshot("after-2");
     let snap_pos_before = state.snapshots[0].command_log_position;
-    assert_eq!(snap_pos_before, 2);
-    add_n_systems(&mut state, 6);
+    assert_eq!(snap_pos_before, Some(2));
+    add_n_systems(&mut state, 3);
     assert_eq!(state.command_log.len(), 4);
-    assert_eq!(state.snapshots[0].command_log_position, 0);
+    assert_eq!(state.snapshots[0].command_log_position, Some(1));
+    add_n_systems(&mut state, 3);
+    assert_eq!(state.snapshots[0].command_log_position, None);
 }
 
 #[test]
@@ -421,25 +423,16 @@ fn round_trip_add_system() {
 
 #[test]
 fn round_trip_remove_system() {
-    let mut s = seeded();
+    let s = seeded();
     let id = s.sector.systems[0].id.clone();
-    let count = s.sector.systems.len();
-    s.run(BuilderCommand::RemoveSystem {
-        id: id.clone(),
-        before: None,
-        removed_routes: Vec::new(),
-    })
-    .unwrap();
-    assert_eq!(s.sector.systems.len(), count - 1);
-    assert!(s.sector.systems.iter().all(|x| x.id != id));
-    s.undo().unwrap();
-    // Restored set contains the removed id again (order may differ — undo
-    // re-inserts at the tail, not the original index).
-    assert_eq!(s.sector.systems.len(), count);
-    assert!(s.sector.systems.iter().any(|x| x.id == id));
-    s.redo().unwrap();
-    assert_eq!(s.sector.systems.len(), count - 1);
-    assert!(s.sector.systems.iter().all(|x| x.id != id));
+    assert_round_trip(
+        s,
+        BuilderCommand::RemoveSystem {
+            id,
+            before: None,
+            removed_routes: Vec::new(),
+        },
+    );
 }
 
 #[test]
@@ -710,6 +703,40 @@ fn ld2_snapshot_revert_invalidates_all_derived() {
     );
 }
 
+/// A revert leaves the lookup index up to date and the overlays that `sector.json`
+/// stores to the next view or save, as undo and redo do.
+#[test]
+fn snapshot_revert_refreshes_index_and_marks_stored_overlays() {
+    let mut s = seeded();
+    s.recompute_economy();
+    s.recompute_relations();
+    s.recompute_chronicle();
+    s.snapshot("base");
+    let (first, second) = (
+        s.sector.systems[0].id.clone(),
+        s.sector.systems[1].id.clone(),
+    );
+    s.run(BuilderCommand::RemoveSystem {
+        id: first,
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(s.index.systems[&second], 0);
+
+    assert!(s.revert_to_snapshot("base"));
+
+    assert_eq!(s.index.systems[&second], 1);
+    let stored = [
+        DerivationKind::Economy,
+        DerivationKind::Relations,
+        DerivationKind::History,
+    ];
+    assert!(stored.iter().all(|kind| s.derivations.is_stale(*kind)));
+    s.refresh_for_save();
+    assert!(!stored.iter().any(|kind| s.derivations.is_stale(*kind)));
+}
+
 // ── §E-S3: edit_world / edit_system clone-mutate-dispatch helpers ─────────
 
 /// The helper clones the target, runs the closure, and commits one
@@ -729,7 +756,7 @@ fn edit_world_round_trip() {
     let wid = s.sector.systems[0].worlds.last().unwrap().id.clone();
     let log_before = s.command_log.len();
 
-    s.edit_world(wid.clone(), |w| w.tags = vec!["hive".into()])
+    s.edit_world(wid.clone(), |w| w.notes = vec!["hive".into()])
         .unwrap();
     assert_eq!(
         s.command_log.len(),
@@ -737,12 +764,12 @@ fn edit_world_round_trip() {
         "edit_world commits exactly one undoable command"
     );
     let (si, wi) = s.find_world_indices(&wid).unwrap();
-    assert_eq!(s.sector.systems[si].worlds[wi].tags.len(), 1);
+    assert_eq!(s.sector.systems[si].worlds[wi].notes.len(), 1);
 
     s.undo().unwrap();
     let (si, wi) = s.find_world_indices(&wid).unwrap();
     assert!(
-        s.sector.systems[si].worlds[wi].tags.is_empty(),
+        s.sector.systems[si].worlds[wi].notes.is_empty(),
         "undo restores the pre-edit world"
     );
 
@@ -791,6 +818,30 @@ fn edit_system_round_trip() {
             _
         ))
     ));
+}
+
+/// The cursor only went through a text field: nothing to undo, and what can be redone stays.
+#[test]
+fn an_edit_without_a_change_is_no_step() {
+    let mut s = seeded();
+    let system = s.sector.systems[0].id.clone();
+    let star = s.sector.systems[0].star.clone();
+    s.edit_system(system.clone(), |sys| sys.notes = vec!["seen".into()])
+        .unwrap();
+    s.undo().unwrap();
+    s.dirty = false;
+
+    s.edit_system(system.clone(), |sys| sys.notes = vec![])
+        .unwrap();
+    s.run(BuilderCommand::SetStar {
+        system,
+        before: None,
+        after: star,
+    })
+    .unwrap();
+    assert!(!s.dirty);
+    s.redo().unwrap();
+    assert_eq!(s.sector.systems[0].notes.len(), 1);
 }
 
 // ── §TF-T-13b: command bus + live-derivation deep coverage (gaps 194-213) ────
@@ -884,6 +935,7 @@ fn advance_conflict_ticks_command_apply_revert() {
         let before = serde_json::to_string(&s.sector).unwrap();
         s.run(BuilderCommand::AdvanceConflictTicks {
             ticks: 0,
+            relations: None,
             before_world: vec![],
             before_system: vec![],
             before_dominant: vec![],
@@ -909,6 +961,7 @@ fn advance_conflict_ticks_command_apply_revert() {
         let before = serde_json::to_string(&s.sector).unwrap();
         s.run(BuilderCommand::AdvanceConflictTicks {
             ticks: 3,
+            relations: None,
             before_world: vec![],
             before_system: vec![],
             before_dominant: vec![],
@@ -1087,45 +1140,71 @@ fn ensure_fresh_stale_but_matching_fingerprint_skips_recompute() {
     );
 }
 
-/// Gap 200 (H) — `recompute_economy` cascade. It always invalidates EconomyCfg
-/// (which stales Hooks). With `feed_stability=false` Personae stays fresh
-/// (Personae.deps() excludes EconomyCfg); with `feed_stability=true` it ALSO
-/// invalidates SystemsWorlds, which stales everything including Personae.
+/// Gap 200 (H) — `recompute_economy` cascade. It invalidates EconomyCfg, which
+/// stales Hooks but not Personae.
 #[test]
-fn recompute_economy_feed_stability_cascade() {
-    // ── feed_stability = false (default: no economy catalog) ──
-    {
-        let mut s = seeded();
-        s.recompute_hooks(); // prime so invalidate can flag them (cold kinds are skipped)
-        s.recompute_personae();
-        s.recompute_economy();
-        assert!(
-            s.derivations.is_stale(DerivationKind::Hooks),
-            "the EconomyCfg cascade always stales Hooks"
-        );
-        assert!(
-            !s.derivations.is_stale(DerivationKind::Personae),
-            "Personae does not depend on EconomyCfg, so feed_stability=false leaves it fresh"
-        );
-    }
+fn recompute_economy_stales_hooks_only() {
+    let mut s = seeded();
+    s.recompute_hooks(); // prime so invalidate can flag them (cold kinds are skipped)
+    s.recompute_personae();
+    s.recompute_economy();
+    assert!(s.derivations.is_stale(DerivationKind::Hooks));
+    assert!(!s.derivations.is_stale(DerivationKind::Personae));
+}
 
-    // ── feed_stability = true ──
-    {
-        let mut s = seeded();
-        s.recompute_hooks();
-        s.recompute_personae();
-        s.data_catalogs.economy = Some(sectorforge::economy::EconomyConfig {
-            enabled: true,
-            feed_stability: true,
-            ..Default::default()
-        });
-        s.recompute_economy();
-        assert!(s.derivations.is_stale(DerivationKind::Hooks));
-        assert!(
-            s.derivations.is_stale(DerivationKind::Personae),
-            "feed_stability=true invalidates SystemsWorlds, which stales Personae"
-        );
+/// The generator makes stranded worlds hungrier, once. Figures that are derived
+/// again, also by an undo, may not do it again.
+#[test]
+fn deriving_the_economy_changes_no_world() {
+    let mut s = crate::builder::smoke_test::generated();
+    assert!(s.data_catalogs.economy.as_ref().unwrap().feed_stability);
+    assert!(s.sector.economy.worlds.iter().any(|w| w.stranded));
+    let systems = |s: &BuilderState| serde_json::to_string(&s.sector.systems).unwrap();
+    let before = systems(&s);
+    s.recompute_economy();
+    s.run(BuilderCommand::RemoveSystem {
+        id: s.sector.systems.last().unwrap().id.clone(),
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    s.ensure_fresh(DerivationKind::Economy);
+    s.undo().unwrap();
+    assert!(systems(&s) == before);
+}
+
+#[test]
+fn undo_brings_back_what_the_figures_and_the_chronicle_said() {
+    let mut s = crate::builder::smoke_test::generated();
+    let rest = |s: &BuilderState| {
+        let s = &s.sector;
+        let rest = (&s.factions, &s.economy, &s.power_projection, &s.chronicle);
+        serde_json::to_string(&rest).unwrap()
+    };
+    let before = rest(&s);
+    let route = s.sector.routes[0].clone();
+    let sys = s.system_by_id(&route.from_system_id).unwrap().clone();
+    s.run(BuilderCommand::RemoveRoute {
+        id: route.id,
+        before: None,
+    })
+    .unwrap();
+    let world = &sys.worlds[0].id;
+    s.remove_world(world).unwrap();
+    let economy = serde_json::to_string(&s.sector.economy).unwrap();
+    assert!(!economy.contains(world.as_str()));
+    s.run(BuilderCommand::RemoveSystem {
+        id: sys.id,
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(s.command_cursor, 3);
+    assert!(rest(&s) != before);
+    while s.command_cursor > 0 {
+        s.undo().unwrap();
     }
+    assert!(rest(&s) == before);
 }
 
 /// Gap 201 (H) — undo AND redo re-invalidate exactly `cmd.dep_classes()`. An
@@ -1239,35 +1318,11 @@ fn add_route_derives_controls_from_endpoint_presence() {
     );
 }
 
-/// Gap 203 (M) — `SetWorldConflict` / `SetSystemConflict` / `SetWorldStability`
+/// Gap 203 (M) — `SetSystemConflict` / `SetWorldStability`
 /// round-trip (apply -> undo -> redo, byte-identical) plus the NotFound error
 /// arm for an unknown world id (apply uses `world_mut(..)?`).
 #[test]
 fn set_conflict_and_stability_round_trip_and_not_found() {
-    // SetWorldConflict round-trip.
-    {
-        let mut s = seeded();
-        let sys = s.sector.systems[0].id.clone();
-        s.run(BuilderCommand::AddWorld {
-            system: sys,
-            name: "w".into(),
-            result_id: None,
-        })
-        .unwrap();
-        let wid = s.sector.systems[0].worlds[0].id.clone();
-        assert_round_trip(
-            s,
-            BuilderCommand::SetWorldConflict {
-                world: wid,
-                before: None,
-                after: sectorforge::conflict::ConflictState {
-                    intensity: 55,
-                    ..Default::default()
-                },
-            },
-        );
-    }
-
     // SetSystemConflict round-trip (no world needed).
     {
         let s = seeded();
@@ -1313,10 +1368,10 @@ fn set_conflict_and_stability_round_trip_and_not_found() {
     {
         let mut s = seeded();
         let err = s
-            .run(BuilderCommand::SetWorldConflict {
+            .run(BuilderCommand::SetWorldStability {
                 world: WorldId::new("no-such-world"),
                 before: None,
-                after: sectorforge::conflict::ConflictState::default(),
+                after: Default::default(),
             })
             .unwrap_err();
         assert!(matches!(
@@ -1430,6 +1485,27 @@ fn recompute_economy_rollup_surplus_shortage() {
     assert_eq!(report.sector_balance.foodstuffs, -25.0);
 }
 
+/// ITERATIVE can re-roll the history alone. Otherwise the first edit brings back the one of the seed.
+#[test]
+fn a_rerolled_history_stays_after_an_edit() {
+    let mut s = crate::builder::smoke_test::generated();
+    let texts = |s: &BuilderState| -> Vec<String> {
+        let events = s.sector.chronicle.events.iter();
+        events.map(|e| e.narrative.clone()).collect()
+    };
+    let first = texts(&s);
+    let derive = sectorforge::history::derive_with_progress_reroll;
+    let cfg = s.data_catalogs.history.clone().unwrap_or_default();
+    s.sector.chronicle = derive(&s.sector, &cfg, ":r1", |_| {});
+    let rerolled = texts(&s);
+    assert_ne!(rerolled, first);
+    let system = s.sector.systems[0].id.clone();
+    s.edit_system(system, |x| x.tags.push("mine".into()))
+        .unwrap();
+    s.refresh_for_save();
+    assert_eq!(texts(&s), rerolled);
+}
+
 /// Gap 206 (M) — `recompute_chronicle_undoable` routes through the command bus
 /// as one `EditChronicle`, preserves manual events, and is undoable.
 #[test]
@@ -1455,7 +1531,7 @@ fn recompute_chronicle_undoable_is_one_command_and_preserves_manual() {
     let before = serde_json::to_string(&s.sector.chronicle).unwrap();
     let log_before = s.command_log.len();
 
-    s.recompute_chronicle_undoable().unwrap();
+    s.recompute_chronicle_undoable(false).unwrap();
 
     assert_eq!(
         s.command_log.len(),
@@ -1486,6 +1562,26 @@ fn recompute_chronicle_undoable_is_one_command_and_preserves_manual() {
             .any(|e| e.id == "manual-1" && e.manual),
         "redo re-applies, manual event present again"
     );
+}
+
+/// An edited event replaces the generated one with the same id.
+#[test]
+fn regenerating_keeps_one_event_per_id() {
+    let mut s = seeded();
+    s.recompute_chronicle();
+    let ids = |s: &BuilderState| -> Vec<_> {
+        let events = &s.sector.chronicle.events;
+        events.iter().map(|e| e.id.clone()).collect()
+    };
+    let before = ids(&s);
+    let edited = &mut s.sector.chronicle.events[0];
+    edited.manual = true;
+    edited.summary = "mine".into();
+
+    s.recompute_chronicle_undoable(false).unwrap();
+
+    assert_eq!(ids(&s), before);
+    assert_eq!(s.sector.chronicle.events[0].summary, "mine");
 }
 
 /// Gap 209 (M) — `revalidate_now` D10 skip reason. Without a worlds catalog the
@@ -1540,6 +1636,7 @@ fn export_block_reason_refuses_on_violation_and_strict_warning() {
             .export_block_reason()
             .expect("an out-of-bounds region hex must block export");
         assert!(reason.starts_with("Export refused — "));
+        assert!(!reason.contains("strict mode"), "{reason}");
         assert!(
             reason.contains("1 invariant violation(s)"),
             "exactly one REGION_HEX_OUT_OF_BOUNDS violation: {reason}"
@@ -1566,41 +1663,6 @@ fn export_block_reason_refuses_on_violation_and_strict_warning() {
         s.validation_strict = false;
         assert_eq!(s.export_block_reason(), None);
     }
-}
-
-/// Gap 211 (L) — `ReplaceSystem` onto an EMPTY hex leaves `before` None; revert
-/// removes the new system and resurrects nothing.
-#[test]
-fn replace_system_on_empty_hex_captures_no_prior() {
-    let mut s = BuilderState::new_blank("t", "T", "seed", 16, 16); // empty sector
-    let new_sys = sectorforge::sector_model::GeneratedSystem::new_at(
-        sectorforge::ids::system_id(99),
-        99,
-        HexCoord { q: 3, r: 3 },
-        "Dropped",
-    );
-    s.run(BuilderCommand::ReplaceSystem {
-        coord: HexCoord { q: 3, r: 3 },
-        new_system: Box::new(new_sys),
-        before: None,
-    })
-    .unwrap();
-    assert_eq!(s.sector.systems.len(), 1);
-
-    let BuilderCommand::ReplaceSystem { before, .. } = &s.command_log[s.command_cursor - 1] else {
-        panic!("last command should be ReplaceSystem");
-    };
-    assert!(
-        before.is_none(),
-        "dropping onto an empty hex captures no prior system"
-    );
-
-    s.undo().unwrap();
-    assert_eq!(
-        s.sector.systems.len(),
-        0,
-        "revert removes the new system and resurrects nothing"
-    );
 }
 
 /// Gap 212 (L) — `advance_conflict_ticks` zero-guard pushes no command and logs
@@ -1737,7 +1799,7 @@ fn recompute_methods_mark_fresh_and_arm_validation() {
 //   `sector_mut` write, which broke undo (§R4). The guard below asserts a
 //   command was recorded AND that undo round-trips the world.
 //
-//   §P5 — a wholesale sector swap (`apply_preview`, `apply_search_seed`) must
+//   §P5 — a wholesale sector swap (`apply_preview`, `pump_search_seed`) must
 //   reset the undo history: clear `command_log`, rewind `command_cursor` to 0,
 //   and drop every `snapshot`. Otherwise the stale commands would replay
 //   against an unrelated document (phantom no-op reverts).
@@ -1810,13 +1872,13 @@ fn regenerate_world_routes_through_command_bus() {
         log_len + 1,
         "regenerate_world must push exactly one command (EditWorld) onto the log"
     );
-    // (b) the recorded command is specifically EditWorld.
+    // (b) the recorded command is the one of `edit_world`.
     assert!(
         matches!(
             s.command_log.last().unwrap(),
-            BuilderCommand::EditWorld { .. }
+            BuilderCommand::EditSystem { .. } // what the system sums up follows
         ),
-        "the reroll routes through BuilderCommand::EditWorld"
+        "the reroll routes through the command bus"
     );
     // (c) the cursor advanced in lock-step.
     assert_eq!(s.command_cursor, cursor + 1);
@@ -1838,8 +1900,8 @@ fn regenerate_world_routes_through_command_bus() {
 }
 
 /// REVIEW §P5 — `apply_preview` (a wholesale sector swap) resets the undo
-/// history: command_log cleared, command_cursor rewound to 0, snapshots dropped.
-/// Removing any one of those three resets re-fails this test. No worlds catalog
+/// history: command_log cleared, command_cursor rewound to 0. A snapshot still
+/// leads back. No worlds catalog
 /// is needed — the swap consumes whatever GeneratedSector sits in the preview
 /// slot, so a tiny 1×1 empty sector (square: §geometry) is the cleanest source.
 #[test]
@@ -1847,16 +1909,11 @@ fn apply_preview_resets_undo_history() {
     let mut s = BuilderState::new_blank("t", "T", "seed", 8, 8);
     // Run >= 1 real bus command so the log is non-empty and the cursor > 0.
     add_n_systems(&mut s, 2);
-    // Capture a snapshot so `snapshots.clear()` is genuinely exercised (the bus
-    // does not auto-create snapshots; `snapshot()` is the explicit seam, used by
-    // the ring-buffer tests above). This is precondition setup, not a document
-    // mutation under test.
     s.snapshot("before-swap");
 
-    // All three preconditions hold before the swap — self-documenting.
+    // Both preconditions hold before the swap — self-documenting.
     assert!(!s.command_log.is_empty(), "precondition: log non-empty");
     assert!(s.command_cursor > 0, "precondition: cursor advanced");
-    assert!(!s.snapshots.is_empty(), "precondition: a snapshot exists");
 
     // Put a sector into the preview slot so apply_preview proceeds. `apply_preview`
     // does `self.sector = preview_sector.into()`, mirroring this empty-sector path.
@@ -1873,159 +1930,176 @@ fn apply_preview_resets_undo_history() {
         "apply_preview clears the command log"
     );
     assert_eq!(s.command_cursor, 0, "apply_preview rewinds the cursor to 0");
-    assert!(s.snapshots.is_empty(), "apply_preview drops all snapshots");
+    assert!(s.revert_to_snapshot("before-swap"));
+    assert_eq!(s.sector.systems.len(), 2);
 }
 
-/// REVIEW §P5 — `apply_search_seed` shares the same history-reset block as
-/// `apply_preview` (clear log / rewind cursor / drop snapshots), executed
+/// REVIEW §P5 — `pump_search_seed` resets the history as `apply_preview` does
+/// (clear log / rewind cursor), executed
 /// *before* the `if commit` branch. It needs a loaded worlds catalog because it
-/// runs a full synchronous `generate_sector`; the single-row catalog above
-/// provides a non-empty pool. `commit = false` is the non-destructive "view on
+/// runs a full `generate_sector`; the single-row catalog above
+/// provides a non-empty pool. `commit = false` is the "view on
 /// map" action — it avoids the auto-save trigger while still performing the swap
 /// and the reset.
 #[test]
-fn apply_search_seed_resets_undo_history() {
+fn applying_a_found_seed_resets_undo_history() {
     let mut s = BuilderState::new_blank("t", "T", "seed", 16, 16);
     s.data_catalogs.worlds = Some(single_row_worlds_catalog());
-    // Run >= 1 real bus command and capture a snapshot so all three resets are
-    // exercised.
+    // Run >= 1 real bus command so that both resets are exercised.
     add_n_systems(&mut s, 2);
     s.snapshot("before-search-swap");
 
     assert!(!s.command_log.is_empty(), "precondition: log non-empty");
     assert!(s.command_cursor > 0, "precondition: cursor advanced");
-    assert!(!s.snapshots.is_empty(), "precondition: a snapshot exists");
 
-    // commit = false: swap the searched-seed sector in (so it renders) without
-    // marking the project dirty / triggering auto-save.
-    s.apply_search_seed("review-p5-seed", false).unwrap();
+    // As after a save.
+    s.dirty = false;
+    let seed = "review-p5-seed";
+    s.start_search_seed(&egui::Context::default(), seed, false)
+        .unwrap();
+    while s.pump_search_seed(seed, false).transpose() == Ok(None) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(s.config.generation.seed, seed);
 
     assert!(
         s.command_log.is_empty(),
-        "apply_search_seed clears the command log"
+        "a found seed clears the command log"
     );
-    assert_eq!(
-        s.command_cursor, 0,
-        "apply_search_seed rewinds the cursor to 0"
-    );
-    assert!(
-        s.snapshots.is_empty(),
-        "apply_search_seed drops all snapshots"
-    );
+    assert_eq!(s.command_cursor, 0, "a found seed rewinds the cursor to 0");
+    assert!(s.has_unsaved_changes(), "the files hold another sector");
+    assert!(s.revert_to_snapshot("before-search-swap"));
+    assert_eq!(s.sector.systems.len(), 2);
+    assert_eq!(s.config.generation.seed, "seed");
 }
 
-// ── #35: apply ∘ revert == identity for EVERY BuilderCommand variant ──────────
+// ── #35: undo, redo and snapshots lead back to exactly the same document ─────
 //
-// Parametric coverage layered on top of the bespoke per-command round-trip
-// tests above. The single source of truth for "one of every variant" is
-// `command::tests::all_variants()` (also reused by
-// `dep_classes_cover_all_variants`), so a new variant is automatically picked up
-// here the moment it is added there.
-//
-// For each variant: deep-clone the prepared fixture sector, `apply` the command
-// to the clone, then `revert` it, and assert the resulting sector matches the
-// pre-apply clone. This exercises each command's own mutation contract directly
-// (`BuilderCommand::apply`/`revert`) — the same surface the round-trip tests
-// above drive, just exhaustively. (`#[cfg(test)]` may build the fixture sector
-// off the bus, which is exactly what `all_variants()` does.)
-//
-// Two facts shape the comparison:
-//   * GeneratedSector has no PartialEq (leaf f32), so equality is over JSON.
-//   * Several reverts re-insert a removed/replaced entity at the *tail* of its
-//     vector rather than its original index (documented in command.rs — vec
-//     order is not load-bearing for output: "a re-add lands at the end of the
-//     vector — region order isn't load-bearing"). Equality is therefore
-//     compared with id-bearing arrays recursively sorted by id, i.e. "same
-//     entities, same field values, order-insensitive".
-//
-// `EditCatalog::{apply,revert}` are documented no-ops on the sector (the catalog
-// slice it carries lives outside `GeneratedSector` and is swapped in
-// `BuilderState::{run,undo}`), so identity on the sector holds trivially and
-// correctly for it; its catalog-slice round-trip is covered by the command-bus
-// tests above (e.g. the `EditCatalog` handling in `run`/`undo`/`redo`).
-#[cfg(test)]
-mod apply_revert_identity {
-    use crate::builder::command::tests::all_variants;
-    use sectorforge::sector_model::GeneratedSector;
+// `command::tests::every_variant()` is the list of commands, so a new variant is
+// picked up here the moment it is added there. Compared as text, because the order
+// of every list has to be the one from before too.
 
-    /// Recursively sort every JSON array whose elements are all objects with a
-    /// string `"id"` field, keyed by that id. Canonicalises the order-insensitive
-    /// document collections (systems / routes / factions / regions / worlds) so
-    /// a tail-reinserting revert compares equal to the original.
-    fn canonicalize(v: &mut serde_json::Value) {
-        match v {
-            serde_json::Value::Array(items) => {
-                for item in items.iter_mut() {
-                    canonicalize(item);
-                }
-                let all_have_id = !items.is_empty()
-                    && items
-                        .iter()
-                        .all(|i| i.get("id").and_then(|x| x.as_str()).is_some());
-                if all_have_id {
-                    items.sort_by(|a, b| {
-                        let ak = a.get("id").and_then(|x| x.as_str()).unwrap_or("");
-                        let bk = b.get("id").and_then(|x| x.as_str()).unwrap_or("");
-                        ak.cmp(bk)
-                    });
-                }
-            }
-            serde_json::Value::Object(map) => {
-                for (_k, val) in map.iter_mut() {
-                    canonicalize(val);
-                }
-            }
-            _ => {}
+fn document(s: &BuilderState) -> String {
+    serde_json::to_string(&(&s.sector, s.snapshot_catalogs())).unwrap()
+}
+
+/// Names the first difference, because the texts are megabytes long.
+fn assert_same(s: &BuilderState, then: &str, what: &str) {
+    let now = document(s);
+    let pairs = now.bytes().zip(then.bytes());
+    let at = pairs.take_while(|(a, b)| a == b).count();
+    let around = |s: &str| {
+        let part = at.saturating_sub(150)..(at + 50).min(s.len());
+        String::from_utf8_lossy(&s.as_bytes()[part]).into_owned()
+    };
+    let (now, then) = (now == then, [around(&now), around(then)]);
+    assert!(now, "{what}: {then:#?}");
+}
+
+#[test]
+fn every_step_leads_back_to_exactly_the_same_document() {
+    let mut s = crate::builder::smoke_test::generated();
+    let mut steps = vec![("the start".to_string(), document(&s))];
+    for cmd in crate::builder::command::tests::every_variant(&s) {
+        let name = format!("{cmd:?}");
+        let name = name.split([' ', '(']).next().unwrap().to_string();
+        s.drag_step = Some(usize::MAX); // a mouse button goes down
+        if cmd.replaces(&cmd) {
+            s.run(cmd.clone()).unwrap();
         }
+        s.run(cmd).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(s.command_log.len(), steps.len(), "{name}");
+        let text = document(&s);
+        assert!(text != steps.last().unwrap().1, "{name} changes nothing");
+        steps.push((name, text));
     }
-
-    /// Canonical (id-sorted) JSON snapshot of a sector.
-    fn canonical_sector(sector: &GeneratedSector) -> serde_json::Value {
-        let mut v = serde_json::to_value(sector).expect("serialize sector");
-        canonicalize(&mut v);
-        v
+    for (name, text) in steps.iter().rev().skip(1) {
+        s.undo().unwrap();
+        assert_same(&s, text, &format!("back to {name}"));
     }
-
-    #[test]
-    fn every_variant_round_trips_to_identity() {
-        let (fixture, variants) = all_variants();
-        // Sanity tripwire: the reused list is the full command surface (mirrors
-        // the length assertion in `dep_classes_cover_all_variants`). If this
-        // drifts, the brief's "EVERY variant" guarantee has silently shrunk.
-        assert_eq!(
-            variants.len(),
-            38,
-            "all_variants() must cover every BuilderCommand variant"
-        );
-
-        for mut cmd in variants {
-            let label = format!("{cmd:?}");
-            let label = label
-                .split_whitespace()
-                .next()
-                .unwrap_or(&label)
-                .to_string();
-
-            // Fresh deep clone of the prepared document state per variant.
-            let mut sector = fixture.clone();
-            let before = canonical_sector(&sector);
-
-            cmd.apply(&mut sector)
-                .unwrap_or_else(|e| panic!("{label}: apply failed: {e:?}"));
-            cmd.revert(&mut sector)
-                .unwrap_or_else(|e| panic!("{label}: revert failed: {e:?}"));
-
-            let after = canonical_sector(&sector);
-            assert_eq!(
-                before, after,
-                "{label}: apply ∘ revert must restore the sector exactly \
-                 (compared as id-canonicalised JSON)"
-            );
-        }
+    for (name, text) in &steps[1..] {
+        s.redo().unwrap();
+        assert_same(&s, text, &format!("forward to {name}"));
     }
 }
 
-/// Audit findings #30 / #22 / #46: auto-save debounce + close-flush, undo/redo
+#[test]
+fn a_drag_on_a_world_is_one_step() {
+    let mut s = crate::builder::smoke_test::generated();
+    let world = s.sector.systems[0].worlds[0].id.clone();
+    let before = document(&s);
+    s.drag_step = Some(usize::MAX);
+    // Its system takes over the first change, but not the second.
+    s.edit_world(world.clone(), |w| w.conflict.intensity = 99)
+        .unwrap();
+    s.edit_world(world.clone(), |w| w.orbit += 1).unwrap();
+    s.undo().unwrap();
+    assert_same(&s, &before, "undo of the drag");
+
+    // Back to where it began is no step, and neither does the next change belong to the one before.
+    s.edit_world(world.clone(), |w| w.orbit += 1).unwrap();
+    s.drag_step = Some(usize::MAX);
+    s.edit_world(world.clone(), |w| w.orbit += 2).unwrap();
+    s.recompute_hooks();
+    s.edit_world(world.clone(), |w| w.orbit -= 2).unwrap();
+    assert_eq!(s.command_log.len(), 1);
+    assert!(s.derivations.is_stale(DerivationKind::Hooks));
+    s.edit_world(world, |w| w.orbit += 3).unwrap();
+    assert_eq!(s.command_log.len(), 2);
+}
+
+#[test]
+fn snapshots_with_the_same_name_are_told_apart() {
+    let mut s = BuilderState::new_blank("t", "T", "seed", 8, 8);
+    for name in ["here", "here-2", "here-3"] {
+        add_n_systems(&mut s, 1);
+        assert_eq!(s.snapshot("here"), name);
+    }
+    for (systems, name) in [(2, "here-2"), (1, "here"), (3, "here-3")] {
+        assert!(s.revert_to_snapshot(name));
+        assert_eq!(s.sector.systems.len(), systems);
+    }
+}
+
+/// Also when the user went back and then another way: the undo list is not the one
+/// of the snapshot then.
+#[test]
+fn a_revert_gives_the_document_of_the_snapshot() {
+    let mut s = crate::builder::smoke_test::generated();
+    let rename = |s: &BuilderState, i: usize| BuilderCommand::RenameSystem {
+        id: s.sector.systems[i].id.clone(),
+        from: s.sector.systems[i].name.to_string(),
+        to: "new".into(),
+    };
+    for i in 0..3 {
+        s.run(rename(&s, i)).unwrap();
+    }
+    s.snapshot("here");
+    let here = document(&s);
+    s.undo().unwrap();
+    let earlier = document(&s);
+    s.redo().unwrap();
+
+    // The steps before the snapshot can still be taken back after a revert.
+    s.run(rename(&s, 3)).unwrap();
+    assert!(s.revert_to_snapshot("here"));
+    assert_same(&s, &here, "revert");
+    s.redo().unwrap();
+    assert_same(&s, &here, "redo after the revert");
+    s.undo().unwrap();
+    assert_same(&s, &earlier, "undo after the revert");
+
+    s.run(rename(&s, 4)).unwrap();
+    s.edit_catalogs(|c| c.catalogs.economy = None).unwrap();
+    assert!(s.revert_to_snapshot("here"));
+    for _ in 0..2 {
+        assert_same(&s, &here, "revert from another way");
+        s.undo().unwrap();
+        s.redo().unwrap();
+    }
+}
+
+/// Audit findings #30 / #22 / #46: auto-save debounce + close-flush, a save
 /// re-establishing persisted-derived state, and the gated structural index
 /// rebuild. These exercise the off-bus derived/persistence seam — all document
 /// mutations still flow through the bus; the tests bypass it only to install
@@ -2138,48 +2212,8 @@ mod off_bus_seam {
         assert_eq!(s.tick_auto_save(), None);
     }
 
-    /// #22 — after an undo that stales the in-sector `economy` derivation, the
-    /// undo path re-establishes it so `sector.economy` describes the REVERTED
-    /// graph (status Fresh), never the pre-undo one. Economy is primed first so
-    /// the §39 ledger actually tracks it (cold kinds are intentionally skipped).
-    #[test]
-    fn undo_reestablishes_persisted_economy() {
-        let mut s = seeded();
-        s.recompute_economy(); // prime: Economy now fresh + fingerprinted
-        assert_eq!(
-            s.derivation_status(DerivationKind::Economy),
-            DerivationStatus::Fresh
-        );
-
-        // A systems/worlds structural edit stales Economy (SystemsWorlds → all).
-        s.run(BuilderCommand::AddSystem {
-            coord: HexCoord { q: 2, r: 0 },
-            name: "gamma".into(),
-            result_id: None,
-        })
-        .unwrap();
-
-        // Undo it. The fix recomputes Economy against the reverted (2-system)
-        // graph BEFORE returning, so the status is Fresh, not Stale.
-        s.undo().unwrap();
-        assert_eq!(
-            s.derivation_status(DerivationKind::Economy),
-            DerivationStatus::Fresh,
-            "#22: undo must re-establish the in-sector economy so the persisted \
-             pair is self-consistent with the reverted graph"
-        );
-
-        // The installed report describes the reverted (2-system) graph, not the
-        // pre-undo 3-system one.
-        assert_eq!(
-            s.sector.economy.systems.len(),
-            2,
-            "the re-established economy matches the reverted graph's system count"
-        );
-    }
-
-    /// #22 + #30 together — with auto-save on, an undo flushes a sector whose
-    /// economy matches its graph. We force a flush and re-derive economy from the
+    /// #22 + #30 together — with auto-save on, a flush after an undo writes a sector
+    /// whose economy matches its graph. We force it and re-derive economy from the
     /// persisted sector to confirm the serialized artifact is self-consistent.
     #[test]
     fn undo_then_flush_persists_consistent_economy() {
@@ -2213,11 +2247,11 @@ mod off_bus_seam {
         );
     }
 
-    /// D2 follow-up — `save_project_as` refreshes the in-sector relations and
-    /// chronicle before writing, so `sector.json` never carries what an
-    /// un-viewed edit left stale; a stale economy is left alone (no §E4 nudge).
+    /// D2 follow-up — `save_project_as` refreshes the in-sector economy,
+    /// relations and chronicle before writing, so `sector.json` never carries
+    /// what an un-viewed edit left stale.
     #[test]
-    fn save_project_as_writes_fresh_relations_and_chronicle() {
+    fn save_project_as_writes_fresh_derived_state() {
         let dir = tempfile::TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
         let mut s = seeded();
@@ -2239,10 +2273,7 @@ mod off_bus_seam {
         .unwrap();
 
         crate::builder::project_io::save_project_as(&mut s, &root).unwrap();
-        assert!(
-            s.derivations.is_stale(DerivationKind::Economy),
-            "save never recomputes economy"
-        );
+        assert!(!s.derivations.is_stale(DerivationKind::Economy));
 
         let saved = read_saved(&root.join("out/sector.json"));
         assert_eq!(
@@ -2435,12 +2466,21 @@ mod iterative_gen_session {
     // so the user can fix the problem and retry (no half-applied session
     // boundary).
 
+    /// Commits as the panel does and waits for the generated sector.
+    fn commit(state: &mut BuilderState) -> Result<(), String> {
+        state.commit_new_project(&egui::Context::default())?;
+        while !state.pump_prefix() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        state.feedback.last_command_error.take().map_or(Ok(()), Err)
+    }
+
     #[test]
     fn commit_without_session_is_an_error() {
         // No active wizard ⇒ nothing to commit; reported as an error, no panic.
         let mut state = BuilderState::new_blank("t", "T", "seed", 8, 8);
         assert!(state.iterative_gen.is_none());
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(
             err.contains("No iterative session"),
             "unexpected message: {err}"
@@ -2454,7 +2494,7 @@ mod iterative_gen_session {
         let mut state = BuilderState::new_blank("t", "T", "seed", 8, 8);
         state.iterative_gen = Some(new_session(8));
         assert!(state.iterative_gen.as_ref().unwrap().dest.is_none());
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("destination"), "unexpected message: {err}");
         assert!(
             state.iterative_gen.is_some(),
@@ -2475,7 +2515,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("worlds catalog"), "unexpected message: {err}");
         assert!(state.iterative_gen.is_some(), "session survives the error");
         assert_eq!(
@@ -2488,6 +2528,49 @@ mod iterative_gen_session {
             !dest.as_std_path().exists(),
             "no project tree on a failed commit"
         );
+    }
+
+    #[test]
+    fn the_commit_popup_finishes_on_every_tab() {
+        let example =
+            camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/m42_project");
+        let mut state = crate::builder::open_project(&example).unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+        std::fs::write(root.join("file"), "").unwrap();
+        state.iterative_gen = Some(new_session(8));
+        let ctx = egui::Context::default();
+        let commit_to = |state: &mut BuilderState, dest: &str| {
+            state.iterative_gen.as_mut().unwrap().dest = Some(root.join(dest));
+            state.commit_new_project(&ctx).unwrap();
+            assert!(state.feedback.modal.is_some());
+            state.active_tab = BuilderTab::Map;
+            while state.feedback.modal.is_some() {
+                std::thread::sleep(Duration::from_millis(5));
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        crate::builder::panels::iterative_gen::show_committing(ui, state);
+                    });
+                });
+            }
+        };
+
+        // Nothing can be written below a file: the wizard stays and asks for another folder.
+        commit_to(&mut state, "file/project");
+        assert!(state.feedback.last_command_error.is_some());
+        assert_eq!(state.iterative_gen.as_ref().unwrap().dest, None);
+
+        commit_to(&mut state, "project");
+        assert_eq!(state.project_path, Some(root.join("project")));
+
+        // What it has written is no change from outside.
+        let id = state.sector.systems[0].id.clone();
+        state.edit_system(id, |s| s.name = "Mine".into()).unwrap();
+        std::thread::sleep(Duration::from_millis(1100)); // one look a second
+        crate::builder::project_io::drain_watcher_events(&mut state);
+        assert!(state.feedback.modal.is_none());
+        state.undo().unwrap();
+        assert_ne!(&*state.sector.systems[0].name, "Mine");
     }
 
     #[test]
@@ -2535,9 +2618,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        state
-            .commit_new_project()
-            .expect("commit must succeed once the wizard is seeded from _base");
+        commit(&mut state).expect("commit must succeed once the wizard is seeded from _base");
 
         // The commit is a session boundary: the wizard is cleared and the freshly
         // written project is reopened in place.
@@ -2675,11 +2756,11 @@ mod iterative_gen_session {
     // ── Phase S pre-flight generation guards (size cap + density cost) ────────
     //
     // `precheck_generatable` must reject a session config that is oversized,
-    // structurally invalid, or so dense that a synchronous (uncancellable) commit
-    // would hang / OOM on the routes stage's O(n²) allocation — BEFORE any
-    // generation runs — while never false-rejecting a legitimate config. The
-    // wizard's Size field additionally clamps to `MAX_CUSTOM_DIM` via
-    // `set_grid_dim`. These tests pin both layers and a spread of unusual inputs.
+    // structurally invalid, or so dense that a run would hang / OOM on the routes
+    // stage's O(n²) allocation — BEFORE any generation runs — while never
+    // false-rejecting a legitimate config. The wizard's Size field additionally
+    // clamps to `MAX_CUSTOM_DIM` via `set_grid_dim`. These tests pin both layers
+    // and a spread of unusual inputs.
 
     /// Build a wizard config with explicit size/density knobs for the guard tests
     /// (starts from a valid rolled baseline, then overrides the fields under test).
@@ -2837,7 +2918,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("exceeds the maximum"), "unexpected: {err}");
         assert!(
             state.iterative_gen.is_some(),
@@ -2853,8 +2934,7 @@ mod iterative_gen_session {
     fn commit_rejects_runaway_density_without_hanging() {
         // THE reported pathological case: 80×80 at ~1.0 density (every hex a
         // system). The guard rejects it instantly — the test returning at all is
-        // the proof that the O(n²) routes allocation / uncancellable hang was
-        // never reached.
+        // the proof that the O(n²) routes allocation was never reached.
         let dir = tempfile::TempDir::new().unwrap();
         let dest = camino::Utf8PathBuf::from_path_buf(dir.path().join("too-dense")).unwrap();
         let mut state = BuilderState::new_blank("t", "T", "seed", 8, 8);
@@ -2865,7 +2945,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("too dense"), "unexpected: {err}");
         assert!(state.iterative_gen.is_some(), "session survives");
         assert!(!dest.as_std_path().exists(), "nothing written");
@@ -2882,7 +2962,7 @@ mod iterative_gen_session {
         session.dest = Some(dest.clone());
         state.iterative_gen = Some(session);
 
-        let err = state.commit_new_project().unwrap_err();
+        let err = commit(&mut state).unwrap_err();
         assert!(err.contains("inverted"), "unexpected: {err}");
         assert!(!dest.as_std_path().exists());
     }
@@ -2935,4 +3015,742 @@ mod iterative_gen_session {
             .expect("a feedback reason is surfaced");
         assert!(err.contains("exceeds the maximum"), "unexpected: {err}");
     }
+}
+
+/// Compares what each overlay derives before and after a command with what the command marks.
+#[test]
+fn a_command_marks_every_overlay_that_it_changes() {
+    use sectorforge::ids::RouteId;
+    use sectorforge::regions::RegionConditionKind;
+    use sectorforge::sector_model::{GeneratedSector, RouteStability, RouteType};
+    let s = crate::builder::smoke_test::generated();
+    let cats = &s.data_catalogs;
+    let derive = |sector: &GeneratedSector| {
+        fn text<T: serde::Serialize>(report: T) -> String {
+            serde_json::to_string(&report).unwrap()
+        }
+        use DerivationKind as K;
+        let mut sector = sector.clone();
+        let mut economy = cats.economy.clone().unwrap();
+        economy.enabled = true;
+        sector.economy = sectorforge::economy::derive_with(&sector, &economy).into();
+        let relations = cats.relations.as_ref().unwrap();
+        sector.relations = sectorforge::relations::derive_with(&sector, relations).into();
+        let history = cats.history.as_ref().unwrap();
+        sector.chronicle = sectorforge::derive_history_with(&sector, history);
+        let missions = cats.missions.as_ref().unwrap();
+        let score = Default::default();
+        let everything = Default::default();
+        [
+            (K::Economy, text(&sector.economy)),
+            (K::Relations, text(&sector.relations)),
+            (K::History, text(&sector.chronicle)),
+            (
+                K::Analytics,
+                text(sectorforge::analyze_sector_with(&sector, &s.config.analyze)),
+            ),
+            (
+                K::Hooks,
+                text(sectorforge::derive_hooks_with(
+                    &sector,
+                    cats.hooks.as_ref().unwrap(),
+                )),
+            ),
+            (
+                K::Missions,
+                text(sectorforge::derive_missions_with(&sector, missions)),
+            ),
+            (
+                K::Briefing,
+                text(sectorforge::apply_briefing(&sector, &everything)),
+            ),
+            (
+                K::Interestingness,
+                text(sectorforge::derive_interestingness_with(&sector, &score)),
+            ),
+            (
+                K::Personae,
+                text(sectorforge::derive_personae_with(
+                    &sector,
+                    cats.personae.as_ref().unwrap(),
+                )),
+            ),
+            (
+                K::Sites,
+                text(sectorforge::derive_sites_with(
+                    &sector,
+                    cats.sites.as_ref().unwrap(),
+                )),
+            ),
+            (
+                K::Prose,
+                text(sectorforge::derive_prose_with(
+                    &sector,
+                    cats.prose.as_ref().unwrap(),
+                )),
+            ),
+        ]
+    };
+    let before = derive(&s.sector);
+    let removals = s.sector.routes.iter().map(|r| r.id.clone());
+    let remove = |id: RouteId| BuilderCommand::RemoveRoute { id, before: None };
+    let mut commands: Vec<BuilderCommand> = removals.take(12).map(remove).collect();
+    let route = &s.sector.routes[0];
+    let (region, power) = (&s.sector.regions[0], s.sector.factions[1].power);
+    commands.extend([
+        BuilderCommand::SetRouteType {
+            id: route.id.clone(),
+            before: route.route_type,
+            after: RouteType::SmugglingLane,
+        },
+        BuilderCommand::SetRouteStability {
+            id: route.id.clone(),
+            before: route.stability,
+            after: RouteStability::Perilous,
+        },
+        BuilderCommand::RemoveRegion {
+            id: region.id.to_string(),
+            before: None,
+        },
+        BuilderCommand::SetRegionKind {
+            region: region.id.to_string(),
+            before: region.kind,
+            after: RegionConditionKind::Blackout,
+        },
+        BuilderCommand::ApplyFactionPower {
+            before: Vec::new(),
+            after: [(s.sector.factions[0].id.clone(), power)].into(),
+        },
+    ]);
+    for mut command in commands {
+        let mut sector = (*s.sector).clone();
+        command.apply(&mut sector).unwrap();
+        let marked: Vec<_> = command
+            .dep_classes()
+            .iter()
+            .flat_map(|c| c.dependents())
+            .collect();
+        for ((kind, old), (_, new)) in before.iter().zip(derive(&sector)) {
+            assert!(
+                *old == new || marked.contains(&kind),
+                "{kind:?} after {command:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stored_overlays_of_a_project_follow_the_edits_and_keep_what_the_user_did() {
+    use crate::builder::{open_project, save_project, save_project_as};
+    let dir = tempfile::tempdir().unwrap();
+    let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+    let mut s = crate::builder::smoke_test::generated();
+    let (gone, stays) = (s.sector.systems[0].clone(), s.sector.systems[1].clone());
+    let world = stays.worlds[0].id.clone();
+    let events = s.sector.chronicle.events.iter();
+    let named = |e: &sectorforge::history::HistoryEvent| {
+        serde_json::to_string(&e.anchor)
+            .unwrap()
+            .contains(world.as_str())
+    };
+    let index = events.clone().position(named).unwrap();
+    let unwanted = s.sector.chronicle.events[index].clone();
+    let there = |s: &BuilderState| {
+        let mut events = s.sector.chronicle.events.iter();
+        events.any(|e| e.id == unwanted.id)
+    };
+    let rename = |s: &mut BuilderState, to: &str| {
+        let (id, from) = (stays.id.clone(), String::new());
+        let to = to.into();
+        s.run(BuilderCommand::RenameSystem { id, from, to })
+            .unwrap();
+    };
+    s.run(BuilderCommand::EditEvent {
+        index,
+        before: Some(Box::new(unwanted.clone())),
+        after: None,
+    })
+    .unwrap();
+    let mine = sectorforge::economy::ResourceVector {
+        ore: 77.0,
+        ..Default::default()
+    };
+    s.world_economy_overrides.insert(world.clone(), mine);
+    s.recompute_economy();
+    rename(&mut s, "Once");
+    save_project_as(&mut s, root).unwrap();
+    assert!(!there(&s), "after a save");
+
+    let mut s = open_project(root).unwrap();
+    assert!(!s.derivations.is_stale(DerivationKind::Economy));
+    rename(&mut s, "Twice");
+    s.run(BuilderCommand::RemoveSystem {
+        id: gone.id.clone(),
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    // ECONOMY says so, and waits for its button.
+    assert!(s.derivations.is_stale(DerivationKind::Economy));
+    save_project(&mut s).unwrap();
+    let mut s = open_project(root).unwrap();
+    assert!(!there(&s), "after a save of the opened project");
+    let chronicle = serde_json::to_string(&s.sector.chronicle).unwrap();
+    assert!(!chronicle.contains(gone.id.as_str()));
+    let relations = s.data_catalogs.relations.as_ref().unwrap();
+    let threshold = s.config.generation.relations.min_world_presence;
+    let now = sectorforge::relations::derive_with_threshold(&s.sector, relations, threshold);
+    let text = |m: &sectorforge::relations::RelationsMatrix| serde_json::to_string(m).unwrap();
+    assert_eq!(text(&s.sector.relations), text(&now));
+    let figures = s.sector.economy.worlds.iter().find(|w| w.world_id == world);
+    assert_eq!(figures.unwrap().vector.ore, 77.0);
+
+    s.recompute_chronicle_undoable(true).unwrap();
+    assert!(there(&s), "the button brings it back");
+    s.undo().unwrap();
+    assert!(!there(&s), "undone");
+}
+
+#[test]
+fn what_a_sector_has_brought_along_follows_the_edits() {
+    use sectorforge::sector_model::GeneratedSector;
+    let first = crate::builder::smoke_test::generated();
+    let sector = GeneratedSector::clone(&first.sector);
+    let (gone, events) = (sector.systems[0].id.clone(), sector.chronicle.events.len());
+    let remove = |s: &mut BuilderState| {
+        s.run(BuilderCommand::RemoveSystem {
+            id: gone.clone(),
+            before: None,
+            removed_routes: Vec::new(),
+        })
+        .unwrap();
+        assert!(s.derivations.is_stale(DerivationKind::Economy));
+        s.refresh_for_save();
+        let chronicle = serde_json::to_string(&s.sector.chronicle).unwrap();
+        assert!(!chronicle.contains(gone.as_str()));
+    };
+
+    // From the generator, into a project that had nothing.
+    let mut s = BuilderState::new_blank("t", "T", "seed", 12, 12);
+    s.data_catalogs = first.data_catalogs.clone();
+    s.generation.preview.sector = Some(sector.clone());
+    assert!(s.apply_preview());
+    assert_eq!(s.derivations.stale_count(), 0);
+    remove(&mut s);
+    // A pinned system is not of that sector.
+    s.pinned_systems.insert(s.sector.systems[0].id.clone());
+    s.generation.preview.sector = Some(sector.clone());
+    assert!(s.apply_preview());
+    assert!(s.derivations.is_stale(DerivationKind::History));
+
+    // From a file of a version that gave the events other ids.
+    let mut s = first;
+    for event in &mut s.sector.chronicle.events {
+        event.id.insert(0, 'x');
+    }
+    s.find_deleted_events();
+    remove(&mut s);
+    assert!(s.sector.chronicle.events.len() > events / 2);
+}
+
+#[test]
+fn hooks_tell_of_the_economy_as_it_is() {
+    let mut s = crate::builder::smoke_test::generated();
+    let starving = |s: &mut BuilderState| {
+        s.active_tab = BuilderTab::Hooks;
+        s.pump_derivations();
+        let hooks = &s.hooks_report.as_ref().unwrap().hooks;
+        let mut now = (*s.sector).clone();
+        if now.economy.enabled {
+            let economy = s.data_catalogs.economy.as_ref().unwrap();
+            now.economy = sectorforge::economy::derive_with(&now, economy).into();
+        }
+        let now = sectorforge::derive_hooks_with(&now, s.data_catalogs.hooks.as_ref().unwrap());
+        let text = |hooks| serde_json::to_string(hooks).unwrap();
+        assert_eq!(text(hooks), text(&now.hooks));
+        text(hooks).matches("starving_world").count()
+    };
+    s.sector.economy = Default::default();
+    s.derivations = Default::default();
+    s.recompute_hooks();
+    assert_eq!(starving(&mut s), 0);
+    s.recompute_economy();
+    let some = starving(&mut s);
+    for id in s
+        .sector
+        .routes
+        .iter()
+        .map(|r| r.id.clone())
+        .collect::<Vec<_>>()
+    {
+        s.run(BuilderCommand::RemoveRoute { id, before: None })
+            .unwrap();
+    }
+    assert!(starving(&mut s) > some);
+}
+
+// ── Rebuilt systems: what else names a system or a world ────────────────────
+
+fn sector_json(s: &BuilderState) -> String {
+    serde_json::to_string(&*s.sector).unwrap()
+}
+
+/// Every faction, sub-faction and force lists exactly the worlds and systems it lives on.
+fn assert_lists_match_the_worlds(s: &BuilderState) {
+    type Lives<'a> = &'a dyn Fn(&sectorforge::sector_model::WorldFactionPresence) -> bool;
+    let check = |systems: &[SystemId], worlds: &[WorldId], lives: Lives| {
+        let here = |w: &&sectorforge::sector_model::GeneratedWorld| w.factions.iter().any(lives);
+        let mut named: Vec<SystemId> = Vec::new();
+        let mut named_worlds: Vec<WorldId> = Vec::new();
+        for sys in &s.sector.systems {
+            let on: Vec<WorldId> = sys
+                .worlds
+                .iter()
+                .filter(here)
+                .map(|w| w.id.clone())
+                .collect();
+            if !on.is_empty() {
+                named.push(sys.id.clone());
+            }
+            named_worlds.extend(on);
+        }
+        named.sort();
+        named_worlds.sort();
+        assert_eq!((systems, worlds), (&named[..], &named_worlds[..]));
+    };
+    for f in &s.sector.factions {
+        check(&f.system_presence, &f.world_presence, &|p| {
+            p.faction_id == f.id
+        });
+        for sub in &f.subfactions {
+            let lives: Lives = &|p| p.subfaction_id.as_ref() == Some(&sub.id);
+            check(&sub.system_presence, &sub.world_presence, lives);
+            for force in &sub.forces {
+                let lives: Lives = &|p| p.force_id.as_ref() == Some(&force.id);
+                check(&force.system_presence, &force.world_presence, lives);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rebuilt_part_of_the_map_can_be_exported_and_taken_back() {
+    let mut s = crate::builder::smoke_test::generated();
+    assert_eq!(s.export_block_reason(), None);
+    assert_lists_match_the_worlds(&s);
+    let before = sector_json(&s);
+
+    s.config.generation.seed = "another seed".into(); // else the same systems come out again
+    let corner = |q, r| HexCoord { q, r };
+    s.map_view.partial_regen_rect = Some(super::types::PartialRegenRect::from_corners(
+        corner(0, 0),
+        corner(8, 8),
+    ));
+    assert!(s.regenerate_partial().unwrap() > 5);
+    let after = sector_json(&s);
+    assert_ne!(after, before);
+    assert_lists_match_the_worlds(&s);
+    assert_eq!(s.export_block_reason(), None);
+    // As complete as the generated ones.
+    for x in &s.sector.systems {
+        let settled = x.worlds.iter().any(|w| !w.factions.is_empty());
+        assert_eq!(settled, !x.intel.by_observer.is_empty(), "{}", x.id);
+    }
+
+    s.undo().unwrap();
+    assert!(sector_json(&s) == before);
+    s.redo().unwrap();
+    assert!(sector_json(&s) == after);
+}
+
+#[test]
+fn a_system_generated_by_hand_can_be_exported_and_taken_back() {
+    let mut s = crate::builder::smoke_test::generated();
+    let before = sector_json(&s);
+    let route = s.sector.routes[0].clone();
+    let old = s.system_by_id(&route.from_system_id).unwrap().clone();
+
+    // Routes name the system here, so it keeps its number whatever is asked for.
+    let id = s.generate_system_here(old.coord, 7777, None).unwrap();
+    assert_eq!(id, old.id);
+    assert_lists_match_the_worlds(&s);
+    assert_eq!(s.export_block_reason(), None);
+
+    // On a free hex the number of another system gives way to a free one.
+    let mut hexes = (0..12).flat_map(|q| (0..12).map(move |r| HexCoord { q, r }));
+    let free = hexes.find(|c| s.sector.systems.iter().all(|x| x.coord != *c));
+    let id = s
+        .generate_system_here(free.unwrap(), old.index, None)
+        .unwrap();
+    assert_ne!(id, old.id);
+    assert_eq!(s.export_block_reason(), None);
+
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert!(sector_json(&s) == before);
+}
+
+#[test]
+fn the_first_system_of_an_empty_sector_brings_its_factions() {
+    let mut s = crate::builder::smoke_test::generated();
+    s.sector = sectorforge::GeneratedSector::empty("t", "T", "seed", 12, 12).into();
+    for index in 1..=3 {
+        let coord = HexCoord { q: index, r: 2 };
+        s.generate_system_here(coord, index as usize, None).unwrap();
+    }
+    assert_lists_match_the_worlds(&s);
+    assert_eq!(s.export_block_reason(), None);
+}
+
+#[test]
+fn an_applied_preview_keeps_pinned_systems_and_can_be_exported() {
+    let mut s = crate::builder::smoke_test::generated();
+    let pinned: Vec<_> = s.sector.systems.iter().step_by(4).cloned().collect();
+    s.pinned_systems = pinned[1..].iter().map(|p| p.id.clone()).collect();
+    s.pinned_worlds.insert(pinned[0].worlds[0].id.clone()); // keeps its system too
+    let mut input = s.synthesize_project_input().unwrap();
+    input.config.generation.seed = "another seed".into();
+    input.config.generation.system_count = 20; // some pinned numbers do not come up again
+    s.generation.preview.sector = Some(sectorforge::generate_sector(input).unwrap());
+    assert!(s.apply_preview());
+    for p in &pinned {
+        let kept = s.system_by_id(&p.id).unwrap();
+        assert_eq!((kept.coord, &kept.name), (p.coord, &p.name));
+    }
+    assert_lists_match_the_worlds(&s);
+    assert_eq!(s.export_block_reason(), None);
+}
+
+#[test]
+fn faction_lists_follow_every_change_of_the_worlds() {
+    let mut s = crate::builder::smoke_test::generated();
+    let factions = |s: &BuilderState| serde_json::to_string(&s.sector.factions).unwrap();
+    let before = factions(&s);
+    let sys = s
+        .sector
+        .systems
+        .iter()
+        .find(|x| x.worlds.iter().any(|w| w.factions.len() > 1));
+    let sys = sys.unwrap().clone();
+    let world = sys
+        .worlds
+        .iter()
+        .find(|w| w.factions.len() > 1)
+        .unwrap()
+        .clone();
+
+    s.edit_world(world.id.clone(), |w| w.factions.truncate(1))
+        .unwrap();
+    assert_lists_match_the_worlds(&s);
+    s.undo().unwrap();
+    assert!(factions(&s) == before, "edit");
+
+    s.run(BuilderCommand::RemoveWorld {
+        world: world.id.clone(),
+        before: None,
+        parent_system: None,
+        parent_position: None,
+    })
+    .unwrap();
+    assert_lists_match_the_worlds(&s);
+    s.undo().unwrap();
+    assert!(factions(&s) == before, "world");
+
+    s.run(BuilderCommand::RemoveSystem {
+        id: sys.id.clone(),
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    assert_lists_match_the_worlds(&s);
+    s.undo().unwrap();
+    assert!(factions(&s) == before, "system");
+}
+
+#[test]
+fn a_world_made_by_hand_can_be_exported() {
+    use sectorforge::worlds::{Population, WorldType};
+    let mut s = crate::builder::smoke_test::generated();
+    let before = sector_json(&s);
+    s.run(BuilderCommand::AddWorld {
+        system: s.sector.systems[0].id.clone(),
+        name: "By hand".into(),
+        result_id: None,
+    })
+    .unwrap();
+    assert_eq!(s.export_block_reason(), None);
+    let world = s.sector.systems[0].worlds.last().unwrap().id.clone();
+    s.edit_world(world, |w| {
+        w.tags.push("mine".into());
+        w.world.world_type = WorldType::HiveWorld;
+        w.world.population = Population::DenselyPopulated;
+    })
+    .unwrap();
+    assert_eq!(s.export_block_reason(), None);
+    let tags = &s.sector.systems[0].worlds.last().unwrap().tags;
+    let of = |kind: &str| -> Vec<&str> {
+        let tags = tags.iter().map(|t| &**t);
+        tags.filter(|t| t.starts_with(kind)).collect()
+    };
+    assert_eq!(of("world_type:"), ["world_type:hive_world"]);
+    assert_eq!(of("population:"), ["population:densely_populated"]);
+    assert_eq!(of("mine"), ["mine"]);
+
+    let after = sector_json(&s);
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert!(sector_json(&s) == before);
+    s.redo().unwrap();
+    s.redo().unwrap();
+    assert!(sector_json(&s) == after);
+}
+
+#[test]
+fn control_follows_the_worlds_unless_it_was_set_by_hand() {
+    use sectorforge::control::{derive_system_control, derive_world_control};
+    use sectorforge::sector_model::SystemState;
+    use sectorforge::worlds::NotableFeature;
+    let mut s = crate::builder::smoke_test::generated();
+    let control = |s: &BuilderState, at: usize| {
+        let sys = &s.sector.systems[at];
+        for w in &sys.worlds {
+            assert_eq!(w.control, derive_world_control(w));
+        }
+        (sys.control.clone(), derive_system_control(sys))
+    };
+    let held = |w: &sectorforge::sector_model::GeneratedWorld| !w.factions.is_empty();
+    let several = |x: &sectorforge::sector_model::GeneratedSystem| {
+        x.control.state != Some(SystemState::Quarantined) && x.worlds.iter().all(held)
+    };
+    let at = s.sector.systems.iter().position(several).unwrap();
+    let (id, world) = {
+        let sys = &s.sector.systems[at];
+        (sys.id.clone(), sys.worlds[0].id.clone())
+    };
+    let before = sector_json(&s);
+
+    s.edit_world(world.clone(), |w| {
+        w.world.notable_features.push(NotableFeature::Quarantined);
+    })
+    .unwrap();
+    let (stored, derived) = control(&s, at);
+    assert_eq!(stored, derived);
+    assert_eq!(stored.state, Some(SystemState::Quarantined));
+    s.edit_world(world.clone(), |w| w.factions.clear()).unwrap();
+    let (stored, derived) = control(&s, at);
+    assert_eq!(stored, derived);
+    s.remove_world(&world).unwrap();
+    let (stored, derived) = control(&s, at);
+    assert_eq!(stored, derived);
+    assert_lists_match_the_worlds(&s);
+    for _ in 0..3 {
+        s.undo().unwrap();
+    }
+    assert!(sector_json(&s) == before);
+
+    let (by_hand, winner) = (Some(SystemState::Infiltrated), Some("winner".into()));
+    s.edit_system(id, |sys| {
+        sys.control.state = by_hand;
+        sys.control.dominant = winner.clone();
+    })
+    .unwrap();
+    s.edit_world(world, |w| w.factions.clear()).unwrap();
+    let (stored, mut derived) = control(&s, at);
+    (derived.state, derived.dominant) = (by_hand, winner);
+    assert_eq!(stored, derived);
+}
+
+/// The conflict and the leading factions of a system sum up its worlds.
+#[test]
+fn a_system_follows_its_worlds_unless_it_was_set_by_hand() {
+    let mut s = crate::builder::smoke_test::generated();
+    let several = |w: &sectorforge::sector_model::GeneratedWorld| w.factions.len() > 1;
+    let systems = s.sector.systems.iter();
+    let at = systems.map(|x| x.worlds.iter().position(several));
+    let (at, world) = at.enumerate().find_map(|(i, w)| Some((i, w?))).unwrap();
+    let world = s.sector.systems[at].worlds[world].clone();
+    let edit = |w: &mut sectorforge::sector_model::GeneratedWorld| {
+        w.conflict.intensity = 99;
+        let last = w.factions.last_mut().unwrap();
+        last.dimensions.military = 1e6;
+    };
+    let before = sector_json(&s);
+
+    s.edit_world(world.id.clone(), edit).unwrap();
+    let sys = &s.sector.systems[at];
+    assert_eq!(sys.conflict.intensity, 99);
+    let last = &world.factions.last().unwrap().faction_id;
+    assert_eq!(sys.primary_factions.first(), Some(last));
+    s.undo().unwrap();
+    assert!(sector_json(&s) == before);
+
+    let (id, listed) = {
+        let sys = &s.sector.systems[at];
+        (sys.id.clone(), sys.primary_factions.clone())
+    };
+    s.primary_factions_locked.insert(id.clone());
+    let mut after = s.sector.systems[at].conflict.clone();
+    after.intensity = 5;
+    let (system, before) = (id, None);
+    s.run(BuilderCommand::SetSystemConflict {
+        system,
+        before,
+        after,
+    })
+    .unwrap();
+    s.edit_world(world.id, edit).unwrap();
+    let sys = &s.sector.systems[at];
+    assert_eq!(sys.conflict.intensity, 5);
+    assert_eq!(sys.primary_factions, listed);
+}
+
+#[test]
+fn ticks_come_out_the_same_after_undo_and_redo() {
+    use sectorforge::relations::{PairOverride, Stance};
+    let mut s = crate::builder::smoke_test::generated();
+    let worlds = s.sector.systems.iter().flat_map(|x| &x.worlds);
+    let at_odds = worlds.enumerate().find_map(|(at, w)| {
+        let (a, b) = (w.conflict.attacker.clone()?, w.conflict.defender.clone()?);
+        (a != b).then_some((at, a, b))
+    });
+    let (at, a, b) = at_odds.unwrap();
+    let config = s.data_catalogs.relations.as_mut().unwrap();
+    config.feed_conflict = true;
+    config.pair_overrides = vec![PairOverride {
+        a: a.to_string(),
+        b: b.to_string(),
+        stance: Stance::Neutral,
+        cause: None,
+    }];
+    s.recompute_relations();
+    s.edit_catalogs(|lists| {
+        let config = lists.catalogs.relations.as_mut().unwrap();
+        config.pair_overrides[0].stance = Stance::AtWar;
+    })
+    .unwrap();
+
+    let conflicts = |s: &BuilderState| -> Vec<_> {
+        let worlds = s.sector.systems.iter().flat_map(|x| &x.worlds);
+        worlds.map(|w| w.conflict.intensity).collect()
+    };
+    let before = conflicts(&s);
+    s.advance_conflict_ticks(3).unwrap();
+    let then = conflicts(&s);
+    assert!(then[at] > before[at]);
+    s.undo().unwrap();
+    s.refresh_for_save();
+    s.redo().unwrap();
+    assert_eq!(conflicts(&s), then);
+}
+
+#[test]
+fn a_rebuilt_system_takes_no_name_that_another_has() {
+    let mut s = crate::builder::smoke_test::generated();
+    let names = s.data_catalogs.names.as_mut().unwrap();
+    names.system_names = Default::default();
+    names.system_names.single_names = vec!["Alpha".into(), "Beta".into()];
+    names.world_names.roots.clear();
+    let mut hexes = (0..12).flat_map(|q| (0..12).map(move |r| HexCoord { q, r }));
+    let free = hexes.find(|c| s.sector.systems.iter().all(|x| x.coord != *c));
+    let names =
+        |s: &BuilderState| -> Vec<_> { s.sector.systems.iter().map(|x| x.name.clone()).collect() };
+
+    let corner = |q, r| HexCoord { q, r };
+    for (a, b) in [(0, 5), (6, 11)] {
+        let half = super::types::PartialRegenRect::from_corners(corner(a, 0), corner(b, 11));
+        s.map_view.partial_regen_rect = Some(half);
+        assert!(s.regenerate_partial().unwrap() > 5);
+        s.generate_system_here(free.unwrap(), 99, None).unwrap();
+        let mut all = names(&s);
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), s.sector.systems.len());
+    }
+
+    // What is rebuilt under its old name has worlds of that name.
+    let before = names(&s);
+    s.selection.systems = s.sector.systems.iter().map(|x| x.id.clone()).collect();
+    s.config.generation.seed = "another seed".into();
+    s.regenerate_selected().unwrap();
+    assert_eq!(names(&s), before);
+    for x in &s.sector.systems {
+        assert_eq!(*x.worlds[0].name, format!("{} I", x.name));
+    }
+}
+
+/// An undo gives them back.
+#[test]
+fn own_values_do_not_go_to_a_later_thing_with_the_same_number() {
+    let mut s = crate::builder::smoke_test::generated();
+    let last = s.sector.systems.last_mut().unwrap();
+    last.worlds.truncate(1);
+    let (system, world, coord) = (last.id.clone(), last.worlds[0].id.clone(), last.coord);
+    s.index = crate::builder::index::BuilderIndex::rebuild(&s.sector);
+    s.world_strategic_overrides
+        .insert(world.clone(), Default::default());
+    s.system_tithe_overrides
+        .insert(system.clone(), Default::default());
+    let prose = s.data_catalogs.prose.get_or_insert_default();
+    prose.overrides.systems.insert(system.clone(), "Own".into());
+    s.primary_factions_locked.insert(system.clone());
+    let own = |s: &BuilderState| {
+        let prose = &s.data_catalogs.prose.as_ref().unwrap().overrides.systems;
+        [
+            s.world_strategic_overrides.contains_key(&world),
+            s.system_tithe_overrides.contains_key(&system),
+            prose.contains_key(&system),
+        ]
+    };
+    let there_and_back = |s: &mut BuilderState, after: [bool; 3]| {
+        let steps = s.command_cursor;
+        assert_eq!(own(s), after);
+        for _ in 0..2 {
+            (0..steps).for_each(|_| s.undo().unwrap());
+            assert_eq!(own(s), [true; 3]);
+            (0..steps).for_each(|_| s.redo().unwrap());
+            assert_eq!(own(s), after);
+        }
+        (0..steps).for_each(|_| s.undo().unwrap());
+    };
+
+    s.remove_world(&world).unwrap();
+    assert_eq!(own(&s), [true; 3]);
+    s.run(BuilderCommand::AddWorld {
+        system: system.clone(),
+        name: "New".into(),
+        result_id: None,
+    })
+    .unwrap();
+    assert!(s.index.worlds.contains_key(&world));
+    assert_eq!(s.command_cursor, 2);
+    there_and_back(&mut s, [false, true, true]);
+
+    s.run(BuilderCommand::RemoveSystem {
+        id: system.clone(),
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    assert!(s.primary_factions_locked.contains(&system));
+    s.run(BuilderCommand::AddSystem {
+        coord,
+        name: "New".into(),
+        result_id: None,
+    })
+    .unwrap();
+    assert!(s.index.systems.contains_key(&system));
+    assert!(!s.primary_factions_locked.contains(&system));
+    there_and_back(&mut s, [true, false, false]);
+
+    s.config.generation.seed = "another seed".into();
+    let here = super::types::PartialRegenRect::from_corners(coord, coord);
+    s.map_view.partial_regen_rect = Some(here);
+    s.regenerate_partial().unwrap();
+    there_and_back(&mut s, [false; 3]);
+
+    let input = s.synthesize_project_input().unwrap();
+    s.generation.preview.sector = Some(sectorforge::generate_sector(input).unwrap());
+    assert!(s.apply_preview());
+    assert!(s.index.worlds.contains_key(&world));
+    assert_eq!(own(&s), [false; 3]);
 }

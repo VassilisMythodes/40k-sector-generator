@@ -10,12 +10,7 @@
 //! It is a best-effort, dependency-free diagnostic: the file write is allowed
 //! to fail silently (a crashing process can't usefully report a *second*
 //! failure), and the previously-installed hook is always chained so the default
-//! abort/print behaviour still happens.
-
-use std::backtrace::Backtrace;
-use std::fmt::Write as _;
-use std::io::Write as _;
-use std::time::{SystemTime, UNIX_EPOCH};
+//! abort/print behaviour still happens. A web page shows the message instead.
 
 /// Install a panic hook that writes a crash note to [`std::env::temp_dir`]
 /// before delegating to the previously-installed hook.
@@ -34,7 +29,14 @@ pub fn install_panic_hook(app_name: &str) {
     std::panic::set_hook(Box::new(move |info| {
         // Best-effort: never let crash-note bookkeeping panic inside the panic
         // hook (that would abort immediately and lose even the chained hook).
+        #[cfg(not(target_arch = "wasm32"))]
         write_crash_note(&app_name, info);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let message = crate::jobs::panic_message(info.payload());
+            let place = info.location().map(ToString::to_string).unwrap_or_default();
+            crate::web::crashed(&format!("{message} ({app_name}, {place})"));
+        }
         previous(info);
     }));
 }
@@ -42,7 +44,13 @@ pub fn install_panic_hook(app_name: &str) {
 /// Compose the crash note text and attempt to write it. All IO errors are
 /// swallowed: a process that is already panicking cannot usefully act on a
 /// failed write, and we still want the chained hook to run.
+#[cfg(not(target_arch = "wasm32"))]
 fn write_crash_note(app_name: &str, info: &std::panic::PanicHookInfo<'_>) {
+    use std::backtrace::Backtrace;
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())

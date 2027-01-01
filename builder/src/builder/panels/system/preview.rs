@@ -1,7 +1,7 @@
 //! SYSTEM tab — §CTX0 in-system map (Phase 0 of docs/CONTEXT_MENU.txt) and the
 //! §T5 per-system bitmap preview.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::system_map::{render_system, SystemRenderOptions};
 use sectorforge_gui_core::system_view::{SystemClick, SystemLayout, SystemSelection, SystemView};
@@ -51,7 +51,8 @@ pub(crate) fn show_system_map_section(ui: &mut Ui, state: &mut BuilderState, sys
         let side = state
             .system_view
             .side
-            .clamp(SYSTEM_VIEW_SIDE_MIN, SYSTEM_VIEW_SIDE_MAX);
+            .clamp(SYSTEM_VIEW_SIDE_MIN, SYSTEM_VIEW_SIDE_MAX)
+            .min(panel_width);
         // 3:1 aspect — preview spans the panel width but only a third as
         // tall so the in-system map doesn't dominate the SYSTEM tab.
         let height = (side / 3.0).max(SYSTEM_VIEW_SIDE_MIN / 3.0);
@@ -135,86 +136,79 @@ pub(super) fn show_bitmap_preview_section(ui: &mut Ui, state: &mut BuilderState,
     /// controls the on-disk resolution separately.
     const PREVIEW_SCALE: u32 = 1;
 
-    ui_kit::collapsing_section(
-        ui,
-        "sys_bitmap_preview",
-        "Image preview (§T5)",
-        false,
-        |ui| {
-            let faction_fill = state.config.outputs.bitmap.faction_fill;
-            let theme =
-                sectorforge::map_theme::resolve_map_theme(&state.config.outputs.bitmap.theme)
-                    .unwrap_or_else(|_| sectorforge::map_theme::MapTheme::gm_dark());
-            let theme_name = theme.name.clone();
+    ui_kit::collapsing_section(ui, "sys_bitmap_preview", "Image preview", false, |ui| {
+        let faction_fill = state.config.outputs.bitmap.faction_fill;
+        let theme = sectorforge::map_theme::resolve_map_theme(&state.config.outputs.bitmap.theme)
+            .unwrap_or_else(|_| sectorforge::map_theme::MapTheme::gm_dark());
+        let theme_name = theme.name.clone();
 
-            let key = {
-                let sys = &state.sector.systems[sys_idx];
-                format!(
-                    "{}|ff{}|{}|w{}|s{}",
-                    sys.id,
-                    u8::from(faction_fill),
-                    theme_name,
-                    sys.worlds.len(),
-                    PREVIEW_SCALE
-                )
-            };
+        let key = format!(
+            "{}|ff{}|{:?}|s{}",
+            state.sector.systems[sys_idx].id,
+            u8::from(faction_fill),
+            state.config.outputs.bitmap.theme,
+            PREVIEW_SCALE
+        );
+        let sector = std::sync::Arc::downgrade(&state.sector.share());
 
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("How this system will look when exported as an image.")
-                        .small()
-                        .color(palette::chrome_text_dim()),
-                );
-                if ui
-                    .button("🔄 Refresh")
-                    .on_hover_text("Re-render the preview from the current system and map theme")
-                    .clicked()
-                {
-                    state.system_bitmap_preview = None;
-                }
-            });
-
-            let stale = state
-                .system_bitmap_preview
-                .as_ref()
-                .is_none_or(|p| p.key != key);
-            if stale {
-                let opts = SystemRenderOptions {
-                    faction_fill,
-                    theme,
-                };
-                let img = {
-                    let sys = &state.sector.systems[sys_idx];
-                    render_system(sys, &state.sector.factions, PREVIEW_SCALE, opts)
-                };
-                let size = [img.width() as usize, img.height() as usize];
-                let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-                let texture = ui.ctx().load_texture(
-                    "sys_bitmap_preview",
-                    color,
-                    egui::TextureOptions::LINEAR,
-                );
-                state.system_bitmap_preview = Some(SystemBitmapPreview { key, texture, size });
-            }
-
-            if let Some(p) = &state.system_bitmap_preview {
-                let avail = ui.available_width().min(p.size[0] as f32);
-                let sized = egui::load::SizedTexture::new(
-                    p.texture.id(),
-                    egui::vec2(p.size[0] as f32, p.size[1] as f32),
-                );
-                ui.add(egui::Image::new(sized).max_width(avail));
-                ui.label(
-                    RichText::new(format!(
-                        "{}×{} px · theme {theme_name} · faction colours {}",
-                        p.size[0],
-                        p.size[1],
-                        if faction_fill { "on" } else { "off" }
-                    ))
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("How this system will look when exported as an image.")
                     .small()
-                    .color(Color32::DARK_GRAY),
-                );
+                    .color(palette::chrome_text_dim()),
+            );
+            if ui
+                .button("🔄 Refresh")
+                .on_hover_text("Re-render the preview from the current system and map theme")
+                .clicked()
+            {
+                state.system_bitmap_preview = None;
             }
-        },
-    );
+        });
+
+        let stale = state
+            .system_bitmap_preview
+            .as_ref()
+            .is_none_or(|p| p.key != key || !p.sector.ptr_eq(&sector));
+        if stale {
+            let opts = SystemRenderOptions {
+                faction_fill,
+                theme,
+            };
+            let img = {
+                let sys = &state.sector.systems[sys_idx];
+                render_system(sys, &state.sector.factions, PREVIEW_SCALE, opts)
+            };
+            let size = [img.width() as usize, img.height() as usize];
+            let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+            let texture =
+                ui.ctx()
+                    .load_texture("sys_bitmap_preview", color, egui::TextureOptions::LINEAR);
+            state.system_bitmap_preview = Some(SystemBitmapPreview {
+                key,
+                sector,
+                texture,
+                size,
+            });
+        }
+
+        if let Some(p) = &state.system_bitmap_preview {
+            let avail = ui.available_width().min(p.size[0] as f32);
+            let sized = egui::load::SizedTexture::new(
+                p.texture.id(),
+                egui::vec2(p.size[0] as f32, p.size[1] as f32),
+            );
+            ui.add(egui::Image::new(sized).max_width(avail));
+            ui.label(
+                RichText::new(format!(
+                    "{}×{} px · theme {theme_name} · faction colours {}",
+                    p.size[0],
+                    p.size[1],
+                    if faction_fill { "on" } else { "off" }
+                ))
+                .small()
+                .color(palette::chrome_text_dim()),
+            );
+        }
+    });
 }

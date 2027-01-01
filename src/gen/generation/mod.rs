@@ -22,11 +22,13 @@ mod routes;
 mod systems;
 mod world_placement;
 
+pub use factions::aggregate_factions;
 pub(crate) use factions::assign_factions_for_systems;
 pub use reroll::{RerollNonces, Stage};
 pub(crate) use routes::{distance_base_level, stability_from_level, stability_level};
 pub(crate) use systems::build_system;
-pub use world_placement::regenerate_world_payload;
+pub(crate) use world_placement::tags_for_world;
+pub use world_placement::{regenerate_world_payload, renew_tags};
 
 /// Progress events emitted by sector generation when a caller opts in through
 /// [`generate_with_progress`].
@@ -672,35 +674,12 @@ where
     }
 
     // ── Stage 11: SystemState ──────────────────────────────────────────────────
-    // §1 NEXT: per-world surface regions.
-    // §2 NEXT: per-system orbital assets + blockade detection.
-    // §5 NEXT: per-world + per-system initial conflict state.
-    // §7 NEXT: per-system fog-of-war intel records. Observers are scoped to
-    // factions with at least one presence IN THIS SYSTEM. The rumor-based
-    // view for distant observers is reconstructible on demand from the raw
-    // system state, so persisting it everywhere would O(F·S) and bloat
-    // sector.json by tens of MB on large sectors with many factions. No RNG.
     if Stage::SystemState <= through {
         let t_sys_state = Instant::now();
         let system_total = systems.len();
         for (idx, sys) in systems.iter_mut().enumerate() {
             check_cancelled!();
-            for w in sys.worlds.iter_mut() {
-                w.regions = crate::surface_region::derive_regions(w);
-                w.conflict = crate::conflict::derive_world_conflict(w);
-            }
-            let (assets, blockade) = crate::orbital_assets::derive_orbital_assets(sys);
-            sys.orbital_assets = assets;
-            sys.blockade = blockade;
-            sys.conflict = crate::conflict::derive_system_conflict(sys);
-            let mut per_sys: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-            for w in &sys.worlds {
-                for p in &w.factions {
-                    per_sys.insert(p.faction_id.as_str());
-                }
-            }
-            let obs_refs: Vec<&str> = per_sys.into_iter().collect();
-            sys.intel = crate::intel::derive_system_intel(sys, &obs_refs);
+            derive_system_state(sys);
             emit!(SectorProgress::SystemStateDerived {
                 current: idx + 1,
                 total: system_total,
@@ -912,6 +891,34 @@ where
     });
 
     Ok(sector)
+}
+
+/// What a system with worlds and factions implies. No RNG.
+/// §1 NEXT: per-world surface regions.
+/// §2 NEXT: per-system orbital assets + blockade detection.
+/// §5 NEXT: per-world + per-system initial conflict state.
+/// §7 NEXT: per-system fog-of-war intel records. Observers are scoped to
+/// factions with at least one presence IN THIS SYSTEM. The rumor-based
+/// view for distant observers is reconstructible on demand from the raw
+/// system state, so persisting it everywhere would O(F·S) and bloat
+/// sector.json by tens of MB on large sectors with many factions.
+pub fn derive_system_state(sys: &mut GeneratedSystem) {
+    for w in sys.worlds.iter_mut() {
+        w.regions = crate::surface_region::derive_regions(w);
+        w.conflict = crate::conflict::derive_world_conflict(w);
+    }
+    let (assets, blockade) = crate::orbital_assets::derive_orbital_assets(sys);
+    sys.orbital_assets = assets;
+    sys.blockade = blockade;
+    sys.conflict = crate::conflict::derive_system_conflict(sys);
+    let mut per_sys: BTreeSet<&str> = BTreeSet::new();
+    for w in &sys.worlds {
+        for p in &w.factions {
+            per_sys.insert(p.faction_id.as_str());
+        }
+    }
+    let obs_refs: Vec<&str> = per_sys.into_iter().collect();
+    sys.intel = crate::intel::derive_system_intel(sys, &obs_refs);
 }
 
 fn build_manifest(

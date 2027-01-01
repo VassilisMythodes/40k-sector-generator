@@ -71,7 +71,7 @@ pub(crate) fn show_surface_regions_section(
             }
             if ui
                 .button("🗑  Clear regions")
-                .on_hover_text("Remove every region from this world (not undoable via this list)")
+                .on_hover_text("Remove every region from this world")
                 .clicked()
             {
                 working.clear();
@@ -130,7 +130,7 @@ fn show_regions_editor(
                     "Name",
                     "Display name for this region (schema: name).",
                     |ui| {
-                        ui.text_edit_singleline(&mut region.name);
+                        super::edit_text(ui, &mut region.name, |t| egui::TextEdit::singleline(t));
                     },
                 );
                 labeled(
@@ -175,7 +175,11 @@ fn show_regions_editor(
                     "How firmly the dominant faction holds this region, 0–100 (schema: \
                      control_score).",
                     |ui| {
-                        ui.add(egui::Slider::new(&mut region.control_score, 0..=100).text("/100"));
+                        ui.add(
+                            egui::Slider::new(&mut region.control_score, 0..=100)
+                                .clamping(egui::SliderClamping::Edits)
+                                .text("/100"),
+                        );
                     },
                 );
                 labeled(
@@ -185,7 +189,9 @@ fn show_regions_editor(
                      population_weight). Shares across regions should add up to at most 100.",
                     |ui| {
                         ui.add(
-                            egui::Slider::new(&mut region.population_weight, 0..=100).text("/100"),
+                            egui::Slider::new(&mut region.population_weight, 0..=100)
+                                .clamping(egui::SliderClamping::Edits)
+                                .text("/100"),
                         );
                     },
                 );
@@ -195,7 +201,11 @@ fn show_regions_editor(
                     "How visible this region is from orbit, 0–100 (schema: visibility). \
                      Underground places read low even on a bright world.",
                     |ui| {
-                        ui.add(egui::Slider::new(&mut region.visibility, 0..=100).text("/100"));
+                        ui.add(
+                            egui::Slider::new(&mut region.visibility, 0..=100)
+                                .clamping(egui::SliderClamping::Edits)
+                                .text("/100"),
+                        );
                     },
                 );
                 labeled(
@@ -203,11 +213,11 @@ fn show_regions_editor(
                     "Notes",
                     "Free-form notes for your own reference (schema: notes).",
                     |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut region.notes)
+                        super::edit_text(ui, &mut region.notes, |t| {
+                            egui::TextEdit::multiline(t)
                                 .desired_rows(2)
-                                .desired_width(f32::INFINITY),
-                        );
+                                .desired_width(f32::INFINITY)
+                        });
                     },
                 );
 

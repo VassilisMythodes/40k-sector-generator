@@ -256,6 +256,20 @@ pub fn redact_world_for_observer<'a>(
         .collect()
 }
 
+/// Takes out what is not for players: the notes, and what factions other than `observer` know.
+pub(crate) fn drop_notes_and_other_intel(sys: &mut GeneratedSystem, observer: Option<&str>) {
+    let known = |id: &String, _: &mut ObserverView| Some(id.as_str()) == observer;
+    sys.notes.clear();
+    sys.intel.by_observer.retain(known);
+    for w in &mut sys.worlds {
+        w.notes.clear();
+        w.intel.by_observer.retain(known);
+        for region in &mut w.regions {
+            region.notes.clear();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

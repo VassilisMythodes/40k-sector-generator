@@ -29,10 +29,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::analytics::{AnalyzeConfig, FlagSeverity, SectorAnalysis};
+use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
@@ -49,7 +49,7 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("Analytics");
     ui.label(
         RichText::new("Score the live sector: faction balance, connectivity, distributions, and health flags.")
-            .color(Color32::DARK_GRAY),
+            .color(palette::chrome_text_dim()),
     );
     ui.add_space(4.0);
     ui.separator();
@@ -63,13 +63,14 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
             show_actions(ui, state);
             ui.separator();
             show_dashboard(ui, state);
+            ui_kit::follow_focus(ui);
         });
 }
 
 // ── §A2 config editor ───────────────────────────────────────────────────────
 
 fn show_config(ui: &mut Ui, state: &mut BuilderState) {
-    ui_kit::collapsing_section(ui, "an_config", "Warning thresholds (§A2)", true, |ui| {
+    ui_kit::collapsing_section(ui, "an_config", "Warning thresholds", true, |ui| {
         let mut changed = false;
         let cfg = &mut state.analytics.config;
 
@@ -82,7 +83,8 @@ fn show_config(ui: &mut Ui, state: &mut BuilderState) {
                     .add(
                         egui::DragValue::new(&mut cfg.warn_faction_share)
                             .speed(0.01)
-                            .range(0.0..=1.0),
+                            .range(0.0..=1.0)
+                            .clamp_existing_to_range(false),
                     )
                     .changed();
             },
@@ -96,7 +98,8 @@ fn show_config(ui: &mut Ui, state: &mut BuilderState) {
                     .add(
                         egui::DragValue::new(&mut cfg.warn_contested_ratio)
                             .speed(0.01)
-                            .range(0.0..=1.0),
+                            .range(0.0..=1.0)
+                            .clamp_existing_to_range(false),
                     )
                     .changed();
             },
@@ -107,7 +110,11 @@ fn show_config(ui: &mut Ui, state: &mut BuilderState) {
             "Sectors with fewer systems than this mark their connectivity metrics as low-confidence (schema: tiny_sector_threshold).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut cfg.tiny_sector_threshold).range(0..=10_000))
+                    .add(
+                        egui::DragValue::new(&mut cfg.tiny_sector_threshold)
+                            .range(0..=10_000)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );
@@ -174,20 +181,14 @@ fn show_actions(ui: &mut Ui, state: &mut BuilderState) {
 
         ui.separator();
 
-        if ui
-            .button("📂  Choose folder…")
-            .on_hover_text("Pick where to save the exported report.")
-            .clicked()
-        {
-            if let Some(folder) = rfd::FileDialog::new()
-                .set_title("Choose analysis export folder")
-                .pick_folder()
-            {
-                if let Ok(path) = Utf8PathBuf::from_path_buf(folder) {
-                    state.analytics.export_dir = Some(path);
-                }
-            }
-        }
+        dialogs::export_folder_button(
+            ui,
+            &mut state.analytics.export_dir,
+            "/Downloads/analysis",
+            "📂  Choose folder…",
+            "Pick where to save the exported report.",
+            "Choose analysis export folder",
+        );
         let has_report = state.analytics.report.is_some();
         let has_dir = state.analytics.export_dir.is_some();
         if ui
@@ -214,7 +215,7 @@ fn show_actions(ui: &mut Ui, state: &mut BuilderState) {
         .as_ref()
         .map(camino::Utf8PathBuf::to_string)
         .unwrap_or_else(|| "No export folder chosen yet.".to_string());
-    ui.colored_label(Color32::DARK_GRAY, dir_label);
+    ui.colored_label(palette::chrome_text_dim(), dir_label);
 
     if let Some(err) = state.analytics.error.as_ref() {
         ui.colored_label(palette::danger(), err);
@@ -299,7 +300,8 @@ fn show_dashboard(ui: &mut Ui, state: &mut BuilderState) {
     // §COLUMNS — flow the metric cards across a responsive 3-column board so a
     // wide window reads as a dashboard instead of a 6-row vertical stack; the
     // closure handles `cols.len() == 1` (narrow window) via the `% n` round-robin.
-    ui_kit::columns_responsive(ui, 3, 280.0, |cols| {
+    // 540 is what the faction table needs.
+    ui_kit::columns_responsive(ui, 3, 540.0, |cols| {
         let n = cols.len();
         let mut next = 0usize;
         macro_rules! col {
@@ -334,6 +336,9 @@ fn show_faction_balance(ui: &mut Ui, a: &SectorAnalysis) {
                 .num_columns(6)
                 .striped(true)
                 .spacing([12.0, 2.0])
+                // Four columns of numbers and the gaps need 270, the names get the rest: longer
+                // ones go on in the next line, so that the table never covers the next card.
+                .max_col_width((ui.available_width() - 270.0) / 2.0)
                 .show(ui, |ui| {
                     for h in [
                         "Faction",
@@ -347,7 +352,8 @@ fn show_faction_balance(ui: &mut Ui, a: &SectorAnalysis) {
                     }
                     ui.end_row();
                     for f in a.faction_balance.top_factions.iter().take(20) {
-                        ui.label(format!("{} ({})", f.name, f.faction_id));
+                        ui.label(f.name.as_ref())
+                            .on_hover_text(f.faction_id.as_str());
                         ui.label(f.kind.as_ref());
                         ui.label(format!("{:.1}%", f.share * 100.0));
                         ui.label(format!("{:.1}", f.total_projection));
@@ -358,7 +364,7 @@ fn show_faction_balance(ui: &mut Ui, a: &SectorAnalysis) {
                 });
             if a.faction_balance.top_factions.len() > 20 {
                 ui.colored_label(
-                    Color32::DARK_GRAY,
+                    palette::chrome_text_dim(),
                     format!(
                         "({} more — full list in analysis.json)",
                         a.faction_balance.top_factions.len() - 20
@@ -451,6 +457,8 @@ fn show_subsector_variety(ui: &mut Ui, a: &SectorAnalysis) {
                 .num_columns(3)
                 .striped(true)
                 .spacing([12.0, 2.0])
+                // As above, with two columns of numbers.
+                .max_col_width(ui.available_width() - 270.0)
                 .show(ui, |ui| {
                     for h in ["Subsector", "Unique dominants", "Contested worlds"] {
                         ui.label(RichText::new(h).strong());
