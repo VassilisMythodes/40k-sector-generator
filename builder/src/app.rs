@@ -17,6 +17,8 @@ pub struct BuilderApp {
     pub confirm: fn(&str) -> bool,
     theme: Theme,
     applied_theme: Option<Theme>,
+    /// Whether a field holds typed text that is not in its project yet.
+    typing: bool,
     /// What a key asked for, such as a save, and was not done yet.
     later: Option<shortcuts::Later>,
     /// Input for the next picture.
@@ -46,6 +48,7 @@ impl BuilderApp {
             },
             theme: Theme::default(),
             applied_theme: None,
+            typing: false,
             later: None,
             waiting: Vec::new(),
         }
@@ -119,6 +122,7 @@ impl BuilderApp {
             .filter(|&id| now.is_some() || closing || (window && is_behind_windows(ctx, id)));
         if let Some(field) = field {
             ctx.memory_mut(|m| m.surrender_focus(field));
+            self.typing = false;
         }
 
         // §UO6 P2: tier-1 app chrome. The tab strip and status bar sit on the
@@ -192,16 +196,27 @@ impl BuilderApp {
         }
 
         self.show_modal(ctx);
+        let field = ctx.memory(egui::Memory::focused);
+        let in_text = field.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
+        let typed = ctx.input(|i| i.events.iter().any(changes_text));
+        self.typing = in_text && (self.typing || typed);
         if closing {
             self.ask_before_closing(ctx);
         }
+    }
+
+    /// Whether closing the program now loses something in one of the tabs.
+    #[must_use]
+    pub fn has_unsaved_work(&self) -> bool {
+        let mut states = self.workspace.iter().map(|(_, state)| state);
+        self.typing || states.any(|s| s.unsaved_work().is_some())
     }
 
     /// Keeps the window open when the user wants to keep unsaved changes. A web page has no such
     /// window: there the browser asks.
     fn ask_before_closing(&self, ctx: &egui::Context) {
         let question = "Close the Builder? Your unsaved changes will be lost.";
-        if self.workspace.has_unsaved_work() && !(self.confirm)(question) {
+        if self.has_unsaved_work() && !(self.confirm)(question) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
     }
@@ -434,6 +449,15 @@ fn is_typing(event: &egui::Event) -> bool {
         event,
         E::Key { .. } | E::Text(_) | E::Paste(_) | E::Cut | E::Ime(_)
     )
+}
+
+fn changes_text(event: &egui::Event) -> bool {
+    use egui::{Event as E, Key};
+    match event {
+        E::Text(_) | E::Paste(_) | E::Cut | E::Ime(_) => true,
+        E::Key { key, .. } => [Key::Backspace, Key::Delete].contains(key),
+        _ => false,
+    }
 }
 
 /// Whether this widget belongs to the page and not to a window over it.
@@ -719,7 +743,7 @@ mod tests {
         ]);
         screen.settle();
         assert!(on_disk("Alpha Prime"));
-        assert!(!screen.state().has_unsaved_changes());
+        assert!(!screen.app.has_unsaved_work());
 
         // The cursor is still there, to go on.
         screen.write("!");
@@ -1104,9 +1128,11 @@ mod tests {
         screen.app.confirm = |_| panic!("nothing is unsaved");
         assert!(!screen.stays_open());
 
-        // Also text that has not left its field.
+        // Also text that has not left its field. A web page has to know it before it is asked.
         click_into_the_name(&mut screen);
+        assert!(!screen.app.has_unsaved_work());
         screen.write(" Prime");
+        assert!(screen.app.has_unsaved_work());
         screen.app.confirm = |_| false;
         assert!(screen.stays_open());
         assert_eq!(name_in(screen.state()), "Alpha Prime");
