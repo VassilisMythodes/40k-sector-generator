@@ -308,10 +308,13 @@ fn draw_planner_panel(ui: &mut egui::Ui, app: &mut App, sector: &GeneratedSector
     }
 }
 
-fn recompute_plan(app: &mut App) {
+pub(super) fn recompute_plan(app: &mut App) {
     app.planner.status.clear();
     app.planner.plan = None;
     let Some(sector) = &app.sector else { return };
+    for end in [&mut app.planner.from, &mut app.planner.to] {
+        end.take_if(|id| sector.get_system(id).is_none()); // deleted since
+    }
     let (Some(from), Some(to)) = (app.planner.from.clone(), app.planner.to.clone()) else {
         return;
     };

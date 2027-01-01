@@ -193,6 +193,7 @@ pub(crate) fn draw_top_bar(app: &mut App, ctx: &egui::Context) {
 }
 
 pub(crate) fn draw_main_view(app: &mut App, ctx: &egui::Context) {
+    app.sync_derived_sector();
     match app.view.clone() {
         View::Sector => app.draw_sector_layout(ctx),
         View::System {
