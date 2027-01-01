@@ -273,33 +273,22 @@ fn diff_identical_sectors_is_empty() {
 fn diff_after_ticks_reports_changes_when_conflict_state_evolves() {
     let project = fixture_project();
     let input = sectorforge::load_project(project).unwrap();
-    let (diff, before, after) =
+    let (diff, before, _) =
         sectorforge::diff::diff_after_ticks(input, 5, &DiffConfig::default()).unwrap();
     // Markdown round-trip crash guard.
     let md = sectorforge::render_diff_markdown(&diff, &DiffConfig::default());
     assert!(md.starts_with("# Sector Diff"));
     assert!(md.contains("Catalog compatible"));
-    // Meaningful content check: `advance_sector` must actually evolve conflict
-    // state, so `after` differs from `before`. The diff markdown does not yet
-    // surface conflict age/momentum/intensity, so assert on the world conflict
-    // fields directly — this guards the "advance_sector silently became a
-    // no-op" regression (G8). System ordering is stable across ticks.
-    let mut conflict_evolved = 0usize;
-    for (sb, sa) in before.systems.iter().zip(after.systems.iter()) {
-        assert_eq!(sb.id, sa.id, "system ordering must be stable across ticks");
-        for (wb, wa) in sb.worlds.iter().zip(sa.worlds.iter()) {
-            if wb.conflict.age != wa.conflict.age
-                || wb.conflict.momentum != wa.conflict.momentum
-                || wb.conflict.intensity != wa.conflict.intensity
-            {
-                conflict_evolved += 1;
-            }
-        }
+    assert!(md.contains("\n  - Conflict: "), "of a system");
+    assert!(md.contains("\n    - Conflict: "), "of a world");
+
+    // Each turn makes every world older, and that alone is no change.
+    let mut older = before.clone();
+    for world in older.systems.iter_mut().flat_map(|s| &mut s.worlds) {
+        world.conflict.age += 1;
     }
-    assert!(
-        conflict_evolved > 0,
-        "5 ticks of advance_sector must evolve at least one world's conflict state"
-    );
+    let diff = sectorforge::diff_sectors(&before, &older);
+    assert!(diff.systems_changed.is_empty());
 }
 
 #[test]
