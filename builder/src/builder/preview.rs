@@ -21,6 +21,8 @@ use sectorforge::{SectorError, SectorProgress};
 
 use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
 
+use super::project_io::size_fault;
+
 /// Outcome the worker posts back. Mirrors the legacy editor's variant.
 #[allow(clippy::large_enum_variant)]
 #[derive(Serialize, Deserialize)]
@@ -172,6 +174,9 @@ impl Job for PreviewJob {
     type Output = PreviewJobResult;
 
     fn run(self, job_ctx: &JobContext) -> PreviewJobResult {
+        if let Some(fault) = size_fault(&self.input.config.generation) {
+            return PreviewJobResult::Failed(fault);
+        }
         let result = sectorforge::generate_sector_with_progress_and_cancel(
             self.input,
             |event| job_ctx.set_progress(preview_progress(&event)),

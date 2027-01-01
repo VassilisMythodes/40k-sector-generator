@@ -16,14 +16,14 @@ use egui::{RichText, Ui};
 
 use sectorforge::sector_model::HexCoord;
 use sectorforge_gui_core::{
-    palette,
+    dialogs, palette,
     ui_kit::{self, labeled},
     widgets,
 };
 
-use crate::builder::project_io::{new_project, NewProjectOptions};
+use crate::builder::project_io::{new_project, size_fault, NewProjectOptions};
 use crate::builder::state::PartialRegenRect;
-use crate::builder::{BuilderState, BuilderWorkspace, ModalKind};
+use crate::builder::{BuilderError, BuilderState, BuilderWorkspace, ModalKind};
 
 const DEBOUNCE_SECONDS: f64 = 0.20;
 
@@ -72,6 +72,9 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 palette::warning(),
                 "◧ Sectors are always square — width and height stay locked equal.",
             );
+            if let Some(fault) = size_fault(&state.config.generation) {
+                ui.colored_label(palette::danger(), fault);
+            }
             ui.add_space(2.0);
             let gen = &mut state.config.generation;
 
@@ -141,13 +144,14 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Min worlds / system",
                 "Fewest worlds any system may hold (schema: min_worlds_per_system).",
                 |ui| {
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut gen.min_worlds_per_system)
-                                .range(0..=20)
-                                .clamp_existing_to_range(false),
-                        )
-                        .changed();
+                    let worlds = egui::DragValue::new(&mut gen.min_worlds_per_system)
+                        .range(0..=20)
+                        .clamp_existing_to_range(false);
+                    if ui.add(worlds).changed() {
+                        let most = &mut gen.max_worlds_per_system;
+                        *most = gen.min_worlds_per_system.max(*most);
+                        changed = true;
+                    }
                 },
             );
             labeled(
@@ -155,13 +159,14 @@ fn show_g1_parameters(ui: &mut Ui, state: &mut BuilderState) {
                 "Max worlds / system",
                 "Most worlds any system may hold (schema: max_worlds_per_system).",
                 |ui| {
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut gen.max_worlds_per_system)
-                                .range(0..=20)
-                                .clamp_existing_to_range(false),
-                        )
-                        .changed();
+                    let worlds = egui::DragValue::new(&mut gen.max_worlds_per_system)
+                        .range(0..=20)
+                        .clamp_existing_to_range(false);
+                    if ui.add(worlds).changed() {
+                        let fewest = &mut gen.min_worlds_per_system;
+                        *fewest = gen.max_worlds_per_system.min(*fewest);
+                        changed = true;
+                    }
                 },
             );
             labeled(
@@ -645,16 +650,24 @@ pub(crate) fn show_preset_launcher(ui: &mut Ui, workspace: &mut BuilderWorkspace
         .on_hover_text("Close the launcher without creating anything")
         .clicked();
     if create {
-        let opts = NewProjectOptions {
-            dest: dest.clone(),
-            id: dest.file_name().unwrap_or("new-sector").to_string(),
-            title: dest.file_name().unwrap_or("New Sector").to_string(),
-            seed: seed.clone(),
-            width: state.config.generation.sector_width,
-            height: state.config.generation.sector_height,
-            preset: Some(preset_id.clone()),
+        let dest = if cfg!(target_arch = "wasm32") {
+            dialogs::in_projects(dest.as_str(), None) // all else is gone with the page
+        } else {
+            Some(dest.clone()).filter(|d| !d.as_str().trim().is_empty())
         };
-        match new_project(opts) {
+        let no_folder = || BuilderError::Refused("type a folder for it first".into());
+        let created = dest.ok_or_else(no_folder).and_then(|dest| {
+            new_project(NewProjectOptions {
+                id: dest.file_name().unwrap_or("new-sector").to_string(),
+                title: dest.file_name().unwrap_or("New Sector").to_string(),
+                dest,
+                seed: seed.clone(),
+                width: state.config.generation.sector_width,
+                height: state.config.generation.sector_height,
+                preset: Some(preset_id.clone()),
+            })
+        });
+        match created {
             Ok(new_state) => {
                 state.feedback.modal = None;
                 workspace.push(new_state);

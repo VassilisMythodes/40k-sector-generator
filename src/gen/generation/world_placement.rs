@@ -40,7 +40,7 @@ pub(super) fn generate_worlds_for_system(
     reroll_suffix: &str,
 ) -> Result<Vec<GeneratedWorld>, SectorError> {
     let min_w = config.generation.min_worlds_per_system;
-    let max_w = config.generation.max_worlds_per_system;
+    let max_w = config.generation.max_worlds_per_system.max(min_w);
     let world_count = if min_w == max_w {
         min_w
     } else {
