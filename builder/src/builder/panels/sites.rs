@@ -176,35 +176,39 @@ fn show_world_roster(ui: &mut Ui, state: &mut BuilderState) {
                 if sys.worlds.is_empty() {
                     continue;
                 }
-                ui_kit::collapsing_section(
-                    ui,
-                    ("sites_roster_sys", sys.id.as_str()),
-                    &format!("{} ({})", sys.name, sys.worlds.len()),
-                    true,
-                    |ui| {
-                        for w in &sys.worlds {
-                            let sel = current.as_ref() == Some(&w.id);
-                            let n = counts.get(&w.id).copied().unwrap_or(0);
-                            let label = if n > 0 {
-                                format!("{} — {} [{n}]", w.name, w.id)
-                            } else {
-                                format!("{} — {}", w.name, w.id)
-                            };
-                            // §BEAUTY: animated selectable plate; the per-world
-                            // site-count badge stays baked into the row label.
-                            let (resp, _) =
-                                card::selectable_plate(ui, ("site_row", &w.id), sel, |ui| {
-                                    ui.label(RichText::new(label));
-                                });
-                            if resp
-                                .on_hover_text("Show this world's sites in the table on the right")
-                                .clicked()
-                            {
-                                pick = Some((sys.id.clone(), w.id.clone()));
+                super::roster::in_view(ui, (&sys.id, sys.worlds.len()), |ui| {
+                    ui_kit::collapsing_section(
+                        ui,
+                        ("sites_roster_sys", sys.id.as_str()),
+                        &format!("{} ({})", sys.name, sys.worlds.len()),
+                        true,
+                        |ui| {
+                            for w in &sys.worlds {
+                                let sel = current.as_ref() == Some(&w.id);
+                                let n = counts.get(&w.id).copied().unwrap_or(0);
+                                let label = if n > 0 {
+                                    format!("{} — {} [{n}]", w.name, w.id)
+                                } else {
+                                    format!("{} — {}", w.name, w.id)
+                                };
+                                // §BEAUTY: animated selectable plate; the per-world
+                                // site-count badge stays baked into the row label.
+                                let (resp, _) =
+                                    card::selectable_plate(ui, ("site_row", &w.id), sel, |ui| {
+                                        ui.label(RichText::new(label));
+                                    });
+                                if resp
+                                    .on_hover_text(
+                                        "Show this world's sites in the table on the right",
+                                    )
+                                    .clicked()
+                                {
+                                    pick = Some((sys.id.clone(), w.id.clone()));
+                                }
                             }
-                        }
-                    },
-                );
+                        },
+                    );
+                });
             }
         });
     if let Some((sid, wid)) = pick {
@@ -332,7 +336,7 @@ fn show_site_list(ui: &mut Ui, state: &mut BuilderState) {
         .map(|w| w.name.to_string())
         .unwrap_or_else(|| world_id.to_string());
     ui.label(RichText::new(format!("Sites on {world_name} ({world_id})")).strong());
-    let Some(report) = state.sites_report.clone() else {
+    let Some(report) = &state.sites_report else {
         ui_kit::placeholder(
             ui,
             "No sites yet — click Regenerate sites at the top to build them.",
@@ -340,11 +344,12 @@ fn show_site_list(ui: &mut Ui, state: &mut BuilderState) {
         return;
     };
     let filter = state.sites_panel.filter_kind;
-    let rows: Vec<&WorldSite> = report
+    let rows: Vec<WorldSite> = report
         .sites
         .iter()
         .filter(|s| s.world_id == world_id)
         .filter(|s| filter.is_none_or(|k| s.kind == k))
+        .cloned()
         .collect();
     if rows.is_empty() {
         ui_kit::placeholder(
@@ -600,7 +605,9 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             .on_hover_text("Add a blank hand-made site you can fill in below")
             .clicked()
         {
-            cfg.manual.push(blank_manual_site(cfg.manual.len()));
+            let id =
+                super::roster::free_id("site-manual-", |id| cfg.manual.iter().any(|s| s.id == id));
+            cfg.manual.push(blank_manual_site(id));
             changed = true;
         }
         ui.colored_label(
@@ -612,6 +619,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
         ui_kit::placeholder(ui, "No hand-added sites yet — click Add site to make one.");
     } else {
         let last_idx = cfg.manual.len().saturating_sub(1);
+        let ids: Vec<_> = cfg.manual.iter().map(|s| s.id.clone()).collect();
         for (idx, s) in cfg.manual.iter_mut().enumerate() {
             ui_kit::collapsing_section(
                 ui,
@@ -627,7 +635,8 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
                 ),
                 idx == last_idx,
                 |ui| {
-                    changed |= manual_site_editor(ui, idx, s, &faction_ids, &world_choices);
+                    changed |= manual_site_editor(ui, idx, s, &ids, &faction_ids, &world_choices);
+                    super::roster::follow_id(&mut state.selection.site_id, &ids[idx], &s.id);
                     if ui
                         .button(RichText::new("🗑  Delete site").color(palette::danger()))
                         .on_hover_text("Remove this hand-added site")
@@ -697,6 +706,7 @@ fn manual_site_editor(
     ui: &mut Ui,
     idx: usize,
     s: &mut WorldSite,
+    ids: &[String],
     faction_ids: &[FactionId],
     world_choices: &[(SystemId, WorldId, String)],
 ) -> bool {
@@ -706,7 +716,11 @@ fn manual_site_editor(
         "ID",
         "Stable identifier for this site (schema: id). Lowercase, no spaces.",
         |ui| {
-            changed |= ui.text_edit_singleline(&mut s.id).changed();
+            let taken = |new: &str| ids.iter().any(|id| id == new);
+            if let Some(id) = super::roster::id_field(ui, &s.id, taken) {
+                s.id = id;
+                changed = true;
+            }
         },
     );
     labeled(
@@ -740,7 +754,7 @@ fn manual_site_editor(
         "Name",
         "Display name of the site (schema: name).",
         |ui| {
-            changed |= ui.text_edit_singleline(&mut s.name).changed();
+            changed |= super::edit_text(ui, &mut s.name, |t| egui::TextEdit::singleline(t));
         },
     );
     labeled(
@@ -794,7 +808,7 @@ fn manual_site_editor(
         "Adventure hook",
         "One-line story seed for the site (schema: hook).",
         |ui| {
-            changed |= ui.text_edit_multiline(&mut s.hook).changed();
+            changed |= super::edit_text(ui, &mut s.hook, |t| egui::TextEdit::multiline(t));
         },
     );
     changed
@@ -859,28 +873,22 @@ fn location_combo(
                     .small()
                     .color(palette::chrome_text_dim()),
             );
-            let mut sys = s.system_id.to_string();
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut sys)
-                        .hint_text("system id")
-                        .desired_width(90.0),
-                )
-                .changed()
-            {
-                s.system_id = SystemId::new(sys.as_str());
+            let field = super::text_field(ui, s.system_id.as_str(), |t| {
+                egui::TextEdit::singleline(t)
+                    .hint_text("system id")
+                    .desired_width(90.0)
+            });
+            if let Some(id) = field.inner {
+                s.system_id = SystemId::new(id.trim());
                 changed = true;
             }
-            let mut w = s.world_id.to_string();
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut w)
-                        .hint_text("world id")
-                        .desired_width(90.0),
-                )
-                .changed()
-            {
-                s.world_id = WorldId::new(w.as_str());
+            let field = super::text_field(ui, s.world_id.as_str(), |t| {
+                egui::TextEdit::singleline(t)
+                    .hint_text("world id")
+                    .desired_width(90.0)
+            });
+            if let Some(id) = field.inner {
+                s.world_id = WorldId::new(id.trim());
                 changed = true;
             }
         });
@@ -898,20 +906,18 @@ fn faction_combo(
     slot: &mut Option<FactionId>,
     faction_ids: &[FactionId],
 ) -> bool {
-    let mut changed = false;
+    let before = slot.clone();
     let current = slot.as_ref().map(|f| f.to_string());
     let label = current.clone().unwrap_or_else(|| "(none)".to_owned());
     ui.horizontal(|ui| {
         let list = ui_kit::combo(salt, label).show_ui(ui, |ui| {
             if ui.selectable_label(slot.is_none(), "(none)").clicked() {
                 *slot = None;
-                changed = true;
             }
             for fid in faction_ids {
                 let selected = current.as_deref() == Some(fid.as_str());
                 if ui.selectable_label(selected, fid.as_str()).clicked() {
                     *slot = Some(fid.clone());
-                    changed = true;
                 }
             }
             ui.separator();
@@ -920,35 +926,29 @@ fn faction_combo(
                     .small()
                     .color(palette::chrome_text_dim()),
             );
-            let mut buf = current.clone().unwrap_or_default();
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut buf)
+            let id = current.as_deref().unwrap_or_default();
+            let field = super::text_field(ui, id, |text| {
+                egui::TextEdit::singleline(text)
                     .hint_text("faction id not in sector")
-                    .desired_width(160.0),
-            );
-            if field.changed() {
-                let trimmed = buf.trim();
-                *slot = if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(FactionId::new(trimmed))
-                };
-                changed = true;
+                    .desired_width(160.0)
+            });
+            if let Some(text) = field.inner {
+                let id = text.trim();
+                *slot = (!id.is_empty()).then(|| FactionId::new(id));
             }
-            field
+            field.response
         });
         super::keep_list_open(ui, list.inner);
         if slot.is_some() && ui.small_button("×").on_hover_text("clear").clicked() {
             *slot = None;
-            changed = true;
         }
     });
-    changed
+    *slot != before
 }
 
-fn blank_manual_site(seq: usize) -> WorldSite {
+fn blank_manual_site(id: String) -> WorldSite {
     WorldSite {
-        id: format!("site-manual-{seq:04}"),
+        id,
         world_id: WorldId::new(""),
         system_id: SystemId::new(""),
         region_kind: None,
@@ -1059,7 +1059,7 @@ mod tests {
     fn manual_site_survives_recompute() {
         let mut state = BuilderState::new_blank("t", "T", "s", 4, 4);
         let mut cfg = SitesConfig::default();
-        let mut s = blank_manual_site(0);
+        let mut s = blank_manual_site("site-manual-0000".into());
         s.name = "Test Vault".into();
         cfg.manual.push(s);
         state.data_catalogs.sites = Some(cfg);

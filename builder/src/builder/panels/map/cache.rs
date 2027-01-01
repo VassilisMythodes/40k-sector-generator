@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sectorforge::subsectors::SubsectorConfig;
 use sectorforge_gui_core::sector_view::SectorMapCache;
 
-use crate::builder::state::MapViewCache;
+use crate::builder::state::{ControlOverlay, MapViewCache};
 use crate::builder::BuilderState;
 
 /// Rebuilds the [`MapViewCache`] if the sector is not the one it was made from.
@@ -49,5 +49,6 @@ pub(in crate::builder::panels) fn refresh_map_cache(state: &mut BuilderState) {
         sector,
         subsectors,
         lookup,
+        tint: (ControlOverlay::None, None),
     });
 }

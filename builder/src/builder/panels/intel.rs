@@ -434,7 +434,7 @@ fn show_add_observer_row(
         if ui
             .add(
                 egui::TextEdit::singleline(&mut text)
-                    .id(id)
+                    .id(id.with("field"))
                     .desired_width(140.0)
                     .hint_text("other observer id…"),
             )

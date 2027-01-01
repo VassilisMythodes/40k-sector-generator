@@ -78,14 +78,13 @@ pub(super) fn show_add_presence_row(
     // §E5: shared candidate computation; the picker widgets below stay
     // WORLD-specific (extra dominance combo, Display tier labels, wrapped layout)
     // — intentional divergence from the CONTROL row.
-    use crate::builder::panels::presence_widgets::{presence_candidates, PresenceCandidates};
+    use crate::builder::panels::presence_widgets::{
+        presence_candidates, PresenceCandidates, NO_FACTIONS,
+    };
     let candidates =
         match presence_candidates(&state.sector.systems[sys_idx].worlds[w_idx], &factions) {
             PresenceCandidates::NoFactions => {
-                ui_kit::placeholder(
-                    ui,
-                    "No factions in the sector roster yet — add some on the Factions tab first.",
-                );
+                ui_kit::placeholder(ui, NO_FACTIONS);
                 return;
             }
             PresenceCandidates::AllPresent => {

@@ -1061,11 +1061,7 @@ fn edit_system_id(ui: &mut Ui, value: &mut SystemId) {
 }
 
 fn optional_text(ui: &mut Ui, value: &mut Option<String>, hint: &str) {
-    let mut buf = value.clone().unwrap_or_default();
-    let resp = ui.add(egui::TextEdit::singleline(&mut buf).hint_text(hint));
-    if resp.changed() {
-        *value = (!buf.trim().is_empty()).then(|| buf.trim().to_string());
-    }
+    super::edit_optional_text(ui, value, |t| egui::TextEdit::singleline(t).hint_text(hint));
 }
 
 /// Friendly, capitalised label for a faction-handling mode. The combo shows this

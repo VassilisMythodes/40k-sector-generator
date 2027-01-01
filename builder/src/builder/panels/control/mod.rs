@@ -517,10 +517,7 @@ fn show_add_presence_row(
         factions,
     ) {
         super::presence_widgets::PresenceCandidates::NoFactions => {
-            ui_kit::placeholder(
-                ui,
-                "No factions in this sector yet. Add some in the FACTIONS tab to assign presence here.",
-            );
+            ui_kit::placeholder(ui, super::presence_widgets::NO_FACTIONS);
             return;
         }
         super::presence_widgets::PresenceCandidates::AllPresent => {
@@ -705,9 +702,12 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
             // §R4 (CTL-3): through EditSystem, so that it is undoable. The transient
             // `primary_factions_locked` table is UI lock state (direct).
             state.primary_factions_locked.remove(&system_id);
-            let id = system_id.clone();
-            if let Err(e) = state.edit_system(id, |s| s.primary_factions = leading_factions(s)) {
-                state.feedback.modal = Some(ModalKind::Message(format!("Edit failed: {e}")));
+            let leading = leading_factions(&state.sector.systems[sys_idx]);
+            if leading != *factions {
+                let id = system_id.clone();
+                if let Err(e) = state.edit_system(id, |s| s.primary_factions = leading) {
+                    state.feedback.modal = Some(ModalKind::Message(format!("Edit failed: {e}")));
+                }
             }
         }
         if factions.is_empty() {
@@ -915,12 +915,13 @@ fn show_contested_summary(ui: &mut Ui, state: &mut BuilderState) {
                 );
                 return;
             }
+            let row = ui.spacing().interact_size.y;
             egui::ScrollArea::vertical()
                 .id_salt("cl3_scroll")
                 .max_height(140.0)
-                .show(ui, |ui| {
-                    for (si, wi, distinct) in contested {
-                        let w = &state.sector.systems[si].worlds[wi];
+                .show_rows(ui, row, contested.len(), |ui, shown| {
+                    for (si, wi, distinct) in &contested[shown] {
+                        let w = &state.sector.systems[*si].worlds[*wi];
                         let label = format!(
                             "{}  ({} distinct claimants, {} claims)",
                             w.name,
@@ -928,7 +929,7 @@ fn show_contested_summary(ui: &mut Ui, state: &mut BuilderState) {
                             w.claims.len()
                         );
                         let wid = w.id.clone();
-                        let sys_id = state.sector.systems[si].id.clone();
+                        let sys_id = state.sector.systems[*si].id.clone();
                         ui.horizontal(|ui| {
                             if ui
                                 .small_button("🌐 Open world")
@@ -964,10 +965,7 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                 .map(|f| (f.id.clone(), f.name.to_string()))
                 .collect();
             if factions.is_empty() {
-                ui_kit::placeholder(
-                    ui,
-                    "No factions in this sector yet. Add some in the FACTIONS tab to convert their claims.",
-                );
+                ui_kit::placeholder(ui, super::presence_widgets::NO_FACTIONS);
                 return;
             }
             let id = egui::Id::new("cl4_bulk_buf");

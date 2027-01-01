@@ -6,6 +6,7 @@
 //! * `Ctrl-Z` / `Cmd-Z` → [`BuilderState::undo`]
 //! * `Ctrl-Y` / `Cmd-Y` → [`BuilderState::redo`]
 //! * `Ctrl-Shift-Z` / `Cmd-Shift-Z` → [`BuilderState::redo`] (mac-style alias)
+//!   (a text field with the cursor keeps these three for its own text)
 //! * `Alt-←` → [`BuilderState::nav_back`] (§LINK3)
 //! * `Alt-→` → [`BuilderState::nav_forward`] (§LINK3)
 //! * `Ctrl-K` / `Cmd-K` → toggle the §41 (N5) command palette
@@ -17,6 +18,7 @@
 
 use egui::{Event, Key, Modifiers};
 
+use super::is_writing;
 use super::map::prompt_is_open;
 use super::save_project::save_everything;
 use crate::builder::{BuilderState, ModalKind};
@@ -28,6 +30,7 @@ pub type Later = fn(&mut BuilderState);
 #[must_use]
 pub fn handle(ctx: &egui::Context, state: &mut BuilderState) -> Option<Later> {
     let ctrl = Modifiers::COMMAND;
+    let writing = is_writing(ctx);
     let [undo, redo, redo_shift, nav_back, nav_forward, palette, save] = [
         (ctrl, Key::Z),
         (ctrl, Key::Y),
@@ -37,7 +40,9 @@ pub fn handle(ctx: &egui::Context, state: &mut BuilderState) -> Option<Later> {
         (ctrl, Key::K),
         (ctrl, Key::S),
     ]
-    .map(|(modifiers, key)| consume(ctx, modifiers, key));
+    .map(|(modifiers, key)| {
+        !(writing && matches!(key, Key::Z | Key::Y)) && consume(ctx, modifiers, key)
+    });
     let asking = prompt_is_open(ctx);
     // §41 (N5): Ctrl-K toggles the command palette. Opening only when no other
     // modal is in the way; re-pressing while it is open closes it. Both writes

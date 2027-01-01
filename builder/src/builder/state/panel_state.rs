@@ -297,14 +297,12 @@ impl Default for MissionsPanelState {
 /// §PER2..§PER3 PERSONAE-tab runtime knobs.
 pub(crate) struct PersonaePanelState {
     pub(crate) auto_recompute: bool,
-    pub(crate) edit_target: Option<String>,
 }
 
 impl Default for PersonaePanelState {
     fn default() -> Self {
         Self {
             auto_recompute: true,
-            edit_target: None,
         }
     }
 }

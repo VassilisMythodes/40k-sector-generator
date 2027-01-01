@@ -145,9 +145,7 @@ fn show_header_actions(ui: &mut Ui, state: &mut BuilderState) {
             .data_catalogs
             .prose
             .as_ref()
-            .and_then(|c| c.overrides.overview.as_deref())
-            .map(|t| !t.trim().is_empty())
-            .unwrap_or(false);
+            .is_some_and(|c| c.overrides.overview.is_some());
         ui.label(format!(
             "{systems} system(s)  ·  {overrides_count} hand-written{}",
             if overview_override {
@@ -226,12 +224,7 @@ fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
     let cfg = state.data_catalogs.prose.get_or_insert_default();
 
     let derived_overview = report.as_ref().map(|r| r.overview.clone());
-    let mut is_override = cfg
-        .overrides
-        .overview
-        .as_ref()
-        .map(|t| !t.trim().is_empty())
-        .unwrap_or(false);
+    let mut is_override = cfg.overrides.overview.is_some();
     let mut changed = false;
 
     ui.horizontal_wrapped(|ui| {
@@ -260,17 +253,13 @@ fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
     });
 
     if is_override {
-        let mut text = cfg.overrides.overview.clone().unwrap_or_default();
-        let resp = ui.add(
-            egui::TextEdit::multiline(&mut text)
+        let text = cfg.overrides.overview.get_or_insert_default();
+        changed |= super::edit_text(ui, text, |t| {
+            egui::TextEdit::multiline(t)
                 .desired_width(f32::INFINITY)
                 .desired_rows(4)
-                .hint_text("Type the sector overview here..."),
-        );
-        if resp.changed() {
-            cfg.overrides.overview = Some(text);
-            changed = true;
-        }
+                .hint_text("Type the sector overview here...")
+        });
     } else if let Some(text) = derived_overview {
         ui.add(
             egui::TextEdit::multiline(&mut text.as_str())
@@ -392,12 +381,7 @@ fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
     };
 
     let cfg = state.data_catalogs.prose.get_or_insert_default();
-    let mut is_override = cfg
-        .overrides
-        .systems
-        .get(&sid)
-        .map(|t| !t.trim().is_empty())
-        .unwrap_or(false);
+    let mut is_override = cfg.overrides.systems.contains_key(&sid);
     let mut changed = false;
 
     ui.horizontal_wrapped(|ui| {
@@ -433,17 +417,13 @@ fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
     });
 
     if is_override {
-        let mut text = cfg.overrides.systems.get(&sid).cloned().unwrap_or_default();
-        let resp = ui.add(
-            egui::TextEdit::multiline(&mut text)
+        let text = cfg.overrides.systems.entry(sid.clone()).or_default();
+        changed |= super::edit_text(ui, text, |t| {
+            egui::TextEdit::multiline(t)
                 .desired_width(f32::INFINITY)
                 .desired_rows(8)
-                .hint_text("Type this system's prose here..."),
-        );
-        if resp.changed() {
-            cfg.overrides.systems.insert(sid.clone(), text);
-            changed = true;
-        }
+                .hint_text("Type this system's prose here...")
+        });
         if !entry.derived_paragraphs.is_empty() {
             ui.collapsing("Generated text (for reference)", |ui| {
                 for p in &entry.derived_paragraphs {

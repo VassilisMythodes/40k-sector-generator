@@ -224,18 +224,14 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
         ui.add_space(2.0);
 
         // name (schema: name)
-        let name_key = egui::Id::new(("region_name_buf", id.as_str()));
-        let name_src = region.name.clone();
         labeled(
             ui,
             "Display name",
             "Friendly name shown in the region list and tooltips (schema: name).",
             |ui| {
-                let (name, resp) =
-                    crate::builder::panels::persistent_singleline(ui, name_key, &name_src);
-                if resp.lost_focus() && name != name_src {
+                let field = super::text_field(ui, &region.name, |t| egui::TextEdit::singleline(t));
+                if let Some(name) = field.inner {
                     let _ = state.update_region(&id, |r| r.name = name.clone());
-                    crate::builder::panels::persistent_text_clear(ui, name_key);
                 }
             },
         );
@@ -695,10 +691,9 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
             ui.horizontal(|ui| {
                 ui_kit::combo(("region_cfg_kind", i), entry.kind.label()).show_ui(ui, |ui| {
                     for k in RegionConditionKind::ALL {
-                        if ui.selectable_label(entry.kind == *k, k.label()).clicked() {
-                            entry.kind = *k;
-                            changed = true;
-                        }
+                        changed |= ui
+                            .selectable_value(&mut entry.kind, *k, k.label())
+                            .changed();
                     }
                 });
                 ui.label("weight")
@@ -713,21 +708,11 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
                     .changed();
                 ui.label("label")
                     .on_hover_text("Optional custom name for this phenomenon (schema: label).");
-                let label_key = egui::Id::new(("region_cfg_label_buf", i));
-                let label_src = entry.label.clone().unwrap_or_default();
-                let (label_buf, resp) =
-                    crate::builder::panels::persistent_singleline(ui, label_key, &label_src);
-                if resp.lost_focus() {
-                    let new = if label_buf.is_empty() {
-                        None
-                    } else {
-                        Some(label_buf)
-                    };
-                    if new != entry.label {
-                        entry.label = new;
-                        changed = true;
-                    }
-                    crate::builder::panels::persistent_text_clear(ui, label_key);
+                let label = entry.label.as_deref().unwrap_or_default();
+                let field = super::text_field(ui, label, |t| egui::TextEdit::singleline(t));
+                if let Some(label) = field.inner {
+                    entry.label = (!label.is_empty()).then_some(label);
+                    changed = true;
                 }
                 if ui
                     .button(RichText::new("×").color(palette::danger()))

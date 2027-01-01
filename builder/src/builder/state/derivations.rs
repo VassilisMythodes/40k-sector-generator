@@ -409,10 +409,12 @@ impl BuilderState {
         let cfg = self.data_catalogs.relations.clone().unwrap_or_default();
         let threshold = self.config.generation.relations.min_world_presence;
         let matrix = sectorforge::relations::derive_with_threshold(&self.sector, &cfg, threshold);
-        self.sector.relations = std::sync::Arc::new(matrix);
-        self.dirty = true;
+        if digest_input(&matrix) != digest_input(&*self.sector.relations) {
+            self.sector.relations = std::sync::Arc::new(matrix);
+            self.dirty = true;
+            self.trigger_auto_save();
+        }
         self.mark_validation_dirty();
-        self.trigger_auto_save();
         // §39 table: the relations config also feeds the briefing pack, so a
         // relations-catalog edit (which routes here) leaves briefing stale.
         self.derivations.invalidate(&[DepClass::RelationsCfg]);

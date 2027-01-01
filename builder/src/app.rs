@@ -1,6 +1,6 @@
 use crate::builder::panels::{
-    conflict_resolver, generate_random, generation, iterative_gen, nav, new_project, open_project,
-    search, shortcuts, status,
+    self, conflict_resolver, generate_random, generation, iterative_gen, nav, new_project,
+    open_project, search, shortcuts, status,
 };
 use crate::builder::state::ConfirmAction;
 use crate::builder::{project_io, BuilderState, BuilderWorkspace, ModalKind};
@@ -18,6 +18,8 @@ pub struct BuilderApp {
     later: Option<shortcuts::Later>,
     /// Input for the next picture.
     waiting: Vec<egui::Event>,
+    /// Whether a field holds a text that the project does not have yet.
+    pub typing: bool,
 }
 
 impl BuilderApp {
@@ -40,6 +42,7 @@ impl BuilderApp {
             applied_theme: None,
             later: None,
             waiting: Vec::new(),
+            typing: false,
         }
     }
 
@@ -172,8 +175,11 @@ impl BuilderApp {
 
         if let Some(now) = now {
             self.later = None;
-            now(self.workspace.active_mut());
-            if let Some(field) = field {
+            let state = self.workspace.active_mut();
+            let place = state.current_focus();
+            now(state);
+            // At another place the field belongs to another entry.
+            if let Some(field) = field.filter(|_| state.current_focus() == place) {
                 ctx.memory_mut(|m| m.request_focus(field));
             }
         }
@@ -182,6 +188,7 @@ impl BuilderApp {
         }
 
         self.show_modal(ctx);
+        self.typing = panels::after_picture(ctx);
     }
 
     fn pump_active_state(&mut self, ctx: &egui::Context) {
@@ -470,6 +477,8 @@ mod tests {
     use sectorforge::sector_model::HexCoord;
     use sectorforge::validation::{Severity, ValidationIssue};
     use sectorforge_gui_core::ui_kit;
+
+    mod fields;
 
     /// The whole program on a screen that nobody sees.
     struct Screen {

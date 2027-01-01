@@ -32,7 +32,7 @@ pub mod workspace;
 #[cfg(test)]
 mod job_test;
 #[cfg(test)]
-mod smoke_test;
+pub(crate) mod smoke_test;
 
 pub use analytics_run::AnalyticsState;
 pub use command::BuilderCommand;

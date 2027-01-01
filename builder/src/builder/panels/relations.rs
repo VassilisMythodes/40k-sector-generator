@@ -190,9 +190,10 @@ fn show_settings(ui: &mut Ui, state: &mut BuilderState) {
         "Only factions that appear on at least this many worlds get a row in the matrix (schema: min_world_presence).",
         |ui| {
             ui.horizontal(|ui| {
-                if ui.add(egui::Slider::new(&mut min_pres, 1..=10)).changed() {
-                    gen_changed = true;
-                }
+                let slider = egui::Slider::new(&mut min_pres, 1..=10);
+                gen_changed = ui
+                    .add(slider.clamping(egui::SliderClamping::Edits))
+                    .changed();
                 ui.colored_label(
                     palette::chrome_text_dim(),
                     "factions present on ≥ this many worlds",
@@ -557,17 +558,9 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.label(RichText::new("Reason for this override").italics());
-        let mut buf = ov.reason.clone().unwrap_or_default();
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut buf)
-                    .hint_text("why is this pair pinned? (optional)"),
-            )
-            .changed()
-        {
-            ov.reason = if buf.is_empty() { None } else { Some(buf) };
-            changed = true;
-        }
+        changed |= super::edit_optional_text(ui, &mut ov.reason, |text| {
+            egui::TextEdit::singleline(text).hint_text("why is this pair pinned? (optional)")
+        });
     });
 
     let pinned = ov_has_any_value(&ov);
@@ -704,24 +697,16 @@ fn override_combo<T: Copy + PartialEq>(
     labeled(ui, label, help, |ui| {
         let current_label = field.map_or("(inherit)", |v| names(v).0);
         ui_kit::combo(id_salt, current_label).show_ui(ui, |ui| {
-            if ui
-                .selectable_label(field.is_none(), "(inherit)")
+            changed |= ui
+                .selectable_value(field, None, "(inherit)")
                 .on_hover_text("Keep whatever the rules derive for this pair")
-                .clicked()
-            {
-                *field = None;
-                changed = true;
-            }
+                .changed();
             for &v in variants {
                 let (name, slug) = names(v);
-                if ui
-                    .selectable_label(*field == Some(v), name)
+                changed |= ui
+                    .selectable_value(field, Some(v), name)
                     .on_hover_text(format!("key: {slug}"))
-                    .clicked()
-                {
-                    *field = Some(v);
-                    changed = true;
-                }
+                    .changed();
             }
         });
     });
@@ -732,14 +717,10 @@ fn stance_combo(ui: &mut Ui, id_salt: &str, field: &mut Stance) -> bool {
     let mut changed = false;
     ui_kit::combo(id_salt, field.label()).show_ui(ui, |ui| {
         for v in STANCES {
-            if ui
-                .selectable_label(*field == *v, v.label())
+            changed |= ui
+                .selectable_value(field, *v, v.label())
                 .on_hover_text(format!("key: {}", v.as_slug()))
-                .clicked()
-            {
-                *field = *v;
-                changed = true;
-            }
+                .changed();
         }
     });
     changed
@@ -760,7 +741,7 @@ fn u8_slider(ui: &mut Ui, label: &str, help: &str, field: &mut Option<u8>, deriv
         let mut value = field.unwrap_or(derived);
         let resp = ui.add_enabled(
             enabled,
-            egui::Slider::new(&mut value, 0..=100).clamping(egui::SliderClamping::Always),
+            egui::Slider::new(&mut value, 0..=100).clamping(egui::SliderClamping::Edits),
         );
         if resp.changed() {
             *field = Some(value);
@@ -796,23 +777,12 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
     let header = egui::CollapsingHeader::new(header).id_salt("rel_pinned");
     header.show(ui, |ui| {
         for (idx, row) in cfg.pair_overrides.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("{} ↔ {}", row.a, row.b)).monospace());
                 if stance_combo(ui, &format!("rel_po_st_{idx}"), &mut row.stance) {
                     changed = true;
                 }
-                let mut cause = row.cause.clone().unwrap_or_default();
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut cause)
-                            .hint_text("why? (optional)")
-                            .desired_width(220.0),
-                    )
-                    .changed()
-                {
-                    row.cause = if cause.is_empty() { None } else { Some(cause) };
-                    changed = true;
-                }
+                changed |= cause_field(ui, &mut row.cause);
                 if ui
                     .button(RichText::new("🗑").color(palette::danger()))
                     .on_hover_text("Remove this pin")
@@ -829,20 +799,20 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
         if factions.len() < 2 {
             ui_kit::placeholder(ui, "Add at least two factions before pinning a pair.");
         } else {
-            let a_default = factions[0].clone();
-            let b_default = factions[1].clone();
-            let mut add_a = a_default;
-            let mut add_b = b_default;
-            let mut add_stance = Stance::Neutral;
-            ui.horizontal(|ui| {
+            let key = egui::Id::new("rel_po_add");
+            let (mut add_a, mut add_b, mut add_stance) = ui
+                .data(|d| d.get_temp::<(FactionId, FactionId, Stance)>(key))
+                .filter(|(a, b, _)| factions.contains(a) && factions.contains(b))
+                .unwrap_or_else(|| (factions[0].clone(), factions[1].clone(), Stance::Neutral));
+            ui.horizontal_wrapped(|ui| {
                 faction_combo(ui, "rel_po_add_a", &factions, &mut add_a);
                 faction_combo(ui, "rel_po_add_b", &factions, &mut add_b);
                 stance_combo(ui, "rel_po_add_st", &mut add_stance);
                 if ui
-                    .button("➕  Add")
+                    .add_enabled(add_a != add_b, egui::Button::new("➕  Add"))
                     .on_hover_text("Pin this faction pair to the chosen stance")
+                    .on_disabled_hover_text("Choose two different factions")
                     .clicked()
-                    && add_a != add_b
                 {
                     let (lo, hi) = if add_a <= add_b {
                         (add_a.to_string(), add_b.to_string())
@@ -859,6 +829,7 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
                     changed = true;
                 }
             });
+            ui.data_mut(|d| d.insert_temp(key, (add_a, add_b, add_stance)));
         }
     });
 
@@ -877,6 +848,14 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
             action: ConfirmAction::DeleteRelationPair(idx),
         });
     }
+}
+
+fn cause_field(ui: &mut Ui, cause: &mut Option<String>) -> bool {
+    super::edit_optional_text(ui, cause, |text| {
+        egui::TextEdit::singleline(text)
+            .hint_text("why? (optional)")
+            .desired_width(220.0)
+    })
 }
 
 fn faction_combo(ui: &mut Ui, id_salt: &str, options: &[FactionId], value: &mut FactionId) {
@@ -906,42 +885,21 @@ fn show_kind_rules(ui: &mut Ui, state: &mut BuilderState) {
     let header = egui::CollapsingHeader::new(header).id_salt("rel_kind_rules");
     header.show(ui, |ui| {
         for (idx, row) in cfg.kind_rules.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut row.a)
-                            .desired_width(140.0)
-                            .hint_text("type A (e.g. ork)"),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut row.b)
-                            .desired_width(140.0)
-                            .hint_text("type B (e.g. tyranid)"),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
+            ui.horizontal_wrapped(|ui| {
+                changed |= super::edit_text(ui, &mut row.a, |text| {
+                    egui::TextEdit::singleline(text)
+                        .desired_width(140.0)
+                        .hint_text("type A (e.g. ork)")
+                });
+                changed |= super::edit_text(ui, &mut row.b, |text| {
+                    egui::TextEdit::singleline(text)
+                        .desired_width(140.0)
+                        .hint_text("type B (e.g. tyranid)")
+                });
                 if stance_combo(ui, &format!("rel_kr_st_{idx}"), &mut row.stance) {
                     changed = true;
                 }
-                let mut cause = row.cause.clone().unwrap_or_default();
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut cause)
-                            .hint_text("why? (optional)")
-                            .desired_width(220.0),
-                    )
-                    .changed()
-                {
-                    row.cause = if cause.is_empty() { None } else { Some(cause) };
-                    changed = true;
-                }
+                changed |= cause_field(ui, &mut row.cause);
                 if ui
                     .button(RichText::new("🗑").color(palette::danger()))
                     .on_hover_text("Remove this rule")
@@ -1002,27 +960,17 @@ fn show_disposition_rules(ui: &mut Ui, state: &mut BuilderState) {
     let header = egui::CollapsingHeader::new(header).id_salt("rel_disposition_rules");
     header.show(ui, |ui| {
         for (idx, row) in cfg.disposition_rules.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut row.a)
-                            .desired_width(140.0)
-                            .hint_text("disposition A"),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut row.b)
-                            .desired_width(140.0)
-                            .hint_text("disposition B"),
-                    )
-                    .changed()
-                {
-                    changed = true;
-                }
+            ui.horizontal_wrapped(|ui| {
+                changed |= super::edit_text(ui, &mut row.a, |text| {
+                    egui::TextEdit::singleline(text)
+                        .desired_width(140.0)
+                        .hint_text("disposition A")
+                });
+                changed |= super::edit_text(ui, &mut row.b, |text| {
+                    egui::TextEdit::singleline(text)
+                        .desired_width(140.0)
+                        .hint_text("disposition B")
+                });
                 if ui
                     .add(
                         egui::DragValue::new(&mut row.delta)
@@ -1037,18 +985,7 @@ fn show_disposition_rules(ui: &mut Ui, state: &mut BuilderState) {
                 {
                     changed = true;
                 }
-                let mut cause = row.cause.clone().unwrap_or_default();
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut cause)
-                            .hint_text("why? (optional)")
-                            .desired_width(220.0),
-                    )
-                    .changed()
-                {
-                    row.cause = if cause.is_empty() { None } else { Some(cause) };
-                    changed = true;
-                }
+                changed |= cause_field(ui, &mut row.cause);
                 if ui
                     .button(RichText::new("🗑").color(palette::danger()))
                     .on_hover_text("Remove this rule")

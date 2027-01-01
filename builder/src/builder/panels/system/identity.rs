@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use egui::{RichText, Ui};
+use egui::{RichText, TextEdit, Ui};
 
 use sectorforge::ids::SystemId;
 use sectorforge::sector_model::{HexCoord, SystemKind};
 use sectorforge_gui_core::{palette, ui_kit};
 
 use crate::builder::command::BuilderCommand;
+use crate::builder::panels::{roster, text_field};
 use crate::builder::state::ModalKind;
 use crate::builder::BuilderState;
 
@@ -20,11 +21,13 @@ pub(super) fn show_identity_section(ui: &mut Ui, state: &mut BuilderState, sys_i
         let id = sys.id.clone();
         let coord = sys.coord;
         let kind = sys.kind;
-        let name_buf_key = egui::Id::new(("sys_identity_name_buf", id.as_str()));
-        let kind_choice_key = egui::Id::new(("sys_identity_kind_choice", id.as_str()));
-        let coord_q_key = egui::Id::new(("sys_identity_coord_q", id.as_str()));
-        let coord_r_key = egui::Id::new(("sys_identity_coord_r", id.as_str()));
-        let source_name = sys.name.to_string();
+        // A choice waits for its button under what the system says now, so it is gone when the
+        // system changes in another way.
+        let kind_choice_key =
+            egui::Id::new(("sys_identity_kind_choice", id.as_str(), kind.as_slug()));
+        let coord_q_key = egui::Id::new(("sys_identity_coord_q", id.as_str(), coord));
+        let coord_r_key = egui::Id::new(("sys_identity_coord_r", id.as_str(), coord));
+        let source_name = sys.name.clone();
         // Persist q/r across frames so DragValue edits survive until the
         // user clicks "Apply coord". Without this the locals reseed from
         // `coord` next frame and the in-flight value is lost.
@@ -42,8 +45,7 @@ pub(super) fn show_identity_section(ui: &mut Ui, state: &mut BuilderState, sys_i
             .data_mut(|d| d.get_temp::<SystemKind>(kind_choice_key))
             .unwrap_or(kind);
 
-        let mut name_buf = String::new();
-        let mut name_changed = false;
+        let mut new_name = None;
         egui::Grid::new("sys_identity_grid")
             .num_columns(2)
             .show(ui, |ui| {
@@ -53,10 +55,7 @@ pub(super) fn show_identity_section(ui: &mut Ui, state: &mut BuilderState, sys_i
                 ui.end_row();
                 ui.label("Name")
                     .on_hover_text("Display name shown in lists and on the map (schema: name).");
-                let (buf, resp) =
-                    crate::builder::panels::persistent_singleline(ui, name_buf_key, &source_name);
-                name_buf = buf;
-                name_changed = resp.lost_focus();
+                new_name = text_field(ui, &source_name, |t| TextEdit::singleline(t)).inner;
                 ui.end_row();
                 ui.label("Coordinate")
                     .on_hover_text("Sector grid cell, column q / row r (schema: coord). Click Apply coordinate to move.");
@@ -109,26 +108,17 @@ pub(super) fn show_identity_section(ui: &mut Ui, state: &mut BuilderState, sys_i
                 ui.end_row();
             });
 
-        ui.horizontal(|ui| {
-            if (ui
-                .button("Apply name")
-                .on_hover_text("Rename this system")
-                .clicked()
-                || name_changed)
-                && name_buf != *state.sector.systems[sys_idx].name
-            {
-                let from = state.sector.systems[sys_idx].name.to_string();
-                let cmd = BuilderCommand::RenameSystem {
-                    id: id.clone(),
-                    from,
-                    to: name_buf.clone(),
-                };
-                if let Err(e) = state.run(cmd) {
-                    state.feedback.modal = Some(ModalKind::Message(format!("Rename failed: {e}")));
-                } else {
-                    crate::builder::panels::persistent_text_clear(ui, name_buf_key);
-                }
+        if let Some(to) = new_name {
+            let cmd = BuilderCommand::RenameSystem {
+                id: id.clone(),
+                from: source_name.to_string(),
+                to,
+            };
+            if let Err(e) = state.run(cmd) {
+                state.feedback.modal = Some(ModalKind::Message(format!("Rename failed: {e}")));
             }
+        }
+        ui.horizontal(|ui| {
             if ui
                 .button("Apply coordinate")
                 .on_hover_text("Move this system to the entered grid cell")
@@ -219,7 +209,6 @@ pub(super) fn show_star_section(
             egui::CollapsingHeader::new("Star")
                 .default_open(false)
                 .show(ui, |ui| {
-                    let sys_id_key = state.sector.systems[sys_idx].id.as_str().to_string();
                     let mut has_star = state.sector.systems[sys_idx].star.is_some();
                     let mut toggle_star = false;
                     if ui
@@ -231,68 +220,51 @@ pub(super) fn show_star_section(
                     }
                     let mut star_buf = state.sector.systems[sys_idx].star.clone();
                     let mut field_changed = false;
-                    let (code_key, name_key, spectral_key) = (
-                        egui::Id::new(("sys_star_code_buf", sys_id_key.as_str())),
-                        egui::Id::new(("sys_star_name_buf", sys_id_key.as_str())),
-                        egui::Id::new(("sys_star_spectral_buf", sys_id_key.as_str())),
-                    );
-                    let mut new_code = String::new();
-                    let mut new_name = String::new();
-                    let mut new_spectral = String::new();
                     if let Some(star) = star_buf.as_mut() {
-                        let code_src = star.colour_code.to_string();
-                        let name_src = star.colour_name.to_string();
-                        let spectral_src = star
-                            .spectral_type
-                            .as_ref()
-                            .map(|s| s.to_string())
-                            .unwrap_or_default();
                         egui::Grid::new("sys_star_grid")
                             .num_columns(2)
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.colored_label(
-                                        palette::star_color(&code_src),
+                                        palette::star_color(&star.colour_code),
                                         RichText::new("⬛").small(),
                                     );
                                     ui.label("Colour class").on_hover_text(
                                         "Spectral colour class, e.g. G or M (schema: colour_code). Sets the star's tint on the map.",
                                     );
                                 });
-                                let (buf, resp) = crate::builder::panels::persistent_singleline(
-                                    ui, code_key, &code_src,
-                                );
-                                new_code = buf;
-                                field_changed |= resp.lost_focus();
+                                let code = text_field(ui, &star.colour_code, |t| {
+                                    TextEdit::singleline(t)
+                                });
+                                if let Some(code) = code.inner {
+                                    star.colour_code = code.into();
+                                    field_changed = true;
+                                }
                                 ui.end_row();
                                 ui.label("Colour name").on_hover_text(
                                     "Human name for the colour, e.g. Yellow (schema: colour_name).",
                                 );
-                                let (buf, resp) = crate::builder::panels::persistent_singleline(
-                                    ui, name_key, &name_src,
-                                );
-                                new_name = buf;
-                                field_changed |= resp.lost_focus();
+                                let name = text_field(ui, &star.colour_name, |t| {
+                                    TextEdit::singleline(t)
+                                });
+                                if let Some(name) = name.inner {
+                                    star.colour_name = name.into();
+                                    field_changed = true;
+                                }
                                 ui.end_row();
                                 ui.label("Spectral type").on_hover_text(
                                     "Optional detailed spectral type, e.g. G2V (schema: spectral_type). Leave blank if unknown.",
                                 );
-                                let (buf, resp) = crate::builder::panels::persistent_singleline(
-                                    ui,
-                                    spectral_key,
-                                    &spectral_src,
-                                );
-                                new_spectral = buf;
-                                field_changed |= resp.lost_focus();
+                                let spectral = star.spectral_type.as_deref().unwrap_or_default();
+                                let spectral =
+                                    text_field(ui, spectral, |t| TextEdit::singleline(t));
+                                if let Some(text) = spectral.inner {
+                                    star.spectral_type =
+                                        (!text.trim().is_empty()).then(|| text.into());
+                                    field_changed = true;
+                                }
                                 ui.end_row();
                             });
-                        star.colour_code = Arc::from(new_code.as_str());
-                        star.colour_name = Arc::from(new_name.as_str());
-                        star.spectral_type = if new_spectral.trim().is_empty() {
-                            None
-                        } else {
-                            Some(Arc::from(new_spectral.as_str()))
-                        };
                     }
 
                     // §R4: both the present-toggle and the colour/spectral field edits
@@ -338,10 +310,6 @@ pub(super) fn show_star_section(
                         if let Err(e) = state.run(cmd) {
                             state.feedback.modal =
                                 Some(ModalKind::Message(format!("Star update failed: {e}")));
-                        } else {
-                            crate::builder::panels::persistent_text_clear(ui, code_key);
-                            crate::builder::panels::persistent_text_clear(ui, name_key);
-                            crate::builder::panels::persistent_text_clear(ui, spectral_key);
                         }
                     }
                 })
@@ -353,64 +321,21 @@ pub(super) fn show_star_section(
 
 pub(super) fn show_tags_notes_section(ui: &mut Ui, state: &mut BuilderState, sys_idx: usize) {
     ui_kit::collapsing_section(ui, "sys_tags_notes", "Tags + Notes", false, |ui| {
-        let sys_id_key = state.sector.systems[sys_idx].id.as_str().to_string();
-        let tags_key = egui::Id::new(("sys_tags_buf", sys_id_key.as_str()));
-        let notes_key = egui::Id::new(("sys_notes_buf", sys_id_key.as_str()));
-        let tags_src = state.sector.systems[sys_idx]
-            .tags
-            .iter()
-            .map(|t| t.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        let notes_src = state.sector.systems[sys_idx]
-            .notes
-            .iter()
-            .map(|t| t.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let sys = &state.sector.systems[sys_idx];
+        let sys_id = sys.id.clone();
+        let (mut tags, mut notes) = (sys.tags.clone(), sys.notes.clone());
         ui.label("Tags").on_hover_text(
             "Free-form labels, comma-separated (schema: tags). Used for filtering and flavour.",
         );
-        let (tags_buf, tags_resp) =
-            crate::builder::panels::persistent_singleline(ui, tags_key, &tags_src);
-        let tags_changed = tags_resp.lost_focus();
+        let mut changed = roster::csv_field(ui, &mut tags, ",", "");
         ui.label("Notes")
             .on_hover_text("GM notes, one per line (schema: notes).");
-        let (notes_buf, notes_resp) =
-            crate::builder::panels::persistent_multiline(ui, notes_key, &notes_src);
-        let notes_changed = notes_resp.lost_focus();
-        if tags_changed {
-            // §R4: tags edit rides an EditSystem clone (was a direct
-            // `systems[i].tags` write) so it lands on the undo log.
-            let sys_id = state.sector.systems[sys_idx].id.clone();
-            if let Err(e) = state.edit_system(sys_id, |sys| {
-                sys.tags = tags_buf
-                    .split(',')
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-                    .map(Arc::from)
-                    .collect();
-            }) {
+        changed |= roster::list_field(ui, &mut notes, "\n", |t| TextEdit::multiline(t));
+        if changed {
+            // §R4: tags and notes ride an EditSystem clone (was a direct
+            // `systems[i]` write) so they land on the undo log.
+            if let Err(e) = state.edit_system(sys_id, |sys| (sys.tags, sys.notes) = (tags, notes)) {
                 state.feedback.modal = Some(ModalKind::Message(format!("System edit failed: {e}")));
-            } else {
-                crate::builder::panels::persistent_text_clear(ui, tags_key);
-            }
-        }
-        if notes_changed {
-            // §R4: notes edit rides an EditSystem clone (was a direct
-            // `systems[i].notes` write) so it lands on the undo log.
-            let sys_id = state.sector.systems[sys_idx].id.clone();
-            if let Err(e) = state.edit_system(sys_id, |sys| {
-                sys.notes = notes_buf
-                    .lines()
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-                    .map(Arc::from)
-                    .collect();
-            }) {
-                state.feedback.modal = Some(ModalKind::Message(format!("System edit failed: {e}")));
-            } else {
-                crate::builder::panels::persistent_text_clear(ui, notes_key);
             }
         }
     });

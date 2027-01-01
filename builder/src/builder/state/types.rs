@@ -500,14 +500,20 @@ pub struct MapViewCache {
     pub sector: std::sync::Weak<sectorforge::sector_model::GeneratedSector>,
     pub subsectors: Vec<sectorforge::subsectors::Subsector>,
     pub lookup: sectorforge_gui_core::sector_view::SectorMapCache,
+    /// The colours of the overlay that the MAP tab showed last.
+    pub tint: (
+        ControlOverlay,
+        Option<std::collections::HashMap<SystemId, sectorforge_gui_core::heatmap::HeatCell>>,
+    ),
 }
 
 /// §35 T5: cached per-system bitmap preview. The SYSTEM tab renders the focused
 /// system through the same `system_map` PNG renderer the exporter uses, uploads
-/// it once as an egui texture, and reuses it until `key` changes (system id /
-/// theme / faction_fill / scale).
+/// it once as an egui texture, and reuses it until the sector changes (as in
+/// [`MapViewCache`]) or `key` does (system id / theme / faction_fill / scale).
 pub struct SystemBitmapPreview {
     pub key: String,
+    pub sector: std::sync::Weak<sectorforge::sector_model::GeneratedSector>,
     pub texture: egui::TextureHandle,
     /// Pixel dimensions of the rendered image, for aspect-correct display.
     pub size: [usize; 2],

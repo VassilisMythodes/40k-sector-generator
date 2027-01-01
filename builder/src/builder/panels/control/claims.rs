@@ -12,7 +12,8 @@ use sectorforge::sector_model::{ClaimType, FactionClaim};
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit;
 
-use crate::builder::panels::presence_widgets::claim_chip_colours;
+use crate::builder::panels::presence_widgets::{claim_chip_colours, NO_FACTIONS};
+use crate::builder::panels::roster::in_view;
 use crate::builder::state::{EntityRef, ModalKind};
 use crate::builder::BuilderState;
 
@@ -100,8 +101,11 @@ pub(super) fn show_world_list(ui: &mut Ui, state: &mut BuilderState) {
                         return;
                     }
                     for (si, wi) in rows {
-                        show_world_row(ui, state, si, wi, &factions);
-                        ui.add_space(2.0);
+                        let id = state.sector.systems[si].worlds[wi].id.clone();
+                        in_view(ui, id, |ui| {
+                            show_world_row(ui, state, si, wi, &factions);
+                            ui.add_space(2.0);
+                        });
                     }
                 });
         },
@@ -218,10 +222,7 @@ fn show_add_claim_row(
     factions: &[(FactionId, String)],
 ) {
     if factions.is_empty() {
-        ui_kit::placeholder(
-            ui,
-            "No factions in this sector yet. Add some in the FACTIONS tab to record claims.",
-        );
+        ui_kit::placeholder(ui, NO_FACTIONS);
         return;
     }
     let row_id = egui::Id::new(("cl_add_claim", wid.as_str()));
@@ -236,9 +237,12 @@ fn show_add_claim_row(
         claim_type: ClaimType::LegalSovereignty,
         strength: 50,
     };
-    let mut buf: AddBuf = ui.data_mut(|d| d.get_temp::<AddBuf>(row_id).unwrap_or(default));
+    let mut buf: AddBuf = ui
+        .data(|d| d.get_temp::<AddBuf>(row_id))
+        .filter(|b| factions.iter().any(|(id, _)| *id == b.faction))
+        .unwrap_or(default);
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Add claim:");
         let label = factions
             .iter()

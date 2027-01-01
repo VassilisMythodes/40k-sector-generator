@@ -71,6 +71,12 @@ impl BuilderState {
     /// matches the spec's "soft" invariant policy outside of export.
     pub fn run(&mut self, mut cmd: BuilderCommand) -> Result<(), BuilderError> {
         cmd.apply(self.sector_mut())?;
+        if let BuilderCommand::AutoAssignArchetypes { before, .. } = &cmd {
+            let mut old = before.iter().zip(&self.sector.systems);
+            if old.all(|((_, old), system)| *old == system.archetype) {
+                return Ok(()); // not a step, so what was taken back can still be redone
+            }
+        }
         // Audit finding #8: `EditCatalog::apply` is a no-op on the sector; the
         // catalog/override slice it carries is swapped here, sequentially after
         // the (borrowed-mut) sector apply, so the two never borrow at once. The

@@ -37,7 +37,7 @@ use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
 use sectorforge::hooks::{Hook, HookAnchor, HookKind, HooksConfig};
-use sectorforge::ids::{RouteId, SystemId, WorldId};
+use sectorforge::ids::{HookId, RouteId, SystemId, WorldId};
 
 use crate::builder::state::{BuilderTab, ConfirmAction, EntityRef, ModalKind};
 use crate::builder::BuilderState;
@@ -90,9 +90,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         .show_inside(ui, |ui| {
             show_filter_row(ui, state);
             ui.separator();
-            egui::ScrollArea::vertical()
-                .auto_shrink([false; 2])
-                .show(ui, |ui| show_hook_list(ui, state));
+            show_hook_list(ui, state);
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -204,7 +202,7 @@ fn show_filter_row(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_hook_list(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Ranked by drama").strong());
-    let Some(report) = state.hooks_report.clone() else {
+    let Some(report) = &state.hooks_report else {
         ui_kit::placeholder(
             ui,
             "No hooks yet — press “Regenerate hooks” above to build them from your sector.",
@@ -224,12 +222,13 @@ fn show_hook_list(ui: &mut Ui, state: &mut BuilderState) {
         );
         return;
     }
-    let selected = state.selection.hook_id.clone();
+    let mut picked: Option<(Hook, bool)> = None;
     // §COLUMNS — compact rail rows: a selectable title line per hook with
     // kind / weight subline + click-to-highlight; full fields and the anchor
     // deep-link live in the detail card on the right.
-    for h in &rows {
-        let is_selected = selected.as_deref() == Some(h.id.as_str());
+    super::roster::long_list(ui, rows.len(), |ui, i| {
+        let h = rows[i];
+        let is_selected = state.selection.hook_id.as_deref() == Some(h.id.as_str());
         let (resp, focus_clicked) =
             card::selectable_plate(ui, ("hook_row", &h.id), is_selected, |ui| {
                 card::text_and_end(
@@ -267,15 +266,17 @@ fn show_hook_list(ui: &mut Ui, state: &mut BuilderState) {
                     },
                 )
             });
-        if focus_clicked {
-            state.selection.hook_id = Some(h.id.to_string());
-            state.hooks_panel.edit_target = Some(h.id.to_string());
-            state.focus_entity(anchor_link(&h.anchor).1);
-        } else if resp.clicked() {
-            state.selection.hook_id = Some(h.id.to_string());
-            state.hooks_panel.edit_target = Some(h.id.to_string());
+        if focus_clicked || resp.clicked() {
+            picked = Some((h.clone(), focus_clicked));
         }
         ui.separator();
+    });
+    if let Some((h, focus)) = picked {
+        state.selection.hook_id = Some(h.id.to_string());
+        state.hooks_panel.edit_target = Some(h.id.to_string());
+        if focus {
+            state.focus_entity(anchor_link(&h.anchor).1);
+        }
     }
 }
 
@@ -432,7 +433,9 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             .on_hover_text("Add a blank hook you can write yourself.")
             .clicked()
         {
-            cfg.manual.push(blank_manual_hook(cfg.manual.len()));
+            let id =
+                super::roster::free_id("hook-manual-", |id| cfg.manual.iter().any(|h| h.id == id));
+            cfg.manual.push(blank_manual_hook(id));
             changed = true;
         }
         ui.colored_label(
@@ -444,6 +447,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
         ui_kit::placeholder(ui, "None yet — press “Add manual hook” to write your own.");
     } else {
         let last_idx = cfg.manual.len().saturating_sub(1);
+        let ids: Vec<_> = cfg.manual.iter().map(|h| h.id.clone()).collect();
         for (idx, h) in cfg.manual.iter_mut().enumerate() {
             ui_kit::collapsing_section(
                 ui,
@@ -459,7 +463,10 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
                 ),
                 idx == last_idx,
                 |ui| {
-                    changed |= manual_hook_editor(ui, idx, h, &anchors);
+                    changed |= manual_hook_editor(ui, idx, h, &ids, &anchors);
+                    let target = &mut state.hooks_panel.edit_target;
+                    super::roster::follow_id(target, &ids[idx], &h.id);
+                    super::roster::follow_id(&mut state.selection.hook_id, &ids[idx], &h.id);
                     if ui
                         .button(RichText::new("🗑  Delete").color(palette::danger()))
                         .on_hover_text("Remove this hook")
@@ -525,14 +532,22 @@ pub(crate) fn delete_manual(state: &mut BuilderState, idx: usize) {
     }
 }
 
-fn manual_hook_editor(ui: &mut Ui, idx: usize, h: &mut Hook, anchors: &AnchorIds) -> bool {
+fn manual_hook_editor(
+    ui: &mut Ui,
+    idx: usize,
+    h: &mut Hook,
+    ids: &[HookId],
+    anchors: &AnchorIds,
+) -> bool {
     let mut changed = false;
     labeled(
         ui,
         "Reference",
         "Stable identifier for this hook. Lowercase, no spaces (schema: id).",
         |ui| {
-            if super::roster::id_edit_field(ui, &mut h.id) {
+            let taken = |new: &str| ids.iter().any(|id| id == new);
+            if let Some(id) = super::roster::id_field(ui, h.id.as_str(), taken) {
+                h.id = id.into();
                 changed = true;
             }
         },
@@ -652,7 +667,7 @@ fn manual_hook_editor(ui: &mut Ui, idx: usize, h: &mut Hook, anchors: &AnchorIds
         "Title",
         "One-line name for the hook (schema: title).",
         |ui| {
-            changed |= ui.text_edit_singleline(&mut h.title).changed();
+            changed |= super::edit_text(ui, &mut h.title, |t| egui::TextEdit::singleline(t));
         },
     );
     labeled(
@@ -660,7 +675,7 @@ fn manual_hook_editor(ui: &mut Ui, idx: usize, h: &mut Hook, anchors: &AnchorIds
         "Situation",
         "What is going on (schema: situation).",
         |ui| {
-            changed |= ui.text_edit_multiline(&mut h.situation).changed();
+            changed |= super::edit_text(ui, &mut h.situation, |t| egui::TextEdit::multiline(t));
         },
     );
     labeled(
@@ -668,7 +683,7 @@ fn manual_hook_editor(ui: &mut Ui, idx: usize, h: &mut Hook, anchors: &AnchorIds
         "Stakes",
         "What is at risk or to be won (schema: stakes).",
         |ui| {
-            changed |= ui.text_edit_multiline(&mut h.stakes).changed();
+            changed |= super::edit_text(ui, &mut h.stakes, |t| egui::TextEdit::multiline(t));
         },
     );
     labeled(
@@ -706,18 +721,9 @@ fn manual_hook_editor(ui: &mut Ui, idx: usize, h: &mut Hook, anchors: &AnchorIds
         "Complications",
         "Optional twists, one per line (schema: complications).",
         |ui| {
-            let mut comp = h.complications.join("\n");
-            if ui
-                .add(egui::TextEdit::multiline(&mut comp).hint_text("one per line"))
-                .changed()
-            {
-                h.complications = comp
-                    .lines()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                changed = true;
-            }
+            changed |= super::roster::list_field(ui, &mut h.complications, "\n", |text| {
+                egui::TextEdit::multiline(text).hint_text("one per line")
+            });
         },
     );
     changed
@@ -787,19 +793,23 @@ fn id_or_custom_combo(
                 .small()
                 .color(palette::chrome_text_dim()),
         );
-        ui.add(
-            egui::TextEdit::singleline(value)
+        let field = super::text_field(ui, value, |text| {
+            egui::TextEdit::singleline(text)
                 .hint_text("type an id")
-                .desired_width(160.0),
-        )
+                .desired_width(160.0)
+        });
+        if let Some(text) = field.inner {
+            *value = text.trim().to_owned();
+        }
+        field.response
     });
     super::keep_list_open(ui, list.inner);
     *value != before
 }
 
-fn blank_manual_hook(seq: usize) -> Hook {
+fn blank_manual_hook(id: String) -> Hook {
     Hook {
-        id: format!("hook-manual-{seq:04}").into(),
+        id: id.into(),
         kind: HookKind::DiplomaticCrisis,
         anchor: HookAnchor::System {
             system_id: SystemId::new(""),
@@ -921,7 +931,7 @@ mod tests {
     fn manual_hook_survives_recompute() {
         let mut state = BuilderState::new_blank("t", "T", "s", 4, 4);
         let mut cfg = HooksConfig::default();
-        let mut h = blank_manual_hook(0);
+        let mut h = blank_manual_hook("hook-manual-0000".into());
         h.title = "Test".into();
         cfg.manual.push(h);
         state.data_catalogs.hooks = Some(cfg);
@@ -934,7 +944,7 @@ mod tests {
     fn player_edition_strips_gm_only_hooks() {
         let mut state = BuilderState::new_blank("t", "T", "s", 4, 4);
         let mut cfg = HooksConfig::default();
-        let mut h = blank_manual_hook(0);
+        let mut h = blank_manual_hook("hook-manual-0000".into());
         h.title = "Secret".into();
         h.gm_only = true;
         cfg.manual.push(h);

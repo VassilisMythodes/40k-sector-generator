@@ -1,0 +1,584 @@
+//! The fields, lists and buttons of the tabs: when the document takes over what was typed, what a
+//! mere visit leaves alone, and what a long list costs.
+
+use super::*;
+use crate::builder::smoke_test::filled;
+use crate::builder::BuilderCommand;
+use sectorforge_gui_core::ui_kit;
+
+const TALL: [f32; 2] = [1366.0, 2000.0];
+
+/// Puts the cursor behind `text`, which stands in the row of `label`.
+fn click_into(screen: &mut Screen, label: &str, text: &str) {
+    let row = screen.find(label);
+    let field = (screen.texts.iter())
+        .filter(|t| t.text == text && (t.rect.center().y - row.center().y).abs() < 8.0)
+        .map(|t| t.rect)
+        .find(|r| r.left() > row.right());
+    let field = field.unwrap_or_else(|| panic!("no {text:?} beside {label:?}"));
+    screen.click(pos2(field.right() + 2.0, field.center().y));
+    assert!(screen.ctx.memory(|m| m.focused().is_some()));
+}
+
+/// A new project with systems of these names; the first one is open in SYSTEM.
+fn systems(names: &[&str]) -> BuilderState {
+    let mut state = BuilderState::new_blank("s", "S", "seed", 8, 8);
+    for (q, name) in (0..).zip(names) {
+        let add = BuilderCommand::AddSystem {
+            coord: HexCoord { q, r: 0 },
+            name: (*name).into(),
+            result_id: None,
+        };
+        state.run(add).unwrap();
+    }
+    let first = state.sector.systems[0].id.clone();
+    state.focus_entity(EntityRef::System(first));
+    state
+}
+
+#[test]
+fn a_name_field_shows_what_the_open_project_says_now() {
+    let mut screen = Screen::new(systems(&["Alpha"]), BuilderTab::System, TALL);
+    click_into(&mut screen, "Name", "Alpha");
+    screen.write(" Prime");
+    screen.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(name_in(screen.state()), "Alpha Prime");
+    screen.press(Modifiers::COMMAND, Key::Z);
+    click_into(&mut screen, "Name", "Alpha");
+    screen.press(Modifiers::NONE, Key::Tab);
+    assert_eq!(name_in(screen.state()), "Alpha");
+
+    screen.app.workspace.push(systems(&["Kronos"]));
+    screen.state().set_active_tab(BuilderTab::System);
+    screen.settle();
+    click_into(&mut screen, "Name", "Kronos");
+    screen.press(Modifiers::NONE, Key::Tab);
+    assert_eq!(name_in(screen.state()), "Kronos");
+}
+
+#[test]
+fn a_move_on_the_map_reaches_the_coordinate_fields() {
+    let mut screen = Screen::new(systems(&["Alpha"]), BuilderTab::System, TALL);
+    let id = screen.state().sector.systems[0].id.clone();
+    let (from, to) = (HexCoord { q: 0, r: 0 }, HexCoord { q: 5, r: 3 });
+    let step = BuilderCommand::MoveSystem { id, from, to };
+    screen.state().run(step).unwrap();
+    screen.settle();
+    screen.click(screen.find("Apply coordinate").center());
+    assert_eq!(screen.state().sector.systems[0].coord, to);
+}
+
+#[test]
+fn undo_in_a_field_takes_back_its_own_text() {
+    let mut screen = Screen::new(systems(&["Alpha", "Beta"]), BuilderTab::System, TALL);
+    click_into(&mut screen, "Name", "Alpha");
+    screen.write("!");
+    screen.press(Modifiers::COMMAND, Key::Z);
+    assert!(screen.says("Alpha") && !screen.says("Alpha!"));
+    assert_eq!(screen.state().sector.systems.len(), 2);
+    screen.press(Modifiers::COMMAND, Key::Y);
+    screen.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(name_in(screen.state()), "Alpha!");
+
+    // Outside of a text, it is the project that goes back.
+    screen.press(Modifiers::COMMAND, Key::Z);
+    assert_eq!(name_in(screen.state()), "Alpha");
+
+    // The next system gets its own history, however the program came to it.
+    let both = [0, 1].map(|i| screen.state().sector.systems[i].id.clone());
+    for by_key in [false, true] {
+        for id in &both {
+            let place = EntityRef::System(id.clone());
+            screen.state().focus_entity(place);
+        }
+        screen.settle();
+        click_into(&mut screen, "Name", "Beta");
+        if by_key {
+            screen.press(Modifiers::ALT, Key::ArrowLeft);
+        } else {
+            screen.click(screen.find("Alpha").center());
+            click_into(&mut screen, "Name", "Alpha");
+        }
+        assert_eq!(screen.state().selection.system_id.as_ref(), Some(&both[0]));
+        screen.press(Modifiers::COMMAND, Key::Z);
+        screen.press(Modifiers::NONE, Key::Tab);
+        assert_eq!(name_in(screen.state()), "Alpha");
+    }
+}
+
+#[test]
+fn an_id_is_taken_over_at_the_end_and_never_twice() {
+    let mut state = BuilderState::new_blank("s", "S", "seed", 8, 8);
+    let faction = |id: &str| {
+        let text = format!("id = \"{id}\"\nname = \"N\"\nkind = \"ork\"\nweight = 1.0");
+        toml::from_str(&text).unwrap()
+    };
+    state.data_catalogs.factions = Some(sectorforge::factions::FactionsFile {
+        factions: vec![faction("ork"), faction("orks")],
+    });
+    state.selection.faction_id = Some("orks".into());
+    let mut screen = Screen::new(state, BuilderTab::Factions, TALL);
+    let ids = |screen: &mut Screen| {
+        let factions = &screen.state().data_catalogs.factions.as_ref().unwrap();
+        let ids = factions.factions.iter().map(|f| f.id.to_string());
+        ids.collect::<Vec<_>>()
+    };
+
+    click_into(&mut screen, "ID", "orks");
+    screen.press(Modifiers::NONE, Key::Backspace); // now it says "ork"
+    screen.write("boys");
+    screen.press(Modifiers::NONE, Key::Tab);
+    assert_eq!(ids(&mut screen), ["ork", "orkboys"]);
+    assert_eq!(screen.state().selection.faction_id, Some("orkboys".into()));
+
+    click_into(&mut screen, "ID", "orkboys");
+    for _ in "boys".chars() {
+        screen.press(Modifiers::NONE, Key::Backspace);
+    }
+    screen.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(ids(&mut screen), ["ork", "orkboys"]);
+    assert!(screen.says("“ork” is already in use"), "{:?}", screen.texts);
+}
+
+#[test]
+fn lists_and_names_keep_their_commas_spaces_and_lines() {
+    let mut state = filled(None);
+    state.sector.systems[0].tags.clear();
+    state.selection.system_id = Some(state.sector.systems[0].id.clone());
+    let missions = state.data_catalogs.missions.as_mut().unwrap();
+    missions.manual[0].route_ids.clear();
+    missions.manual[0].secondary_location = None;
+    let hooks = state.data_catalogs.hooks.as_mut().unwrap();
+    hooks.manual[0].complications.clear();
+    let mut screen = Screen::new(state, BuilderTab::Missions, TALL);
+    for (tab, hint, lines) in [
+        (BuilderTab::Missions, "route-1, route-2…", vec!["aa, bb"]),
+        (BuilderTab::Missions, "sys or sys/world", vec![" sys-0001 "]),
+        (
+            BuilderTab::Hooks,
+            "one per line",
+            vec!["one two", "three four"],
+        ),
+    ] {
+        screen.state().set_active_tab(tab);
+        screen.settle();
+        screen.click(screen.find(hint).center());
+        for (i, line) in lines.iter().enumerate() {
+            if i > 0 {
+                screen.press(Modifiers::NONE, Key::Enter);
+            }
+            for letter in line.chars() {
+                screen.write(&letter.to_string());
+            }
+        }
+        screen.press(Modifiers::NONE, Key::Tab);
+    }
+    let catalogs = &screen.state().data_catalogs;
+    let mission = &catalogs.missions.as_ref().unwrap().manual[0];
+    assert_eq!(mission.route_ids, ["aa", "bb"]);
+    assert_eq!(mission.secondary_location.as_deref(), Some("sys-0001"));
+    let hook = &catalogs.hooks.as_ref().unwrap().manual[0];
+    assert_eq!(hook.complications, ["one two", "three four"]);
+}
+
+/// A field may show less than the document says: fewer decimals, or its own limits.
+#[test]
+fn a_visit_of_every_field_changes_nothing() {
+    let mut screen = Screen::new(filled(Some(false)), BuilderTab::System, TALL);
+    for section in [
+        "sys_regen",
+        "orb_root",
+        "world_tags_notes",
+        "world_environment",
+        "route_tags",
+        "route_control",
+    ] {
+        ui_kit::open_section(&screen.ctx, &[section]);
+    }
+    for tab in [
+        BuilderTab::System,
+        BuilderTab::World,
+        BuilderTab::Control,
+        BuilderTab::Routes,
+        BuilderTab::Missions,
+    ] {
+        screen.state().set_active_tab(tab);
+        screen.settle();
+        screen.state().dirty = false;
+        let steps = screen.state().command_cursor;
+        let fields: Vec<egui::Id> = screen.ctx.viewport(|v| {
+            let widgets = &v.prev_pass.widgets;
+            let all = widgets.layer_ids().flat_map(|l| widgets.get_layer(l));
+            let fields = all.filter(|w| w.enabled && w.sense.focusable && w.sense.drag);
+            fields.map(|w| w.id).collect()
+        });
+        for field in fields {
+            screen.ctx.memory_mut(|m| m.request_focus(field));
+            screen.frame(Vec::new());
+            screen.frame(vec![key_event(Modifiers::NONE, Key::Tab)]);
+        }
+        screen.settle();
+        let state = screen.state();
+        let now = (state.command_cursor, state.dirty);
+        assert_eq!(now, (steps, false), "{}", tab.label());
+    }
+}
+
+/// Otherwise a longer text pushes all other steps out of the history.
+#[test]
+fn a_typed_text_is_one_step() {
+    let mut state = filled(None);
+    state.sector.chronicle.events[0].summary = "Mark".into();
+    state.data_catalogs.hooks.as_mut().unwrap().manual[0].title = "Mark".into();
+    state.data_catalogs.missions.as_mut().unwrap().manual[0].title = "Mark".into();
+    let mut screen = Screen::new(state, BuilderTab::History, TALL);
+    for tab in [BuilderTab::History, BuilderTab::Hooks, BuilderTab::Missions] {
+        screen.state().set_active_tab(tab);
+        screen.settle();
+        let field = screen.texts.iter().rev().find(|t| t.text == "Mark");
+        let field = field.expect("the field").rect;
+        screen.click(pos2(field.right() + 2.0, field.center().y));
+        let steps = screen.state().command_cursor;
+        for letter in ["a", "b", "c"] {
+            screen.write(letter);
+            screen.frame(Vec::new());
+        }
+        assert!(screen.app.typing);
+        screen.press(Modifiers::NONE, Key::Tab);
+        assert!(!screen.app.typing);
+        assert_eq!(screen.state().command_cursor, steps + 1, "{}", tab.label());
+    }
+}
+
+/// Clicks the list that shows `now` below or beside `near`, and then `entry` in it.
+fn choose(screen: &mut Screen, near: &str, now: &str, entry: &str) {
+    let near = screen.find(near);
+    let button = (screen.texts.iter())
+        .filter(|t| t.text == now && t.rect.bottom() > near.top() && t.visible().is_positive())
+        .map(|t| t.rect.center())
+        .next();
+    let button = button.unwrap_or_else(|| panic!("no list {now:?}: {:?}", screen.texts));
+    screen.click(button);
+    let entry = (screen.texts.iter().rev())
+        .find(|t| t.text == entry && t.visible().is_positive())
+        .map(|t| t.rect.center());
+    screen.click(entry.unwrap_or_else(|| panic!("not in the list: {:?}", screen.texts)));
+}
+
+#[test]
+fn a_pin_gets_the_factions_that_were_chosen() {
+    let mut state = filled(None);
+    let factions: Vec<_> = state.sector.factions.iter().map(|f| f.id.clone()).collect();
+    let relations = state.data_catalogs.relations.get_or_insert_default();
+    relations.pair_overrides.clear();
+    let mut screen = Screen::new(state, BuilderTab::Relations, [1366.0, 4000.0]);
+    screen.click(screen.find("0 pinned").center());
+    choose(&mut screen, "Add a pin", &factions[0], &factions[2]);
+    choose(&mut screen, "Add a pin", &factions[1], &factions[3]);
+    choose(&mut screen, "Add a pin", "Neutral", "Hostile");
+    screen.click(screen.find("➕  Add").center());
+    let relations = screen.state().data_catalogs.relations.as_ref().unwrap();
+    let pins = relations.pair_overrides.iter();
+    let pins: Vec<_> = pins.map(|p| (&*p.a, &*p.b, p.stance.as_slug())).collect();
+    assert_eq!(pins, [(&*factions[2], &*factions[3], "hostile")]);
+}
+
+#[test]
+fn an_own_text_of_the_overview_can_be_emptied_and_written_anew() {
+    let mut screen = Screen::new(filled(None), BuilderTab::Prose, TALL);
+    screen.click(screen.find("Write my own").center());
+    screen.click(screen.find("Type the sector overview here").center());
+    screen.write("Old");
+    screen.press(Modifiers::NONE, Key::Tab);
+    screen.click(screen.find("Old").center());
+    screen.press(Modifiers::COMMAND, Key::A);
+    screen.press(Modifiers::NONE, Key::Backspace);
+    screen.press(Modifiers::NONE, Key::Tab);
+    screen.click(screen.find("Type the sector overview here").center());
+    screen.write("New");
+    screen.press(Modifiers::NONE, Key::Tab);
+    let prose = screen.state().data_catalogs.prose.as_ref().unwrap();
+    assert_eq!(prose.overrides.overview.as_deref(), Some("New"));
+}
+
+#[test]
+fn own_personae_come_from_a_copy_and_types_from_a_name() {
+    let mut screen = Screen::new(filled(None), BuilderTab::Personae, [1366.0, 4000.0]);
+    screen.click(screen.find("✏  Copy to hand-written persona").center());
+    screen.click(screen.find("type id, then Enter").center());
+    for letter in "rogue trader".chars() {
+        screen.write(&letter.to_string());
+    }
+    screen.press(Modifiers::NONE, Key::Enter);
+    let shown = screen.state().selection.persona_id.clone().unwrap();
+    let report = screen.state().personae_report.clone().unwrap();
+    let original = report.personae.iter().find(|p| p.id == shown).unwrap();
+    let personae = screen.state().data_catalogs.personae.as_ref().unwrap();
+    let copy = personae.manual.last().unwrap();
+    assert_eq!(
+        (&copy.name, &copy.agenda),
+        (&original.name, &original.agenda)
+    );
+    assert_ne!(copy.id, original.id);
+    assert!(personae.kinds.contains_key("rogue trader"));
+}
+
+#[test]
+fn own_entries_never_share_an_id() {
+    let mut screen = Screen::new(filled(None), BuilderTab::Hooks, [1366.0, 4000.0]);
+    ui_kit::open_section(&screen.ctx, &["hist_eras"]);
+    for (n, list, tab, add) in [
+        (0, "manual", BuilderTab::Hooks, "➕  Add manual hook"),
+        (1, "manual", BuilderTab::Missions, "➕  Add mission"),
+        (2, "manual", BuilderTab::Personae, "➕  Add persona"),
+        (3, "manual", BuilderTab::Sites, "➕  Add site"),
+        (4, "eras", BuilderTab::History, "➕  Era"),
+    ] {
+        screen.state().set_active_tab(tab);
+        screen.settle();
+        let add = |screen: &mut Screen| screen.click(screen.find(add).center());
+        add(&mut screen);
+        add(&mut screen);
+        let c = &mut screen.state().data_catalogs;
+        let all = (&c.hooks, &c.missions, &c.personae, &c.sites, &c.history);
+        let mut all = serde_json::to_value(all).unwrap();
+        let own = all[n][list].as_array_mut().unwrap();
+        own.remove(own.len() - 2);
+        let all = serde_json::from_value(all).unwrap();
+        (c.hooks, c.missions, c.personae, c.sites, c.history) = all;
+        screen.settle();
+        add(&mut screen);
+        let c = &screen.state().data_catalogs;
+        let all = (&c.hooks, &c.missions, &c.personae, &c.sites, &c.history);
+        let all = serde_json::to_value(all).unwrap();
+        let own = all[n][list].as_array().unwrap();
+        let ids: std::collections::BTreeSet<_> = own.iter().map(|o| o["id"].as_str()).collect();
+        assert_eq!(ids.len(), own.len(), "{}: {ids:?}", tab.label());
+    }
+}
+
+#[test]
+fn an_own_entry_stays_selected_when_its_id_changes() {
+    fn selected(state: &mut BuilderState) -> [&mut Option<String>; 6] {
+        let s = &mut state.selection;
+        [
+            &mut state.hooks_panel.edit_target,
+            &mut state.missions_panel.edit_target,
+            &mut s.hook_id,
+            &mut s.mission_id,
+            &mut s.persona_id,
+            &mut s.site_id,
+        ]
+    }
+    let mut state = filled(None);
+    let persona = state.personae_report.as_ref().unwrap().personae[0].clone();
+    let site = state.sites_report.as_ref().unwrap().sites[0].clone();
+    let c = &mut state.data_catalogs;
+    c.personae.get_or_insert_default().manual = vec![persona];
+    c.sites.get_or_insert_default().manual = vec![site];
+    c.hooks.as_mut().unwrap().manual[0].id = "mine".into();
+    c.missions.as_mut().unwrap().manual[0].id = "mine".into();
+    c.personae.as_mut().unwrap().manual[0].id = "mine".into();
+    c.sites.as_mut().unwrap().manual[0].id = "mine".into();
+    for id in selected(&mut state) {
+        *id = Some("mine".into());
+    }
+    let mut screen = Screen::new(state, BuilderTab::Hooks, [1366.0, 4000.0]);
+    for tab in [
+        BuilderTab::Hooks,
+        BuilderTab::Missions,
+        BuilderTab::Personae,
+        BuilderTab::Sites,
+    ] {
+        screen.state().set_active_tab(tab);
+        screen.settle();
+        let field = screen.texts.iter().rev().find(|t| t.text == "mine");
+        let field = field.expect("the field").rect;
+        screen.click(pos2(field.right() + 2.0, field.center().y));
+        screen.write("s");
+        screen.press(Modifiers::NONE, Key::Tab);
+    }
+    for id in selected(screen.state()) {
+        assert_eq!(id.as_deref(), Some("mines"));
+    }
+}
+
+#[test]
+fn a_route_gets_only_an_end_that_makes_it_new() {
+    let mut state = systems(&["Alpha", "Beta", "Gamma", "Delta"]);
+    let ids: Vec<_> = state.sector.systems.iter().map(|s| s.id.clone()).collect();
+    for to in &ids[1..3] {
+        let add = BuilderCommand::AddRoute {
+            from: ids[0].clone(),
+            to: to.clone(),
+            route_type: sectorforge::sector_model::RouteType::StableWarpLane,
+            stability: sectorforge::sector_model::RouteStability::Stable,
+            result_id: None,
+        };
+        state.run(add).unwrap();
+    }
+    let (before, mut after) = (Vec::new(), state.sector.routes.clone());
+    for route in &mut after {
+        route.id = format!("{}-smuggling", route.id).into();
+    }
+    state
+        .run(BuilderCommand::ReplaceRoutes { before, after })
+        .unwrap();
+    state.selection.route_id = Some(state.sector.routes[0].id.clone());
+    let mut screen = Screen::new(state, BuilderTab::Routes, TALL);
+    let to = screen.texts.iter().find(|t| t.text == "sys-0002");
+    screen.click(to.expect("the list").rect.center());
+    assert!(!screen.says("Alpha") && !screen.says("Gamma"));
+    screen.click(screen.find("sys-0004 — Delta").center());
+    let id = screen.state().selection.route_id.clone().unwrap();
+    assert_eq!(id, "route-sys-0001-sys-0004-smuggling");
+}
+
+#[test]
+fn a_click_that_changes_nothing_is_no_step() {
+    let mut screen = Screen::new(filled(None), BuilderTab::Control, TALL);
+    for (tab, section, button) in [
+        (BuilderTab::Control, "ctrl_system_control", "↺ Re-derive"),
+        (
+            BuilderTab::System,
+            "sys_archetype_auto",
+            "▶ Run on whole sector",
+        ),
+        (BuilderTab::Relations, "", "🔄  Regenerate matrix"),
+    ] {
+        screen.state().set_active_tab(tab);
+        ui_kit::open_section(&screen.ctx, &[section]);
+        screen.settle();
+        screen.click(screen.find(button).center());
+        screen.state().dirty = false;
+        let steps = screen.state().command_cursor;
+        screen.click(screen.find(button).center());
+        let state = screen.state();
+        assert_eq!(
+            (state.command_cursor, state.dirty),
+            (steps, false),
+            "{button}"
+        );
+    }
+    screen.state().set_active_tab(BuilderTab::Map);
+    screen.settle();
+    screen.click(screen.find("Map theme").center());
+    // The first choice drops the theme settings of this project, the second one has nothing to do.
+    for changes in [true, false] {
+        screen.state().dirty = false;
+        choose(&mut screen, "Map theme", "GM dark", "GM dark");
+        assert_eq!(screen.state().dirty, changes);
+    }
+}
+
+#[test]
+fn the_checks_start_by_hand_and_lead_to_the_place() {
+    let mut screen = Screen::new(systems(&["Alpha"]), BuilderTab::Invariants, TALL);
+    let state = screen.state();
+    state.invariant_report = None;
+    state.feedback.validation_dirty_since = None; // else they start by themselves a moment later
+    screen.settle();
+    screen.click(screen.find("🔄  Run checks").center());
+    let report = screen.state().invariant_report.as_mut().unwrap();
+    report.violations = vec![sectorforge::invariants::InvariantViolation {
+        code: "X".into(),
+        message: "Something is wrong".into(),
+        path: Some("systems.sys-0001".into()),
+    }];
+    screen.settle();
+    screen.click(screen.find("Something is wrong").center());
+    assert_eq!(screen.state().active_tab, BuilderTab::Invariants);
+    screen.click(screen.find("▸  Jump to entity").center());
+    assert_eq!(screen.state().active_tab, BuilderTab::System);
+}
+
+#[test]
+fn a_long_list_shows_only_what_is_in_view() {
+    fn many<T: Clone>(list: &mut Vec<T>, number: usize, name: impl Fn(&mut T, &str)) {
+        *list = list.iter().cycle().take(number).cloned().collect();
+        name(&mut list[0], "The first one");
+        name(&mut list[number - 50], &"The long one ".repeat(9));
+        name(&mut list[number - 1], "The last one");
+    }
+    let mut state = filled(None);
+    let hooks = &mut state.hooks_report.as_mut().unwrap().hooks;
+    many(hooks, 4000, |h, name| h.title = name.into());
+    let missions = &mut state.missions_report.as_mut().unwrap().missions;
+    many(missions, 4000, |m, name| m.title = name.into());
+    let personae = &mut state.personae_report.as_mut().unwrap().personae;
+    many(personae, 4000, |p, name| p.name = name.into());
+    many(&mut state.sector.routes, 4000, |r, name| {
+        r.to_system_id = name.into()
+    });
+    state.sector.systems.retain(|s| !s.worlds.is_empty());
+    many(&mut state.sector.systems, 200, |s, name| {
+        s.worlds.truncate(1);
+        s.worlds[0].name = name.into();
+    });
+    for (n, s) in state.sector.systems.iter_mut().enumerate() {
+        s.id = format!("s{n}").into();
+        for (m, w) in s.worlds.iter_mut().enumerate() {
+            w.id = format!("s{n}-w{m}").into();
+        }
+    }
+    let mut screen = Screen::new(state, BuilderTab::Hooks, TALL);
+    ui_kit::open_section(&screen.ctx, &["ctrl_per_world_claims"]);
+    for tab in [
+        BuilderTab::Hooks,
+        BuilderTab::Missions,
+        BuilderTab::Personae,
+        BuilderTab::Routes,
+        BuilderTab::World,
+        BuilderTab::Sites,
+        BuilderTab::Control,
+    ] {
+        screen.state().set_active_tab(tab);
+        screen.settle();
+        let widgets = screen.ctx.viewport(|v| v.prev_pass.used_ids.len());
+        assert!(widgets < 1000, "{}: {widgets} widgets", tab.label());
+
+        let first = (screen.texts.iter())
+            .filter(|t| t.text.contains("The first one"))
+            .map(|t| t.rect.center())
+            .min_by(|a, b| a.x.total_cmp(&b.x)); // the list, not the details beside it
+        let first = first.unwrap_or_else(|| panic!("{}: {:?}", tab.label(), screen.texts));
+        let wheel = |y| Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, y),
+            modifiers: Modifiers::NONE,
+        };
+        screen.frame(vec![Event::PointerMoved(first), wheel(-1e6)]);
+        (0..3).for_each(|_| screen.settle()); // egui spreads the way over many pictures
+        assert!(screen.says("The last one"), "{}", tab.label());
+
+        // A row with a long text must not move the others while nobody touches the list.
+        let found = (0..1000).any(|_| {
+            screen.frame(vec![wheel(150.0)]);
+            screen.says("The long one")
+        });
+        assert!(found, "{}", tab.label());
+        screen.frame(vec![Event::PointerGone]);
+        screen.settle();
+        let before = format!("{:?}", screen.texts);
+        screen.frame(Vec::new());
+        let after = format!("{:?}", screen.texts);
+        assert!(before == after, "{} jumps", tab.label());
+    }
+}
+
+#[test]
+fn the_picture_of_a_system_follows_an_edit() {
+    let mut screen = Screen::new(systems(&["Alpha"]), BuilderTab::System, TALL);
+    ui_kit::open_section(&screen.ctx, &["sys_bitmap_preview"]);
+    let picture = |screen: &mut Screen| {
+        screen.settle();
+        let picture = screen.state().system_bitmap_preview.as_ref();
+        picture.unwrap().texture.id()
+    };
+    let old = picture(&mut screen);
+    assert_eq!(picture(&mut screen), old);
+    let id = screen.state().sector.systems[0].id.clone();
+    let rename = screen.state().edit_system(id, |s| s.name = "Omega".into());
+    rename.unwrap();
+    assert_ne!(picture(&mut screen), old);
+}

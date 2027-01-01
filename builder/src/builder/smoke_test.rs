@@ -116,7 +116,7 @@ fn spoil<T: serde::Serialize + serde::de::DeserializeOwned>(document: &mut T, lo
 }
 
 /// A project that has something in every tab, and all of it selected.
-fn filled(low: Option<bool>) -> BuilderState {
+pub(crate) fn filled(low: Option<bool>) -> BuilderState {
     let mut state = generated();
     state.sector.chronicle.events[0].manual = true;
     state.search.wishes =
