@@ -28,7 +28,7 @@ use crate::sector_model::{
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HooksConfig {
-    /// Maximum hooks emitted per anchor.
+    /// Maximum derived hooks emitted per anchor. Manual hooks come on top.
     #[serde(default = "default_per_anchor")]
     pub max_per_anchor: u32,
     /// Top-N digest size for the sector-wide hook list in Markdown.
@@ -166,6 +166,7 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &HooksConfig) -> HooksReport {
         emit_route_hooks(r, &mut out);
     }
     emit_economy_hooks(sector, &mut out);
+    crate::analysis::cap_per_anchor(&mut out, cfg.max_per_anchor);
 
     // §HK3 / §HK4 — drop any derived hook whose id collides with a manual
     // entry so the user's authored prose wins, then append the manual block.
@@ -176,8 +177,6 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &HooksConfig) -> HooksReport {
         out.extend(cfg.manual.iter().cloned());
     }
 
-    // Dedupe by id and apply max_per_anchor cap.
-    crate::analysis::cap_per_anchor(&mut out, cfg.max_per_anchor);
     out.sort_by(|a, b| b.weight.cmp(&a.weight).then_with(|| a.id.cmp(&b.id)));
 
     if cfg.hide_hidden_hooks {
