@@ -79,13 +79,21 @@ pub fn is_writing(ctx: &Context) -> bool {
         .unwrap_or(false)
 }
 
+const LAST_FIELD: &str = "field with the cursor";
+
+/// Whether the cursor has gone somewhere else since the last picture was finished.
+pub fn has_left_field(ctx: &Context) -> bool {
+    let last = ctx.data(|d| d.get_temp::<Option<Id>>(Id::new(LAST_FIELD)));
+    last.flatten() != ctx.memory(Memory::focused)
+}
+
 /// Call this when everything is drawn. Returns whether the cursor is in a [`text_field`] with a
 /// new text, which the document does not have yet.
 pub fn after_picture(ctx: &Context) -> bool {
     let writing = ctx.output(|o| o.ime.is_some());
     ctx.data_mut(|d| d.insert_temp(Id::new("is writing"), writing));
 
-    let key = Id::new("field with the cursor");
+    let key = Id::new(LAST_FIELD);
     let field = ctx.memory(Memory::focused);
     let last = ctx
         .data_mut(|d| d.remove_temp::<Option<Id>>(key))

@@ -319,11 +319,13 @@ pub fn generate_system_standalone(
     index: usize,
     coord: HexCoord,
 ) -> Result<GeneratedSystem, SectorError> {
-    Ok(generate_systems_standalone(&project, &[(index, coord)])?.remove(0))
+    let mut names = BTreeSet::new();
+    Ok(generate_systems_standalone(&project, &[(index, coord)], &mut names)?.remove(0))
 }
 
 /// [`generate_system_standalone`] for many systems, each with its index and its
-/// place. Every one comes out as it would alone.
+/// place. Every one comes out as it would alone, only that none gets a name out
+/// of `used_names`. The new names are added there.
 ///
 /// # Errors
 ///
@@ -331,6 +333,7 @@ pub fn generate_system_standalone(
 pub fn generate_systems_standalone(
     project: &ProjectInput,
     slots: &[(usize, HexCoord)],
+    used_names: &mut BTreeSet<String>,
 ) -> Result<Vec<GeneratedSystem>, SectorError> {
     if slots.iter().any(|(index, _)| *index == 0) {
         return Err(SectorError::InvalidConfig(
@@ -354,7 +357,7 @@ pub fn generate_systems_standalone(
             &project.catalogs.names,
             index,
             coord,
-            &mut BTreeSet::new(),
+            used_names,
         )
     };
     let mut systems = slots.iter().map(build).collect::<Result<Vec<_>, _>>()?;

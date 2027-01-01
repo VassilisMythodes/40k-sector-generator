@@ -415,6 +415,7 @@ mod tests {
     };
     use super::interactions::{
         apply_partial_regen_anchor_click, apply_rect_select, handle_click, handle_drag_drop,
+        paint_region_at, paint_region_preview,
     };
     use super::refresh_map_cache;
     use crate::builder::command::BuilderCommand;
@@ -1407,6 +1408,39 @@ mod tests {
         state.redo().unwrap();
         state.redo().unwrap();
         assert_eq!(cached(&mut state, &id), after);
+    }
+
+    /// In a large sector it takes long to make the subsectors.
+    #[test]
+    fn a_region_changes_without_new_subsectors() {
+        let mut state = blank(8, 8);
+        state
+            .sector
+            .add_system(HexCoord { q: 1, r: 1 }, "A")
+            .unwrap();
+        add_region(&mut state, "reg", HexCoord { q: 3, r: 4 });
+        state.selection.region_id = Some("reg".into());
+        let seen = |state: &mut BuilderState| {
+            refresh_map_cache(state);
+            let cache = state.map_view.cache.as_ref().unwrap();
+            (cache.subsectors.as_ptr(), cache.lookup.hex_region.len())
+        };
+        let (made, hexes) = seen(&mut state);
+
+        state.begin_region_stroke("reg");
+        paint_region_preview(&mut state, HexCoord { q: 3, r: 5 }, false);
+        assert_eq!(seen(&mut state), (made, hexes + 1));
+        state.commit_region_stroke();
+        paint_region_at(&mut state, HexCoord { q: 3, r: 6 }, false);
+        assert_eq!(seen(&mut state), (made, hexes + 2));
+        paint_region_at(&mut state, HexCoord { q: 3, r: 4 }, true);
+        assert_eq!(seen(&mut state), (made, hexes + 1));
+        for _ in 0..3 {
+            state.undo().unwrap();
+        }
+        assert_eq!(seen(&mut state), (made, hexes));
+        state.redo().unwrap();
+        assert_eq!(seen(&mut state), (made, hexes + 1));
     }
 
     /// Nothing on these tabs may touch the sector in every picture, as the

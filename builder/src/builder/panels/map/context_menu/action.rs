@@ -299,13 +299,12 @@ pub(in crate::builder::panels::map) fn apply_sector_menu_action(
             }
         }
         SectorMenuAction::MultiDeleteAllConfirmed => {
-            let ids = state.selection.systems.iter().cloned();
-            let removals = ids.map(|id| BuilderCommand::RemoveSystem {
-                id,
-                before: None,
+            let cmd = BuilderCommand::RemoveSystems {
+                ids: state.selection.systems.clone(),
+                before: Vec::new(),
                 removed_routes: Vec::new(),
-            });
-            let cmd = BuilderCommand::Several(removals.collect());
+                links: None,
+            };
             if let Err(e) = state.run(cmd) {
                 state.feedback.modal = Some(ModalKind::Message(format!("Bulk delete failed: {e}")));
             }

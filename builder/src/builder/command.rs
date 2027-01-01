@@ -17,6 +17,7 @@ use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::intel::SystemIntel;
 use sectorforge::orbital_assets::{BlockadeReport, OrbitalAsset};
 use sectorforge::regions::{RegionConditionKind, WarpRegion};
+use sectorforge::relations::RelationsMatrix;
 use sectorforge::sector_model::{
     GeneratedFaction, GeneratedRoute, GeneratedSector, GeneratedStar, GeneratedSystem,
     GeneratedWorld, HexCoord, PowerProfile, RouteStability, RouteType, WorldFactionPresence,
@@ -107,6 +108,14 @@ pub enum BuilderCommand {
         before: Option<Box<((usize, GeneratedSystem), Links)>>,
         /// Routes removed alongside the system, and their places. Used by `revert`.
         removed_routes: Vec<(usize, GeneratedRoute)>,
+    },
+    /// [`Self::RemoveSystem`] for a selection. One by one they take long in a large sector.
+    RemoveSystems {
+        ids: BTreeSet<SystemId>,
+        /// Filled by `apply`, like the routes, each with its place.
+        before: Vec<(usize, GeneratedSystem)>,
+        removed_routes: Vec<(usize, GeneratedRoute)>,
+        links: Option<Box<Links>>,
     },
     MoveSystem {
         id: SystemId,
@@ -305,6 +314,8 @@ pub enum BuilderCommand {
     /// `SystemControlSummary::dominant` field touched by hysteresis flips.
     AdvanceConflictTicks {
         ticks: u32,
+        /// Filled by the command bus, so that `redo` comes to the same conflicts.
+        relations: Option<Arc<RelationsMatrix>>,
         before_world: Vec<(WorldId, ConflictState)>,
         before_system: Vec<(SystemId, ConflictState)>,
         before_dominant: Vec<(SystemId, Option<FactionId>)>,
@@ -389,7 +400,7 @@ pub enum BuilderCommand {
         after: Box<CatalogSnapshot>,
     },
     /// §S4: what one click changes on several systems or in several ways, so that
-    /// one undo takes all of it back. Never holds an [`Self::EditCatalog`].
+    /// one undo takes all of it back.
     Several(Vec<BuilderCommand>),
 }
 
@@ -562,6 +573,12 @@ fn place_of<T: Clone>(list: &[T], is: impl FnMut(&T) -> bool) -> Option<(usize, 
     Some((at, list[at].clone()))
 }
 
+/// The same for each item that `is` finds.
+fn places_of<T: Clone>(list: &[T], is: impl Fn(&T) -> bool) -> Vec<(usize, T)> {
+    let found = list.iter().enumerate().filter(|(_, item)| is(item));
+    found.map(|(at, item)| (at, item.clone())).collect()
+}
+
 /// Every list has the order from before again: files and exports follow it.
 fn put_back<T: Clone>(list: &mut Vec<T>, (at, item): &(usize, T)) {
     list.insert((*at).min(list.len()), item.clone());
@@ -625,7 +642,9 @@ impl BuilderCommand {
             // Removing a system drops its incident routes alongside it, so the
             // route graph changes too — even though `SystemsWorlds` already
             // fans out to everything, the pair documents the real footprint.
-            Self::RemoveSystem { .. } => &[D::SystemsWorlds, D::Routes],
+            Self::RemoveSystem { .. } | Self::RemoveSystems { .. } => {
+                &[D::SystemsWorlds, D::Routes]
+            }
             // Faction-roster edits.
             Self::ApplyFactionPower { .. } => &[D::Factions],
             // Warp-region edits.
@@ -677,6 +696,7 @@ impl BuilderCommand {
     fn sets(&self) -> Option<&str> {
         match self {
             Self::EditWorld { world, .. }
+            | Self::SetWorldOrbit { world, .. }
             | Self::SetSurfaceRegions { world, .. }
             | Self::SetWorldStability { world, .. } => Some(world.as_str()),
             Self::EditSystem { system, .. }
@@ -700,6 +720,46 @@ impl BuilderCommand {
         same_kind && self.sets().is_some() && self.sets() == old.sets()
     }
 
+    /// The lists before and after this step, if it changes them.
+    pub(crate) fn lists(&self) -> Option<(&CatalogSnapshot, &CatalogSnapshot)> {
+        match self {
+            Self::EditCatalog { before, after } => Some((before, after)),
+            Self::Several(commands) => commands.iter().find_map(Self::lists),
+            _ => None,
+        }
+    }
+
+    /// The systems and worlds that this command, once applied, has put in, also in the
+    /// place of others with the same number.
+    pub(crate) fn newcomers(&self) -> BTreeSet<&str> {
+        let mut new = BTreeSet::new();
+        match self {
+            Self::AddSystem { result_id, .. } => new.extend(result_id.as_deref()),
+            Self::AddWorld { result_id, .. } => new.extend(result_id.as_deref()),
+            Self::EditSystem {
+                before: Some(old),
+                after,
+                ..
+            } => {
+                let worlds = after.worlds.iter().map(|w| w.id.as_str());
+                new.extend(worlds.filter(|id| old.worlds.iter().all(|w| w.id != **id)));
+            }
+            Self::ReplaceSystems {
+                systems, before, ..
+            } => {
+                for (system, old) in systems.iter().zip(before) {
+                    new.extend(system.worlds.iter().map(|w| w.id.as_str()));
+                    if old.as_ref().is_none_or(|old| old.name != system.name) {
+                        new.insert(system.id.as_str());
+                    }
+                }
+            }
+            Self::Several(commands) => new.extend(commands.iter().flat_map(Self::newcomers)),
+            _ => {}
+        }
+        new
+    }
+
     pub fn apply(&mut self, sector: &mut GeneratedSector) -> Result<(), MutationError> {
         match self {
             Self::AddSystem {
@@ -718,15 +778,24 @@ impl BuilderCommand {
             } => {
                 let (at, sys) = place_of(&sector.systems, |s| s.id == *id)
                     .ok_or_else(|| MutationError::SystemNotFound(id.to_string()))?;
-                *removed_routes = sector
-                    .routes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| r.from_system_id == *id || r.to_system_id == *id)
-                    .map(|(at, r)| (at, r.clone()))
-                    .collect();
+                *removed_routes = places_of(&sector.routes, |r| {
+                    r.from_system_id == *id || r.to_system_id == *id
+                });
                 let links = sector.remove_system(id)?;
                 *before = Some(Box::new(((at, sys), links)));
+                Ok(())
+            }
+            Self::RemoveSystems {
+                ids,
+                before,
+                removed_routes,
+                links,
+            } => {
+                *before = places_of(&sector.systems, |s| ids.contains(&s.id));
+                *removed_routes = places_of(&sector.routes, |r| {
+                    ids.contains(&r.from_system_id) || ids.contains(&r.to_system_id)
+                });
+                *links = Some(Box::new(sector.remove_systems(ids)));
                 Ok(())
             }
             // D4: `move_system`/`swap_systems` refresh route `distance` (which is
@@ -1015,6 +1084,7 @@ impl BuilderCommand {
             }
             Self::AdvanceConflictTicks {
                 ticks,
+                relations,
                 before_world,
                 before_system,
                 before_dominant,
@@ -1029,9 +1099,12 @@ impl BuilderCommand {
                         before_world.push((w.id.clone(), w.conflict.clone()));
                     }
                 }
+                let stored = sector.relations.clone();
+                sector.relations = relations.as_ref().unwrap_or(&stored).clone();
                 for _ in 0..*ticks {
                     sectorforge::conflict::advance_sector(sector);
                 }
+                sector.relations = stored;
                 Ok(())
             }
             Self::EditWorld {
@@ -1127,6 +1200,7 @@ impl BuilderCommand {
                 let mut old = before.iter().zip(&sector.systems);
                 return old.all(|((_, old), system)| *old == system.archetype);
             }
+            Self::RemoveSystems { before, .. } => return before.is_empty(),
             Self::SetStar { before, after, .. } => (digest_input(before), digest_input(after)),
             Self::EditWorld { before, after, .. } => (digest_input(before), digest_input(after)),
             Self::EditSystem { before, after, .. } => (digest_input(before), digest_input(after)),
@@ -1157,6 +1231,22 @@ impl BuilderCommand {
                 for r in removed_routes {
                     put_back(&mut sector.routes, r);
                 }
+                sector.manifest.route_count = sector.routes.len();
+                Ok(())
+            }
+            Self::RemoveSystems {
+                before,
+                removed_routes,
+                links,
+                ..
+            } => {
+                before.iter().for_each(|s| put_back(&mut sector.systems, s));
+                let systems: Vec<_> = before.iter().map(|(_, s)| s).collect();
+                update_presence(&mut sector.factions, &[], &systems);
+                links.iter().for_each(|links| sector.relink(links));
+                count_systems_and_worlds(sector);
+                let routes = removed_routes.iter();
+                routes.for_each(|r| put_back(&mut sector.routes, r));
                 sector.manifest.route_count = sector.routes.len();
                 Ok(())
             }
@@ -1706,6 +1796,7 @@ pub(crate) mod tests {
             },
             BuilderCommand::AdvanceConflictTicks {
                 ticks: 30,
+                relations: None,
                 before_world: Vec::new(),
                 before_system: Vec::new(),
                 before_dominant: Vec::new(),
@@ -1780,6 +1871,12 @@ pub(crate) mod tests {
                 before: None,
                 removed_routes: Vec::new(),
             },
+            BuilderCommand::RemoveSystems {
+                ids: s.systems.iter().step_by(3).map(|x| x.id.clone()).collect(),
+                before: Vec::new(),
+                removed_routes: Vec::new(),
+                links: None,
+            },
         ]
     }
 
@@ -1794,7 +1891,7 @@ pub(crate) mod tests {
         let all = every_variant(&crate::builder::smoke_test::generated());
         assert_eq!(
             all.len(),
-            39,
+            40,
             "add the new BuilderCommand variant to this exhaustive list"
         );
         for cmd in &all {
@@ -1838,6 +1935,20 @@ pub(crate) mod tests {
         cmd.revert(&mut s).unwrap();
         assert_eq!(s.systems.len(), 1);
         assert_eq!(s.systems[0].id, id);
+    }
+
+    #[test]
+    fn many_systems_are_removed_like_one_after_the_other() {
+        let mut all = (*crate::builder::smoke_test::generated().sector).clone();
+        let mut one = all.clone();
+        let ids: BTreeSet<_> = all.systems.iter().map(|s| s.id.clone()).collect();
+        let ids = ids.into_iter().step_by(3).collect();
+        for id in &ids {
+            one.remove_system(id).unwrap();
+        }
+        all.remove_systems(&ids);
+        let text = |s: &GeneratedSector| serde_json::to_string(s).unwrap();
+        assert!(text(&all) == text(&one));
     }
 
     #[test]

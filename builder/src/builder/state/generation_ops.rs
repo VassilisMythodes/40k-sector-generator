@@ -1,7 +1,8 @@
 //! Per-system / per-world / preview / partial-regen helpers on
 //! [`super::BuilderState`]. §G2..§G5 + §S5 + §W4 wiring.
 
-use std::sync::mpsc::TryRecvError;
+use std::collections::BTreeSet;
+use std::sync::{mpsc::TryRecvError, Arc};
 
 use sectorforge::conflict::derive_system_conflict;
 use sectorforge::control::{derive_system_control, derive_world_control};
@@ -9,6 +10,7 @@ use sectorforge::ids::{system_id, FactionId, SystemId, WorldId};
 use sectorforge::invariants::check_sector;
 use sectorforge::sector_model::{GeneratedSector, GeneratedSystem, GeneratedWorld};
 use sectorforge::MutationError;
+use sectorforge::ProjectInput;
 use sectorforge::SectorError;
 use sectorforge_gui_core::jobs::start_job;
 
@@ -30,6 +32,24 @@ fn take_number(system: &mut GeneratedSystem, index: usize, id: SystemId) {
         w.id = WorldId::from(format!("{id}-w{:02}", w.index));
     }
     (system.index, system.id) = (index, id);
+}
+
+/// Without a word list of their own, worlds are named after their system.
+fn keep_name(system: &mut GeneratedSystem, name: &Arc<str>, input: &ProjectInput) {
+    if input.catalogs.names.world_names.roots.is_empty() {
+        for w in &mut system.worlds {
+            w.name = w.name.replacen(&*system.name, name, 1).into();
+        }
+    }
+    system.name = name.clone();
+}
+
+/// Every system and world with its name.
+fn names(sector: &GeneratedSector) -> impl Iterator<Item = (&str, &str)> {
+    sector.systems.iter().flat_map(|s| {
+        let worlds = s.worlds.iter().map(|w| (w.id.as_str(), &*w.name));
+        worlds.chain([(s.id.as_str(), &*s.name)])
+    })
 }
 
 /// §C5: the three factions that hold most of a system.
@@ -70,8 +90,11 @@ impl BuilderState {
         if let Some(seed) = seed_override {
             input.config.generation.seed = seed.to_string();
         }
-        let mut new_sys =
-            sectorforge::generate_system_standalone(input, index, coord).map_err(|e| match e {
+        let systems = self.sector.systems.iter();
+        let mut used = systems.map(|s| s.name.to_string()).collect();
+        let slot = [(index, coord)];
+        let mut new_sys = sectorforge::generate_systems_standalone(&input, &slot, &mut used)
+            .map_err(|e| match e {
                 SectorError::NoWorldCandidates => BuilderError::ParseFailed {
                     file: "data/worlds/worlds.toml".into(),
                     message: "world workbook has no usable generation rows — add `[[generation]]` \
@@ -81,9 +104,10 @@ impl BuilderState {
                         .into(),
                 },
                 other => BuilderError::Refused(other.to_string()),
-            })?;
+            })?
+            .remove(0);
         if let Some(existing) = existing {
-            new_sys.name = existing.name.clone();
+            keep_name(&mut new_sys, &existing.name, &input);
             take_number(&mut new_sys, existing.index, existing.id.clone());
         } else if self.index.systems.contains_key(&new_sys.id) {
             let free = self.sector.systems.iter().map(|s| s.index).max();
@@ -345,21 +369,13 @@ impl BuilderState {
                 pinned.iter().any(|p| p.coord == s.coord) && pinned.iter().all(|p| p.id != s.id)
             };
             let others = preview_sector.systems.iter().filter(in_the_way);
-            let others: Vec<_> = others.map(|s| s.id.clone()).collect();
-            let removals = others.into_iter().map(|id| BuilderCommand::RemoveSystem {
-                id,
-                before: None,
-                removed_routes: Vec::new(),
-            });
-            for mut cmd in removals {
-                let _ = cmd.apply(&mut preview_sector); // each one was just found
-            }
+            let others = others.map(|s| s.id.clone()).collect();
+            preview_sector.remove_systems(&others);
             let _ = keep.apply(&mut preview_sector);
             preview_sector.systems.sort_by(|a, b| a.id.cmp(&b.id));
             preview_sector.recompute_route_distances();
         }
-        self.sector = preview_sector.into();
-        self.index = BuilderIndex::rebuild(&self.sector);
+        self.replace_sector(preview_sector);
         // Full sector swap — every previously-derived overlay is now stale.
         self.derivations.invalidate_all();
         self.adopt_stored_derivations();
@@ -375,6 +391,17 @@ impl BuilderState {
         self.truncate_command_log(0);
         self.generation.preview.clear();
         true
+    }
+
+    /// What the user has set by hand stays only with what is in both sectors.
+    fn replace_sector(&mut self, sector: GeneratedSector) {
+        let old: BTreeSet<_> = names(&self.sector).collect();
+        let new = names(&sector).filter(|named| !old.contains(named));
+        let new = new.map(|(id, _)| id).collect();
+        self.index = BuilderIndex::default(); // every number is free now
+        self.forget_own_values(&new);
+        self.sector = sector.into();
+        self.index = BuilderIndex::rebuild(&self.sector);
     }
 
     /// §G5: regenerate only the systems whose coord falls inside
@@ -408,12 +435,14 @@ impl BuilderState {
         }
         let input = self.synthesize_project_input().ok_or_else(no_worlds)?;
         let slots: Vec<_> = old.iter().map(|s| (s.index, s.coord)).collect();
-        let mut rebuilt = sectorforge::generate_systems_standalone(&input, &slots)
+        let others = self.sector.systems.iter().filter(|s| !chosen(s));
+        let mut used = others.map(|s| s.name.to_string()).collect();
+        let mut rebuilt = sectorforge::generate_systems_standalone(&input, &slots, &mut used)
             .map_err(|e| BuilderError::Refused(e.to_string()))?;
         for (new, old) in rebuilt.iter_mut().zip(old) {
             take_number(new, old.index, old.id.clone());
             if keep_names {
-                new.name = old.name.clone();
+                keep_name(new, &old.name, &input);
             }
         }
         let count = rebuilt.len();
@@ -465,8 +494,7 @@ impl BuilderState {
             PreviewJobResult::Failed(message) => return Some(Err(message)),
         };
         self.config.generation.seed = seed.to_string();
-        self.sector = sector.into();
-        self.index = BuilderIndex::rebuild(&self.sector);
+        self.replace_sector(sector);
         self.derivations.invalidate_all();
         self.adopt_stored_derivations();
         self.invariant_report = Some(check_sector(&self.sector));

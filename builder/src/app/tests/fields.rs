@@ -4,6 +4,7 @@
 use super::*;
 use crate::builder::smoke_test::filled;
 use crate::builder::BuilderCommand;
+use sectorforge::sector_model::DominanceState;
 use sectorforge_gui_core::ui_kit;
 
 const TALL: [f32; 2] = [1366.0, 2000.0];
@@ -581,4 +582,94 @@ fn the_picture_of_a_system_follows_an_edit() {
     let rename = screen.state().edit_system(id, |s| s.name = "Omega".into());
     rename.unwrap();
     assert_ne!(picture(&mut screen), old);
+}
+
+/// Two parts of one faction can be on a world.
+#[test]
+fn a_lock_holds_only_its_own_entry() {
+    let mut state = filled(None);
+    let world = state.selection.world_id.clone().unwrap();
+    let (at, w) = state.find_world_indices(&world).unwrap();
+    let here = &mut state.sector.systems[at].worlds[w].factions;
+    here.truncate(1);
+    here[0].dimensions = Default::default();
+    here[0].dominance = DominanceState::Stronghold;
+    here.push(here[0].clone());
+    here[1].subfaction_id = Some("another part".into());
+    let mut screen = Screen::new(state, BuilderTab::Control, TALL);
+    let list = screen.find("Military").center();
+    let scroll = |screen: &mut Screen| {
+        let down = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -200.0),
+            modifiers: Modifiers::NONE,
+        };
+        screen.frame(vec![Event::PointerMoved(list), down]);
+        screen.settle();
+    };
+    scroll(&mut screen);
+    screen.click_on("Lock");
+    scroll(&mut screen);
+    let of_the_second = screen.find("Administrative");
+    let slider = pos2(of_the_second.right() + 60.0, of_the_second.center().y);
+    screen.click(slider);
+    let here = &screen.state().sector.systems[at].worlds[w].factions;
+    assert!(here[1].dimensions.admin > 0.0);
+    assert_eq!(here[0].dominance, DominanceState::Stronghold);
+    assert_ne!(here[1].dominance, DominanceState::Stronghold);
+}
+
+/// A pause is not its end, and neither is the next letter.
+#[test]
+fn a_drag_or_a_visit_of_a_number_is_one_step() {
+    let mut state = filled(None);
+    state.project_path = Some("a folder that is not read".into());
+    let mut screen = Screen::new(state, BuilderTab::Project, [4200.0, 2000.0]);
+    for section in ["proj_world_data", "route_rules"] {
+        ui_kit::open_section(&screen.ctx, &[section]);
+    }
+    for (tab, label) in [
+        (BuilderTab::Project, "Weight"),
+        (BuilderTab::World, "Orbit"),
+        (BuilderTab::Regions, "How many"),
+        (BuilderTab::Routes, "Base likelihood"),
+        (BuilderTab::Economy, "Foodstuffs"),
+        (BuilderTab::History, "Key events shown"),
+        (BuilderTab::History, "Weight"),
+        (BuilderTab::Personae, "Max per world"),
+        (BuilderTab::Hooks, "Drama weight"),
+        (BuilderTab::Sites, "Max per world"),
+        (BuilderTab::Missions, "Digest length"),
+    ] {
+        screen.state().set_active_tab(tab);
+        screen.settle();
+        let name = screen.texts.iter().rev().find(|t| t.text == label);
+        let name = name.expect("the name").rect.center();
+        let number = (screen.texts.iter())
+            .filter(|t| t.text.parse::<f32>().is_ok())
+            .map(|t| t.rect.center() - name)
+            .filter(|d| (d.y.abs() < 8.0 && d.x > 0.0) || (d.x.abs() < 40.0 && d.y > 0.0))
+            .min_by(|a, b| a.length().total_cmp(&b.length()));
+        let mut pos = name + number.expect("a number beside or below");
+        let mut visit = tap(pos);
+        visit.extend(["1", "2"].map(|letter| Event::Text(letter.into())));
+        visit.push(key_event(Modifiers::NONE, Key::Tab));
+        let mut drag = tap(pos)[..2].to_vec();
+        for _ in 0..3 {
+            pos.x -= 40.0;
+            drag.push(Event::PointerMoved(pos));
+        }
+        drag.extend(tap(pos).pop());
+
+        let mut steps = screen.state().command_cursor;
+        for events in [drag, visit] {
+            for event in events {
+                screen.frame(vec![event]);
+                screen.frame(Vec::new());
+            }
+            steps += 1;
+            let now = screen.state().command_cursor;
+            assert_eq!(now, steps, "{label} in {}", tab.label());
+        }
+    }
 }

@@ -168,8 +168,8 @@ pub struct BuilderState {
     /// Position of the cursor inside `command_log`. Used for redo: commands
     /// past `cursor` are redo candidates; commands before are undoable.
     pub(crate) command_cursor: usize,
-    /// While a mouse button is held: the undo step that this drag has made, or
-    /// `usize::MAX` before the first one.
+    /// While a mouse button is held or a field has the cursor: the undo step that this
+    /// drag or visit has made, or `usize::MAX` before the first one.
     pub(crate) drag_step: Option<usize>,
     pub(crate) snapshots: Vec<Snapshot>,
     /// §U2: bounded ring-buffer cap for `command_log`. When the log exceeds
@@ -266,11 +266,11 @@ pub struct BuilderState {
     /// §R6: explicit hidden-route builder controls grouped on
     /// [`HiddenRoutesState`].
     pub(crate) hidden_routes: HiddenRoutesState,
-    /// §C3: per-(world, faction) dominance lock. When the pair is present the
+    /// §C3: per-(world, faction, sub-faction) dominance lock. When it is present the
     /// CONTROL panel leaves `WorldFactionPresence::dominance` alone; otherwise
     /// it is recomputed from the presence's local-control score when the user
     /// changes that.
-    pub(crate) dominance_locked: BTreeSet<(WorldId, FactionId)>,
+    pub(crate) dominance_locked: BTreeSet<(WorldId, FactionId, Option<FactionId>)>,
     /// §C5: per-system `primary_factions` override lock. When the system is in
     /// the set [`Self::edit_world`] preserves whatever is in
     /// `GeneratedSystem::primary_factions`; otherwise it takes over the top-3
@@ -326,11 +326,6 @@ pub struct BuilderState {
     /// `BuilderCommand::EditCatalog` when the burst settles. `None` between
     /// bursts. Transient — never serialized.
     pub(crate) catalog_session_baseline: Option<Box<super::data_catalogs::CatalogSnapshot>>,
-    /// Audit finding #8 — set by [`Self::note_catalog_edit`] each frame a
-    /// catalog widget reported a change, and read+reset at the top of the next
-    /// catalog-panel frame so a burst is committed only once it has *settled*
-    /// (a frame with a live baseline but no edit). Transient.
-    pub(crate) catalog_edited_this_frame: bool,
     /// Audit finding #8 — true while a `catalog_session_baseline` holds an
     /// uncommitted diff. Lets [`Self::flush_catalog_session`] decide whether a
     /// settle / tab-switch needs to push an `EditCatalog`. Transient.
@@ -527,7 +522,6 @@ impl BuilderState {
             system_supply_overrides: BTreeMap::new(),
             system_priority_overrides: BTreeMap::new(),
             catalog_session_baseline: None,
-            catalog_edited_this_frame: false,
             catalog_edit_uncommitted: false,
             system_bitmap_preview: None,
             economy_panel: EconomyPanelState::default(),

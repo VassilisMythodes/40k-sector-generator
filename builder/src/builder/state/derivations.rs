@@ -423,9 +423,7 @@ impl BuilderState {
     /// off when the catalog is absent) so [`sectorforge::conflict::advance_sector`]
     /// can re-read it on the next tick without a reload.
     pub fn recompute_relations(&mut self) {
-        let cfg = self.data_catalogs.relations.clone().unwrap_or_default();
-        let threshold = self.config.generation.relations.min_world_presence;
-        let matrix = sectorforge::relations::derive_with_threshold(&self.sector, &cfg, threshold);
+        let matrix = self.derive_relations();
         if digest_input(&matrix) != digest_input(&*self.sector.relations) {
             self.sector.relations = std::sync::Arc::new(matrix);
             self.dirty = true;
@@ -436,6 +434,12 @@ impl BuilderState {
         // relations-catalog edit (which routes here) leaves briefing stale.
         self.derivations.invalidate(&[DepClass::RelationsCfg]);
         self.mark_derivation_fresh(DerivationKind::Relations);
+    }
+
+    pub(super) fn derive_relations(&self) -> sectorforge::relations::RelationsMatrix {
+        let cfg = self.data_catalogs.relations.clone().unwrap_or_default();
+        let threshold = self.config.generation.relations.min_world_presence;
+        sectorforge::relations::derive_with_threshold(&self.sector, &cfg, threshold)
     }
 
     /// For a sector from a file or the generator: what it has brought along
@@ -506,9 +510,8 @@ impl BuilderState {
     /// events are always preserved, so it loses no user-authored history.
     ///
     /// D2 / D11 precedence: the user-initiated "Regenerate chronicle" button
-    /// and the `history_auto_recompute` catalog-edit trigger go through
-    /// [`Self::recompute_chronicle_undoable`] instead, so those recomputes land
-    /// on the undo stack and cannot silently diverge from a prior
+    /// goes through [`Self::recompute_chronicle_undoable`] instead, so that
+    /// recompute lands on the undo stack and cannot silently diverge from a prior
     /// `EditChronicle` snapshot. This passive refresh is the only off-bus
     /// chronicle writer left; it preserves manual events and self-heals on the
     /// next pump, so it carries no data-loss risk.
@@ -522,8 +525,7 @@ impl BuilderState {
 
     /// §H6 / D2 / D11: user-initiated chronicle regenerate, routed through the
     /// command bus as an `EditChronicle` so the recompute is undoable. Used by
-    /// the "Regenerate chronicle" button and the `history_auto_recompute`
-    /// catalog-edit trigger. Manual events are preserved (via
+    /// the "Regenerate chronicle" button. Manual events are preserved (via
     /// [`Self::compute_chronicle`], which knows `with_deleted`); `run` captures
     /// the prior chronicle as the undo `before`, and the overlay is re-marked
     /// fresh afterwards.
@@ -843,6 +845,7 @@ impl BuilderState {
         }
         let cmd = BuilderCommand::AdvanceConflictTicks {
             ticks,
+            relations: None,
             before_world: Vec::new(),
             before_system: Vec::new(),
             before_dominant: Vec::new(),

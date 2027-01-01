@@ -189,12 +189,19 @@ fn edit_selected(
     }
 }
 
+/// Like the Override box in CONTROL: what follows does not replace the choice.
+fn lock_primary_factions(state: &mut BuilderState) {
+    let selected = state.selection.systems.iter().cloned();
+    state.primary_factions_locked.extend(selected);
+}
+
 /// §CTX1 Phase 3 — promoted to `pub(crate)` so the MAP tab right-click
 /// multi-selection menu can dispatch the same primary-faction assignment.
 pub(crate) fn apply_bulk_primary_faction(
     state: &mut BuilderState,
     fid: sectorforge::ids::FactionId,
 ) {
+    lock_primary_factions(state);
     edit_selected(
         state,
         |s| !s.primary_factions.contains(&fid),
@@ -205,6 +212,7 @@ pub(crate) fn apply_bulk_primary_faction(
 /// §CTX1 Phase 3 — promoted to `pub(crate)` for the MAP tab right-click
 /// multi-selection menu.
 pub(crate) fn apply_bulk_clear_factions(state: &mut BuilderState) {
+    lock_primary_factions(state);
     edit_selected(
         state,
         |s| !s.primary_factions.is_empty(),
