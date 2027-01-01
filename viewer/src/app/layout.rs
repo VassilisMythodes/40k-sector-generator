@@ -341,6 +341,24 @@ mod tests {
         assert!(out_of_view.is_empty(), "{out_of_view:#?}");
     }
 
+    #[test]
+    fn lists_have_names_instead_of_ids() {
+        let (mut app, _) = all_views();
+        let ctx = egui::Context::default();
+        for view in [View::Dashboard, View::Relations, View::Trade] {
+            app.view = view;
+            let shapes = pictures(&mut app, &ctx, 2000.0, 3);
+            let texts = shapes.iter().filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            });
+            // The reports have the same HEALTH FLAGS.
+            let texts = texts.filter(|t| !t.starts_with("[WARN]"));
+            let ids = texts.filter(|t| t.contains("sys-") || t.contains("adeptus_"));
+            assert_eq!(ids.collect::<Vec<_>>(), [""; 0], "{:?}", app.view);
+        }
+    }
+
     /// Single letters and digits are signs of the map, which has its own colours.
     #[test]
     fn every_text_can_be_read_in_every_theme() {

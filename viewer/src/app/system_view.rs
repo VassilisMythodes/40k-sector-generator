@@ -215,7 +215,8 @@ impl App {
         sectorforge::generation::renew_tags(&mut world, &old);
         sys.worlds.push(world);
         let count = sys.worlds.len();
-        self.mark_live_sector_dirty(format!("added planet {}:{}", system_id, next));
+        let system = self.name_of(system_id);
+        self.mark_live_sector_dirty(format!("added Planet {next} to {system}"));
         let stable_ids = self.editor.stable_ids_on_rename;
         Some(if stable_ids { next } else { count })
     }
@@ -228,7 +229,7 @@ impl App {
         let sector = self.editor.sector.as_ref();
         let sys = sector.and_then(|s| s.get_system(system_id));
         let world = sys.and_then(|s| s.worlds.iter().find(|w| w.index == world_index));
-        let Some(id) = world.map(|w| w.id.clone()) else {
+        let Some((id, name)) = world.map(|w| (w.id.clone(), w.name.clone())) else {
             self.export_status = "selected planet not found".into();
             return;
         };
@@ -239,7 +240,7 @@ impl App {
             system_id: system_id.clone(),
             selection: SystemSelection::None,
         };
-        self.mark_live_sector_dirty(format!("removed planet {}:{}", system_id, world_index));
+        self.mark_live_sector_dirty(format!("removed {name}"));
     }
 }
 
@@ -333,6 +334,7 @@ mod tests {
             other => panic!("expected View::System, got {other:?}"),
         }
         assert!(app.editor.dirty);
+        assert_eq!(app.export_status, "removed W1");
     }
 
     /// Removing a non-existent planet index is a no-op: it sets a status and does
@@ -383,6 +385,7 @@ mod tests {
         assert_eq!(world.index, 1);
         assert_eq!(world.world.star_colour, StarColour::White);
         assert!(app.editor.dirty);
+        assert_eq!(app.export_status, "added Planet 1 to S");
     }
 
     /// The new planet's index is `max(existing world index) + 1`: with a world at

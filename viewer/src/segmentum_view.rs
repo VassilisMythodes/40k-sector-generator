@@ -769,8 +769,12 @@ fn child_detail(ui: &mut Ui, bundle: &SegmentumBundle, child: &SegmentumChild) {
         {
             ui.label(
                 RichText::new(format!(
-                    "{}  {}:{} ↔ {}:{}",
-                    l.id, l.from_child_id, l.from_system_id, l.to_child_id, l.to_system_id
+                    "{}  {}: {} ↔ {}: {}",
+                    l.id,
+                    l.from_child_id,
+                    bundle.system_name(&l.from_child_id, &l.from_system_id),
+                    l.to_child_id,
+                    bundle.system_name(&l.to_child_id, &l.to_system_id)
                 ))
                 .color(palette::chrome_text_dim()),
             );

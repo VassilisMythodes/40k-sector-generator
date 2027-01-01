@@ -14,6 +14,13 @@ impl App {
         self.sector.as_ref()?.systems.iter().find(|s| s.id == id)
     }
 
+    /// The name of a system, for a message.
+    pub(super) fn name_of(&self, id: &SystemId) -> String {
+        let sector = self.editor.sector.as_ref();
+        let system = sector.and_then(|s| s.get_system(id));
+        system.map_or_else(|| id.to_string(), |s| s.name.to_string())
+    }
+
     pub(super) fn draw_sector_layout(&mut self, ctx: &egui::Context) {
         let Some(sector) = self.sector.clone() else {
             egui::CentralPanel::default()
@@ -284,8 +291,9 @@ impl App {
                             self.remove_selected_route();
                         }
                         if let Some(start) = self.pending_route_start.as_ref() {
+                            let name = self.name_of(start).to_uppercase();
                             ui.label(
-                                RichText::new(format!("ROUTE FROM {}", start.to_uppercase()))
+                                RichText::new(format!("ROUTE FROM {name}"))
                                     .color(palette::warning()),
                             );
                         }
@@ -433,7 +441,8 @@ impl App {
             .max()
             .unwrap_or(0)
             + 1;
-        let id = match sector.add_system(coord, &format!("System {index}")) {
+        let name = format!("System {index}");
+        let id = match sector.add_system(coord, &name) {
             Ok(id) => id,
             Err(e) => {
                 self.export_status = e.to_string();
@@ -445,7 +454,7 @@ impl App {
         self.sector_selected_subsector = None;
         self.editor.tool = SectorEditTool::Select;
         self.pending_route_start = None;
-        self.mark_live_sector_dirty(format!("added system {}", id));
+        self.mark_live_sector_dirty(format!("added {name}"));
     }
 
     pub(super) fn remove_selected_system(&mut self) {
@@ -453,6 +462,7 @@ impl App {
             self.export_status = "select a system first".into();
             return;
         };
+        let name = self.name_of(&id);
         if !self.editor.delete_system(&id) {
             return;
         }
@@ -460,7 +470,7 @@ impl App {
         self.sector_selected_route = None;
         self.sector_selected_subsector = None;
         self.pending_route_start = None;
-        self.mark_live_sector_dirty(format!("removed system {}", id));
+        self.mark_live_sector_dirty(format!("removed {name}"));
     }
 
     pub(super) fn pick_route_endpoint(&mut self, id: sectorforge::ids::SystemId) {
@@ -477,7 +487,7 @@ impl App {
             self.sector_selected = Some(id.clone());
             self.sector_selected_route = None;
             self.sector_selected_subsector = None;
-            self.export_status = format!("route start {}", id);
+            self.export_status = format!("new route from {}", self.name_of(&id));
         }
     }
 
@@ -508,7 +518,8 @@ impl App {
         self.sector_selected = None;
         self.sector_selected_route = Some(new_id.clone());
         self.sector_selected_subsector = None;
-        self.mark_live_sector_dirty(format!("added route {}", new_id));
+        let (from, to) = (self.name_of(&from), self.name_of(&to));
+        self.mark_live_sector_dirty(format!("added a route from {from} to {to}"));
     }
 
     pub(super) fn remove_selected_route(&mut self) {
@@ -520,7 +531,7 @@ impl App {
             return;
         }
         self.sector_selected_route = None;
-        self.mark_live_sector_dirty(format!("removed route {}", id));
+        self.mark_live_sector_dirty("removed the route".into());
     }
 
     /// Finalize an App-side live map edit: reindex IDs on the source-of-truth
@@ -546,6 +557,8 @@ impl App {
             let planner = &mut self.planner;
             let chosen = [
                 &mut self.sector_selected,
+                &mut self.pending_route_start,
+                &mut self.editor.pending_route_start,
                 &mut planner.from,
                 &mut planner.to,
             ];
@@ -820,7 +833,9 @@ mod tests {
         let third = sector.add_system(far, "S3").unwrap();
         app.planner.from = Some(second.clone());
         app.planner.to = Some(third.clone());
+        app.pending_route_start = Some(second.clone());
         app.editor.delete_system(&system_id(1));
+        app.editor.pending_route_start = Some(third.clone());
         app.editor.selection = Selection::System(third.clone());
 
         app.add_route_between(second, third);
@@ -828,9 +843,12 @@ mod tests {
         let (first, second) = (system_id(1), system_id(2));
         let route = route_id(&first, &second);
         assert_eq!(app.sector_selected_route, Some(route));
-        assert_eq!(app.planner.from, Some(first));
-        assert_eq!(app.planner.to, Some(second));
+        assert_eq!(app.planner.from, Some(first.clone()));
+        assert_eq!(app.planner.to, Some(second.clone()));
+        assert_eq!(app.pending_route_start, Some(first));
+        assert_eq!(app.editor.pending_route_start, Some(second));
         assert_eq!(app.editor.selection, Selection::None);
+        assert_eq!(app.export_status, "added a route from S2 to S3");
     }
 
     /// In the default stable mode with systems already at valid sequential ids,
