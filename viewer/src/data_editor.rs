@@ -5,6 +5,7 @@
 //! containing `worlds.toml`).
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use thiserror::Error;
 
@@ -14,6 +15,8 @@ use sectorforge::worlds::{
     TechLevel, Temperature, WorldType,
 };
 use sectorforge::worlds_toml::{WorldsConfig, DEFAULT_FILENAME as WORLDS_TOML_FILENAME};
+
+use crate::editor::file_ops::{file_time, may_replace};
 
 #[derive(Debug, Error)]
 pub(crate) enum DataEditorError {
@@ -35,6 +38,8 @@ pub(crate) struct DataEditor {
     /// §45 WD2/WD4: native typed config loaded from `worlds.toml`.
     pub worlds_toml: Option<WorldsConfig>,
     pub worlds_toml_path: Option<PathBuf>,
+    /// The time of that file when it was read or written here.
+    pub file_time: Option<SystemTime>,
 }
 
 impl DataEditor {
@@ -51,6 +56,7 @@ impl DataEditor {
         let data_dir = project_dir.join(&data_rel);
         let toml_path = data_dir.join(WORLDS_TOML_FILENAME);
 
+        let time = file_time(&toml_path);
         let worlds_toml = if fs::exists(&toml_path) {
             let text = fs::read_to_string(&toml_path)?;
             let cfg = WorldsConfig::from_str(&text)
@@ -62,6 +68,7 @@ impl DataEditor {
 
         self.project_dir = Some(project_dir.to_path_buf());
         self.worlds_toml_path = Some(toml_path);
+        self.file_time = time;
         self.worlds_toml = worlds_toml;
         self.dirty = false;
         self.status = match &self.worlds_toml {
@@ -77,7 +84,8 @@ impl DataEditor {
         Ok(())
     }
 
-    pub(crate) fn save(&mut self) -> Result<(), DataEditorError> {
+    /// Saves `worlds.toml`, unless the user keeps what somebody else has written there.
+    pub(crate) fn save(&mut self, confirm: fn(&str) -> bool) -> Result<(), DataEditorError> {
         let (cfg, path) = match (&self.worlds_toml, &self.worlds_toml_path) {
             (Some(c), Some(p)) => (c, p),
             _ => return Err(DataEditorError::Config("no worlds.toml loaded".to_string())),
@@ -85,7 +93,14 @@ impl DataEditor {
         let text = cfg
             .to_toml_string()
             .map_err(|e| DataEditorError::Config(e.to_string()))?;
+        if !may_replace(path, self.file_time, confirm) {
+            self.status = "Not saved: worlds.toml was changed by another program or tab. \
+                           RELOAD shows that version."
+                .into();
+            return Ok(());
+        }
         fs::write(path, text)?;
+        self.file_time = file_time(path);
         self.dirty = false;
         self.status = format!("saved worlds.toml ({} rows)", cfg.generation.len());
         Ok(())
@@ -384,7 +399,7 @@ mod tests {
         let n = ed.worlds_toml.as_ref().unwrap().generation.len();
         assert_eq!(n, 1);
 
-        ed.save().unwrap();
+        ed.save(|_| false).unwrap();
         assert!(!ed.dirty); // save clears dirty
 
         let mut ed2 = DataEditor::default();
@@ -392,11 +407,37 @@ mod tests {
         assert_eq!(ed2.worlds_toml.as_ref().unwrap().generation.len(), n);
     }
 
+    /// The Builder or another tab can save the same file.
+    #[test]
+    fn a_file_that_changed_since_is_replaced_only_when_the_user_says_so() {
+        let scratch = tempfile::tempdir().unwrap();
+        write_minimal_project(scratch.path());
+        let mut ed = DataEditor::default();
+        ed.load_from_project(scratch.path()).unwrap();
+        let path = ed.worlds_toml_path.clone().unwrap();
+        ed.dirty = true;
+
+        let other = "# from another program\n";
+        fs::write(&path, other).unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        ed.save(|_| false).unwrap();
+        assert!(ed.dirty && ed.status.starts_with("Not saved"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), other);
+
+        let yes = |question: &str| question.contains("was changed by another program or tab");
+        ed.save(yes).unwrap();
+        assert_ne!(fs::read_to_string(&path).unwrap(), other);
+        ed.save(|_| panic!("nobody else has written the file"))
+            .unwrap();
+        assert!(!ed.dirty);
+    }
+
     // Gap 223: save with nothing loaded → Err(Config "no worlds.toml loaded").
     #[test]
     fn save_without_load_errs() {
         let mut empty = DataEditor::default();
-        let err = empty.save().unwrap_err();
+        let err = empty.save(|_| true).unwrap_err();
         assert!(matches!(err, DataEditorError::Config(_)));
         assert!(err.to_string().contains("no worlds.toml loaded"));
         // Display prefix from the `#[error("Config file error: {0}")]` attribute.

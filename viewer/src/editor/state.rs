@@ -92,6 +92,8 @@ pub enum SectorEditTool {
 pub struct EditorState {
     pub sector: Option<GeneratedSector>,
     pub loaded_from: Option<String>,
+    /// The time of that file when it was read or written here. See `file_ops::may_replace`.
+    pub file_time: Option<std::time::SystemTime>,
     pub dirty: bool,
     /// Monotonic revision of `sector`, bumped on every mutation (`mark_dirty`)
     /// and on `set_sector`. The App's frame bridge re-derives its read snapshot
@@ -131,6 +133,7 @@ impl Default for EditorState {
         Self {
             sector: None,
             loaded_from: None,
+            file_time: None,
             dirty: false,
             revision: 0,
             tab: Tab::Map,

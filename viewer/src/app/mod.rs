@@ -6,8 +6,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sectorforge::fs;
-
 use crate::dashboard::DashboardState;
 use crate::data_editor::DataEditor;
 use crate::editor::state::EditorState;
@@ -121,6 +119,8 @@ pub struct App {
     pub(super) sector: Option<Arc<GeneratedSector>>,
     /// Last `editor.revision` the derived `sector` snapshot was rebuilt from.
     pub(super) synced_revision: u64,
+    /// Last `editor.revision` that [`App::follow_change`] has seen.
+    pub(super) seen_revision: u64,
     pub(super) subsectors: Vec<Subsector>,
     pub(super) view: View,
     pub(super) sector_selected: Option<sectorforge::ids::SystemId>,
@@ -171,6 +171,7 @@ impl Default for App {
         Self {
             sector: None,
             synced_revision: 0,
+            seen_revision: 0,
             subsectors: Vec::new(),
             view: View::Sector,
             sector_selected: None,
@@ -272,18 +273,16 @@ impl App {
     /// caches from the editor's source-of-truth sector whenever it advances
     /// (F-S1). Gated on the revision counter so an idle unsaved sector isn't
     /// deep-cloned every frame; auto-saves the source-of-truth on the change frame
-    /// if enabled. Runs once per `update`; extracted so it is unit-testable
-    /// without an egui context.
+    /// if enabled. Runs before and after a view is drawn; extracted so it is
+    /// unit-testable without an egui context.
     pub(super) fn sync_derived_sector(&mut self) {
-        if self.editor.sector.is_none() || self.editor.revision == self.synced_revision {
+        self.follow_change();
+        // EDIT-MAP shows none of it. In a large sector it would hold up every letter typed there.
+        if matches!(self.view, View::Edit) || self.editor.revision == self.synced_revision {
             return;
         }
         self.synced_revision = self.editor.revision;
         if let Some(sec) = &self.editor.sector {
-            self.sector_selected
-                .take_if(|id| sec.get_system(id).is_none());
-            self.sector_selected_route
-                .take_if(|id| sec.routes.iter().all(|r| r.id != *id));
             self.sector = Some(Arc::new(sec.clone()));
             let (subs, sub_err) = Self::build_display_subsectors(sec);
             self.subsectors = subs;
@@ -297,32 +296,28 @@ impl App {
             self.dashboard.invalidate();
             self.heatmap_cache.invalidate();
             self.sector_overview_cache.invalidate();
+            planner_view::recompute_plan(self);
         }
+    }
 
-        // Auto-save the source-of-truth if enabled.
-        if self.editor.auto_save && self.editor.dirty {
-            if let Some(path_str) = self.editor.loaded_from.clone() {
-                let path = PathBuf::from(path_str);
-                match self
-                    .editor
-                    .sector
-                    .as_ref()
-                    .map(serde_json::to_string_pretty)
-                {
-                    Some(Ok(text)) => match fs::write(&path, text) {
-                        Ok(()) => {
-                            self.editor.dirty = false;
-                            self.update_segmentum_child();
-                        }
-                        Err(e) => {
-                            self.export_status = format!("auto-save failed: {e}");
-                        }
-                    },
-                    Some(Err(e)) => {
-                        self.export_status = format!("auto-save serialize failed: {e}");
-                    }
-                    None => {}
-                }
+    /// What every change needs at once, also in EDIT-MAP.
+    fn follow_change(&mut self) {
+        let Some(sec) = &self.editor.sector else {
+            return;
+        };
+        if self.editor.revision == self.seen_revision {
+            return;
+        }
+        self.seen_revision = self.editor.revision;
+        self.sector_selected
+            .take_if(|id| sec.get_system(id).is_none());
+        self.sector_selected_route
+            .take_if(|id| sec.routes.iter().all(|r| r.id != *id));
+        if self.editor.auto_save && self.editor.dirty && self.editor.loaded_from.is_some() {
+            let status = self.export_status.clone();
+            self.save_sector_to_source();
+            if !self.editor.dirty {
+                self.export_status = status; // "saved" at every letter is no news
             }
         }
     }
@@ -347,7 +342,7 @@ impl App {
         }
         if !matches!(self.view, View::Data) {
             self.save_sector_to_source();
-        } else if let Err(e) = self.data_editor.save() {
+        } else if let Err(e) = self.data_editor.save(self.editor.confirm) {
             self.data_editor.status = format!("save failed: {e}");
         }
     }
@@ -375,7 +370,13 @@ impl App {
     #[must_use]
     pub fn open_file(&self) -> Option<String> {
         let alone = self.segmentum.is_none();
-        self.editor.loaded_from.clone().filter(|_| alone)
+        self.sector_file().filter(|_| alone)
+    }
+
+    /// The file of the sector in the window.
+    #[must_use]
+    pub fn sector_file(&self) -> Option<String> {
+        self.editor.loaded_from.clone()
     }
 
     /// Whether leaving now loses edits.
@@ -442,6 +443,75 @@ mod tests {
         let ptr = Arc::as_ptr(app.sector.as_ref().unwrap());
         app.sync_derived_sector();
         assert!(std::ptr::eq(ptr, Arc::as_ptr(app.sector.as_ref().unwrap())));
+    }
+
+    /// A change in EDIT-MAP waits there until another tab needs it.
+    #[test]
+    fn every_tab_but_edit_map_shows_the_sector_as_it_is_now() {
+        use super::{layout, View};
+        use crate::system_view::SystemSelection;
+        use sectorforge::ids::system_id;
+        use sectorforge::sector_model::{empty_sector, HexCoord};
+
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        sector.add_system(HexCoord { q: 0, r: 0 }, "Old").unwrap();
+        let mut app = App::new(sector);
+        let system = View::System {
+            system_id: system_id(1),
+            selection: SystemSelection::None,
+        };
+        let others = [
+            View::Sector,
+            system,
+            View::Segmentum,
+            View::Dashboard,
+            View::Factions,
+            View::Relations,
+            View::Trade,
+            View::History,
+            View::Regions,
+            View::Planner,
+            View::Data,
+        ];
+        let shown_in = |app: &mut App, view| {
+            app.view = view;
+            let _ = egui::Context::default()
+                .run(Default::default(), |ctx| layout::draw_main_view(app, ctx));
+            app.sector.as_ref().unwrap().systems[0].name.to_string()
+        };
+        let mut before = "Old".to_string();
+        for (n, view) in others.into_iter().enumerate() {
+            let name = format!("New {n}");
+            app.editor.sector.as_mut().unwrap().systems[0].name = name.as_str().into();
+            app.editor.mark_dirty();
+            assert_eq!(shown_in(&mut app, View::Edit), before);
+            before = shown_in(&mut app, view);
+            assert_eq!(before, name);
+        }
+    }
+
+    #[test]
+    fn a_plan_does_not_lead_through_a_deleted_system() {
+        use sectorforge::sector_model::{empty_sector, HexCoord, RouteStability, RouteType};
+
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        let ids = [0, 1, 2].map(|q| sector.add_system(HexCoord { q, r: 0 }, "S").unwrap());
+        for ends in ids.windows(2) {
+            let kind = (RouteType::StableWarpLane, RouteStability::Stable);
+            let added = sector.add_route(&ends[0], &ends[1], kind.0, kind.1);
+            added.unwrap();
+        }
+        let mut app = App::new(sector);
+        (app.planner.from, app.planner.to) = (Some(ids[0].clone()), Some(ids[2].clone()));
+        super::planner_view::recompute_plan(&mut app);
+        assert!(app.planner.plan.is_some());
+
+        assert!(app.editor.delete_system(&ids[1]));
+        app.sync_derived_sector();
+        assert!(app.planner.plan.is_none() && app.planner.to.is_some());
+        assert!(app.editor.delete_system(&ids[2]));
+        app.sync_derived_sector();
+        assert!(app.planner.to.is_none() && app.planner.from.is_some());
     }
 
     // ── Gap 226: sync_derived_sector auto-save ──────────────────────────────

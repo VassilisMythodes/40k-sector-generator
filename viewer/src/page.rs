@@ -18,6 +18,7 @@ pub fn start(canvas: HtmlCanvasElement, args: Vec<String>) -> Result<String, Str
     web::start(canvas, app, |app| web::Status {
         unsaved: app.has_unsaved_changes(),
         project: app.open_file(),
+        file: app.sector_file(),
     });
     Ok(title)
 }
