@@ -100,6 +100,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     show_preview(right, state);
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -178,13 +179,16 @@ fn show_confidence_row(ui: &mut Ui, state: &mut BuilderState) {
         |ui| {
             let prev = state.briefing_panel.min_confidence;
             ui.add(
-                egui::Slider::new(&mut state.briefing_panel.min_confidence, 0..=100)
-                    .text("0 = show all, 100 = directly observable only"),
+                egui::Slider::new(&mut state.briefing_panel.min_confidence, 0..=100),
             );
             if state.briefing_panel.min_confidence != prev {
                 invalidate_preview(state);
             }
         },
+    );
+    ui.label(
+        RichText::new("0 = show all, 100 = directly observable only")
+            .color(palette::chrome_text_dim()),
     );
     let effective = effective_min_confidence(state);
     if effective != state.briefing_panel.min_confidence {
@@ -250,6 +254,11 @@ fn regenerate_preview(state: &mut BuilderState) {
     let profile = build_profile(state);
     let pack = sectorforge::apply_briefing(&state.sector, &profile);
     let md = briefing::render_markdown(&pack, &profile);
+    // In a browser memory grows by 64 KB at a time, and with a large sector each step takes a
+    // millisecond. So take what the layout of the text needs at once: it stays with the program.
+    let mut room = Vec::<u8>::new();
+    _ = room.try_reserve(md.len() * 300);
+    std::hint::black_box(room);
     state.briefing_panel.preview_md = Some(md);
     state.briefing_panel.preview_pack = Some(pack);
     state.mark_derivation_fresh(DerivationKind::Briefing);

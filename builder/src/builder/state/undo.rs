@@ -71,6 +71,9 @@ impl BuilderState {
     /// matches the spec's "soft" invariant policy outside of export.
     pub fn run(&mut self, mut cmd: BuilderCommand) -> Result<(), BuilderError> {
         cmd.apply(self.sector_mut())?;
+        if cmd.changed_nothing() {
+            return Ok(());
+        }
         // Audit finding #8: `EditCatalog::apply` is a no-op on the sector; the
         // catalog/override slice it carries is swapped here, sequentially after
         // the (borrowed-mut) sector apply, so the two never borrow at once. The

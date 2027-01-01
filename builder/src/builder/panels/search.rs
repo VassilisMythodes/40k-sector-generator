@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, RichText};
+use egui::RichText;
 
 use sectorforge::search::{Constraint, SearchProgress, WishesFile};
 use sectorforge::worlds::WorldType;
@@ -47,7 +47,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         RichText::new(
             "Describe what the sector should look like, then try seeds until one matches.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
 
     if state.data_catalogs.worlds.is_none() {
@@ -128,6 +128,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
                 .show(ui, |ui| {
                     show_search_settings(ui, state, &project_seed);
                     show_constraint_list(ui, state, &factions);
+                    ui_kit::follow_focus(ui);
                 });
         });
 
@@ -172,7 +173,7 @@ fn show_search_settings(ui: &mut egui::Ui, state: &mut BuilderState, project_see
                     );
                 } else {
                     let seed = RichText::new(format!("(project: {project_seed})"));
-                    ui.add(egui::Label::new(seed.color(Color32::DARK_GRAY)).truncate());
+                    ui.add(egui::Label::new(seed.color(palette::chrome_text_dim())).truncate());
                 }
             },
         );
@@ -311,7 +312,7 @@ fn show_run_controls(
         );
         ui.label(
             RichText::new("Fix or remove these before running — the search will abort otherwise.")
-                .color(Color32::DARK_GRAY),
+                .color(palette::chrome_text_dim()),
         );
     }
 
@@ -465,6 +466,7 @@ fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
                     }
                 });
             }
+            ui_kit::follow_focus(ui);
         });
 
     // Apply / view regenerate the working sector from the chosen seed. Apply
@@ -653,13 +655,13 @@ fn constraint_editor(ui: &mut egui::Ui, idx: usize, c: &mut Constraint, factions
         Constraint::RouteGraphConnected => {
             ui.label(
                 RichText::new("Every system can be reached from every other.")
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
         }
         Constraint::NoArticulationPoints => {
             ui.label(
                 RichText::new("No single system, if lost, splits the route map in two.")
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
         }
         Constraint::DiameterMax { max_hops } => {
@@ -779,7 +781,7 @@ fn constraint_editor(ui: &mut egui::Ui, idx: usize, c: &mut Constraint, factions
         _ => {
             ui.label(
                 RichText::new("This requirement can't be edited in this build.")
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
         }
     }

@@ -124,13 +124,16 @@ pub(super) fn show_add_presence_row(
             .find(|(fid, _)| fid == &buf.faction)
             .map(|(_, n)| n.clone())
             .unwrap_or_else(|| candidates[0].1.clone());
-        ui_kit::combo(("w_add_fac", world_id.as_str()), label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(("w_add_fac", world_id.as_str()), label);
+        list.truncate().show_ui(ui, |ui| {
             for (fid, n) in &candidates {
                 if ui.selectable_label(&buf.faction == fid, n).clicked() {
                     buf.faction = (*fid).clone();
                 }
             }
         });
+        // A list does not go to the next line by itself.
+        ui.end_row();
         ui_kit::combo(("w_add_tier", world_id.as_str()), format!("{}", buf.tier)).show_ui(
             ui,
             |ui| {

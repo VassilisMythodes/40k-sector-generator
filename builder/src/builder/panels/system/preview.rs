@@ -51,7 +51,8 @@ pub(crate) fn show_system_map_section(ui: &mut Ui, state: &mut BuilderState, sys
         let side = state
             .system_view
             .side
-            .clamp(SYSTEM_VIEW_SIDE_MIN, SYSTEM_VIEW_SIDE_MAX);
+            .clamp(SYSTEM_VIEW_SIDE_MIN, SYSTEM_VIEW_SIDE_MAX)
+            .min(panel_width);
         // 3:1 aspect — preview spans the panel width but only a third as
         // tall so the in-system map doesn't dominate the SYSTEM tab.
         let height = (side / 3.0).max(SYSTEM_VIEW_SIDE_MIN / 3.0);

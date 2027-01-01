@@ -103,7 +103,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         .show_inside(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
-                .show(ui, |ui| show_persona_roster(ui, state));
+                .show(ui, |ui| {
+                    show_persona_roster(ui, state);
+                    ui_kit::follow_focus(ui);
+                });
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -136,6 +139,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         ui.colored_label(palette::chrome_text_dim(), label);
                     },
                 );
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -274,7 +278,7 @@ fn show_dominance_section(ui: &mut Ui, state: &mut BuilderState) {
 /// `selected_persona_id` (pure view state) and the detail fills the right pane.
 fn show_persona_roster(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Cast").strong());
-    let Some(report) = state.personae_report.clone() else {
+    let Some(report) = &state.personae_report else {
         ui_kit::placeholder(
             ui,
             "No personae yet — click Regenerate above to derive them from your factions.",
@@ -290,26 +294,28 @@ fn show_persona_roster(ui: &mut Ui, state: &mut BuilderState) {
     }
     let selected = state.selection.persona_id.clone();
     for p in &report.personae {
-        let is_selected = selected.as_deref() == Some(p.id.as_str());
-        let name = if p.name.is_empty() {
-            p.faction_id.to_string()
-        } else {
-            p.name.clone()
-        };
-        let (resp, _) = card::selectable_plate(ui, ("persona_row", &p.id), is_selected, |ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new(name).strong());
-                ui.label(
-                    RichText::new(format!("{} · {}", p.faction_id, anchor_label(&p.anchor)))
-                        .color(palette::chrome_text_dim())
-                        .small(),
-                );
+        ui_kit::list_entry(ui, "persona_row", |ui| {
+            let is_selected = selected.as_deref() == Some(p.id.as_str());
+            let name = if p.name.is_empty() {
+                p.faction_id.to_string()
+            } else {
+                p.name.clone()
+            };
+            let (resp, _) = card::selectable_plate(ui, ("persona_row", &p.id), is_selected, |ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(name).strong());
+                    ui.label(
+                        RichText::new(format!("{} · {}", p.faction_id, anchor_label(&p.anchor)))
+                            .color(palette::chrome_text_dim())
+                            .small(),
+                    );
+                });
             });
+            if resp.clicked() {
+                state.selection.persona_id = Some(p.id.to_string());
+            }
+            ui.separator();
         });
-        if resp.clicked() {
-            state.selection.persona_id = Some(p.id.to_string());
-        }
-        ui.separator();
     }
 }
 
@@ -320,17 +326,15 @@ fn show_persona_roster(ui: &mut Ui, state: &mut BuilderState) {
 /// key/value card plus the faction + anchor deep-links and the "edit manual"
 /// jump that the table's per-row buttons provided.
 fn show_persona_detail(ui: &mut Ui, state: &mut BuilderState) {
-    let (Some(report), Some(sel)) = (
-        state.personae_report.clone(),
-        state.selection.persona_id.clone(),
-    ) else {
+    let (Some(report), Some(sel)) = (&state.personae_report, &state.selection.persona_id) else {
         ui_kit::placeholder(
             ui,
             "Pick a persona from the cast on the left to see its details.",
         );
         return;
     };
-    let Some(p) = report.personae.iter().find(|p| p.id.as_str() == sel) else {
+    let found = report.personae.iter().find(|p| p.id.as_str() == sel);
+    let Some(p) = found.cloned() else {
         ui_kit::placeholder(
             ui,
             "That persona is gone — click Regenerate to refresh the cast.",
@@ -355,20 +359,21 @@ fn show_persona_detail(ui: &mut Ui, state: &mut BuilderState) {
             }
             ui.end_row();
             ui.label("Anchor");
-            show_anchor_link(ui, state, p);
+            show_anchor_link(ui, state, &p);
             ui.end_row();
             ui.label("Title");
-            ui.label(p.title.clone());
+            ui.add(egui::Label::new(&p.title).wrap());
             ui.end_row();
             ui.label("Traits");
             if p.traits.is_empty() {
                 ui.colored_label(palette::chrome_text_dim(), "—");
             } else {
-                ui.label(p.traits.join(", "));
+                ui.add(egui::Label::new(p.traits.join(", ")).wrap());
             }
             ui.end_row();
             ui.label("Agenda");
-            ui.label(p.agenda.clone()).on_hover_text(format!(
+            let agenda = ui.add(egui::Label::new(&p.agenda).wrap());
+            agenda.on_hover_text(format!(
                 "Derived from\ntype: {}\nfaction: {}\nanchor: {}",
                 if p.faction_kind.is_empty() {
                     "(unknown)"
@@ -554,7 +559,11 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
                             .collect();
                         changed = true;
                     }
-                    changed |= ui.text_edit_singleline(&mut p.agenda).changed();
+                    // The last column takes the whole rest, so the button needs its room.
+                    let room = (ui.available_width() - 42.0).min(280.0);
+                    changed |= ui
+                        .add(egui::TextEdit::singleline(&mut p.agenda).desired_width(room))
+                        .changed();
                     if ui
                         .button("🗑")
                         .on_hover_text("Delete this hand-written persona")

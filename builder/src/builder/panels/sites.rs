@@ -102,7 +102,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
 
     egui::SidePanel::left("sites_world_roster")
         .resizable(true)
-        .default_width(240.0)
+        .default_width(300.0)
         .width_range(180.0..=420.0)
         .show_inside(ui, |ui| show_world_roster(ui, state));
 
@@ -134,6 +134,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         ui.colored_label(palette::chrome_text_dim(), label);
                     },
                 );
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -176,36 +177,41 @@ fn show_world_roster(ui: &mut Ui, state: &mut BuilderState) {
                 if sys.worlds.is_empty() {
                     continue;
                 }
-                ui_kit::collapsing_section(
-                    ui,
-                    ("sites_roster_sys", sys.id.as_str()),
-                    &format!("{} ({})", sys.name, sys.worlds.len()),
-                    true,
-                    |ui| {
-                        for w in &sys.worlds {
-                            let sel = current.as_ref() == Some(&w.id);
-                            let n = counts.get(&w.id).copied().unwrap_or(0);
-                            let label = if n > 0 {
-                                format!("{} — {} [{n}]", w.name, w.id)
-                            } else {
-                                format!("{} — {}", w.name, w.id)
-                            };
-                            // §BEAUTY: animated selectable plate; the per-world
-                            // site-count badge stays baked into the row label.
-                            let (resp, _) =
-                                card::selectable_plate(ui, ("site_row", &w.id), sel, |ui| {
-                                    ui.label(RichText::new(label));
-                                });
-                            if resp
-                                .on_hover_text("Show this world's sites in the table on the right")
-                                .clicked()
-                            {
-                                pick = Some((sys.id.clone(), w.id.clone()));
+                ui_kit::list_entry(ui, (sys.id.as_str(), sys.worlds.len()), |ui| {
+                    ui_kit::collapsing_section(
+                        ui,
+                        ("sites_roster_sys", sys.id.as_str()),
+                        &format!("{} ({})", sys.name, sys.worlds.len()),
+                        true,
+                        |ui| {
+                            for w in &sys.worlds {
+                                let sel = current.as_ref() == Some(&w.id);
+                                let n = counts.get(&w.id).copied().unwrap_or(0);
+                                let label = if n > 0 {
+                                    format!("{} — {} [{n}]", w.name, w.id)
+                                } else {
+                                    format!("{} — {}", w.name, w.id)
+                                };
+                                // §BEAUTY: animated selectable plate; the per-world
+                                // site-count badge stays baked into the row label.
+                                let (resp, _) =
+                                    card::selectable_plate(ui, ("site_row", &w.id), sel, |ui| {
+                                        ui.label(RichText::new(label));
+                                    });
+                                if resp
+                                    .on_hover_text(
+                                        "Show this world's sites in the table on the right",
+                                    )
+                                    .clicked()
+                                {
+                                    pick = Some((sys.id.clone(), w.id.clone()));
+                                }
                             }
-                        }
-                    },
-                );
+                        },
+                    );
+                });
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some((sid, wid)) = pick {
         state.selection.world_id = Some(wid);
@@ -332,7 +338,7 @@ fn show_site_list(ui: &mut Ui, state: &mut BuilderState) {
         .map(|w| w.name.to_string())
         .unwrap_or_else(|| world_id.to_string());
     ui.label(RichText::new(format!("Sites on {world_name} ({world_id})")).strong());
-    let Some(report) = state.sites_report.clone() else {
+    let Some(report) = &state.sites_report else {
         ui_kit::placeholder(
             ui,
             "No sites yet — click Regenerate sites at the top to build them.",
@@ -340,11 +346,12 @@ fn show_site_list(ui: &mut Ui, state: &mut BuilderState) {
         return;
     };
     let filter = state.sites_panel.filter_kind;
-    let rows: Vec<&WorldSite> = report
+    let rows: Vec<WorldSite> = report
         .sites
         .iter()
         .filter(|s| s.world_id == world_id)
         .filter(|s| filter.is_none_or(|k| s.kind == k))
+        .cloned()
         .collect();
     if rows.is_empty() {
         ui_kit::placeholder(
@@ -423,6 +430,7 @@ fn show_site_list(ui: &mut Ui, state: &mut BuilderState) {
                         ui.end_row();
                     }
                 });
+            ui_kit::follow_focus(ui);
         });
 }
 

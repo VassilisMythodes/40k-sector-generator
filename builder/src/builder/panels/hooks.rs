@@ -92,7 +92,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
             ui.separator();
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
-                .show(ui, |ui| show_hook_list(ui, state));
+                .show(ui, |ui| {
+                    show_hook_list(ui, state);
+                    ui_kit::follow_focus(ui);
+                });
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -124,6 +127,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         }
                     },
                 );
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -229,53 +233,55 @@ fn show_hook_list(ui: &mut Ui, state: &mut BuilderState) {
     // kind / weight subline + click-to-highlight; full fields and the anchor
     // deep-link live in the detail card on the right.
     for h in &rows {
-        let is_selected = selected.as_deref() == Some(h.id.as_str());
-        let (resp, focus_clicked) =
-            card::selectable_plate(ui, ("hook_row", &h.id), is_selected, |ui| {
-                card::text_and_end(
-                    ui,
-                    |ui| {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(h.title.clone()).strong());
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · weight {}",
-                                    kind_label(h.kind),
-                                    h.weight
-                                ))
-                                .color(palette::chrome_text_dim())
-                                .small(),
-                            )
-                            .on_hover_text(format!(
-                                "Kind: {} · higher weight ranks higher in the list.",
-                                kind_label(h.kind)
-                            ));
-                        });
-                    },
-                    |ui| {
-                        let focus = ui
-                            .small_button("📍")
-                            .on_hover_text(
-                                "Select this hook and jump to where it happens on the map.",
-                            )
-                            .clicked();
-                        if h.gm_only {
-                            ui.colored_label(palette::danger(), "GM only")
-                                .on_hover_text("Hidden from the player edition.");
-                        }
-                        focus
-                    },
-                )
-            });
-        if focus_clicked {
-            state.selection.hook_id = Some(h.id.to_string());
-            state.hooks_panel.edit_target = Some(h.id.to_string());
-            state.focus_entity(anchor_link(&h.anchor).1);
-        } else if resp.clicked() {
-            state.selection.hook_id = Some(h.id.to_string());
-            state.hooks_panel.edit_target = Some(h.id.to_string());
-        }
-        ui.separator();
+        ui_kit::list_entry(ui, "hook_row", |ui| {
+            let is_selected = selected.as_deref() == Some(h.id.as_str());
+            let (resp, focus_clicked) =
+                card::selectable_plate(ui, ("hook_row", &h.id), is_selected, |ui| {
+                    card::text_and_end(
+                        ui,
+                        |ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(h.title.clone()).strong());
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · weight {}",
+                                        kind_label(h.kind),
+                                        h.weight
+                                    ))
+                                    .color(palette::chrome_text_dim())
+                                    .small(),
+                                )
+                                .on_hover_text(format!(
+                                    "Kind: {} · higher weight ranks higher in the list.",
+                                    kind_label(h.kind)
+                                ));
+                            });
+                        },
+                        |ui| {
+                            let focus = ui
+                                .small_button("📍")
+                                .on_hover_text(
+                                    "Select this hook and jump to where it happens on the map.",
+                                )
+                                .clicked();
+                            if h.gm_only {
+                                ui.colored_label(palette::danger(), "GM only")
+                                    .on_hover_text("Hidden from the player edition.");
+                            }
+                            focus
+                        },
+                    )
+                });
+            if focus_clicked {
+                state.selection.hook_id = Some(h.id.to_string());
+                state.hooks_panel.edit_target = Some(h.id.to_string());
+                state.focus_entity(anchor_link(&h.anchor).1);
+            } else if resp.clicked() {
+                state.selection.hook_id = Some(h.id.to_string());
+                state.hooks_panel.edit_target = Some(h.id.to_string());
+            }
+            ui.separator();
+        });
     }
 }
 

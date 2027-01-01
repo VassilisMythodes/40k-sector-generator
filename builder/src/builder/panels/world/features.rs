@@ -110,6 +110,7 @@ pub(super) fn show_features_section(
                             add = Some(v.clone());
                         }
                     }
+                    ui_kit::follow_focus(ui);
                 });
 
             // §R4: apply the pending add/remove to a world clone and dispatch

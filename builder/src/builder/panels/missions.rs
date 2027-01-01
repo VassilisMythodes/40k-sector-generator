@@ -100,7 +100,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
             ui.separator();
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
-                .show(ui, |ui| show_mission_list(ui, state));
+                .show(ui, |ui| {
+                    show_mission_list(ui, state);
+                    ui_kit::follow_focus(ui);
+                });
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -131,6 +134,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         }
                     },
                 );
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -271,53 +275,57 @@ fn show_mission_list(ui: &mut Ui, state: &mut BuilderState) {
     // §COLUMNS — compact rail rows: a selectable title line per mission with
     // kind / scale subline; full fields live in the detail card on the right.
     for m in &rows {
-        let is_selected = selected.as_deref() == Some(m.id.as_str());
-        let title = if m.title.is_empty() {
-            kind_label(m.kind)
-        } else {
-            m.title.clone()
-        };
-        // §BEAUTY — each rail entry is a custom-painted selectable plate (hover
-        // lift + brass selection bar + accent glow) rather than a stock
-        // selectable_label; the trailing 📍 highlights the mission's location.
-        let (resp, focus_clicked) =
-            card::selectable_plate(ui, ("mission_row", &m.id), is_selected, |ui| {
-                card::text_and_end(
-                    ui,
-                    |ui| {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(title).strong());
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · {}",
-                                    kind_label(m.kind),
-                                    scale_label(m.scale)
-                                ))
-                                .color(palette::chrome_text_dim())
-                                .small(),
-                            );
-                        });
-                    },
-                    |ui| {
-                        let focus = ui
-                            .small_button("📍")
-                            .on_hover_text("Select this mission and show its location on the map.")
-                            .clicked();
-                        if show_hidden && m.gm_only {
-                            ui.colored_label(palette::warning(), "GM")
-                                .on_hover_text("GM-only — hidden under Player edition.");
-                        }
-                        focus
-                    },
-                )
-            });
-        if focus_clicked {
-            select_mission(state, m);
-            focus_primary_location(state, &m.primary_location, &m.route_ids);
-        }
-        if resp.clicked() {
-            select_mission(state, m);
-        }
+        ui_kit::list_entry(ui, "mission_row", |ui| {
+            let is_selected = selected.as_deref() == Some(m.id.as_str());
+            let title = if m.title.is_empty() {
+                kind_label(m.kind)
+            } else {
+                m.title.clone()
+            };
+            // §BEAUTY — each rail entry is a custom-painted selectable plate (hover
+            // lift + brass selection bar + accent glow) rather than a stock
+            // selectable_label; the trailing 📍 highlights the mission's location.
+            let (resp, focus_clicked) =
+                card::selectable_plate(ui, ("mission_row", &m.id), is_selected, |ui| {
+                    card::text_and_end(
+                        ui,
+                        |ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(title).strong());
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        kind_label(m.kind),
+                                        scale_label(m.scale)
+                                    ))
+                                    .color(palette::chrome_text_dim())
+                                    .small(),
+                                );
+                            });
+                        },
+                        |ui| {
+                            let focus = ui
+                                .small_button("📍")
+                                .on_hover_text(
+                                    "Select this mission and show its location on the map.",
+                                )
+                                .clicked();
+                            if show_hidden && m.gm_only {
+                                ui.colored_label(palette::warning(), "GM")
+                                    .on_hover_text("GM-only — hidden under Player edition.");
+                            }
+                            focus
+                        },
+                    )
+                });
+            if focus_clicked {
+                select_mission(state, m);
+                focus_primary_location(state, &m.primary_location, &m.route_ids);
+            }
+            if resp.clicked() {
+                select_mission(state, m);
+            }
+        });
     }
 }
 
@@ -896,9 +904,10 @@ fn location_field(
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        changed |= ui
-            .add(egui::TextEdit::singleline(value).hint_text("sys or sys/world"))
-            .changed();
+        // Leaves room for the list.
+        let room = (ui.available_width() - 210.0).min(280.0);
+        let field = egui::TextEdit::singleline(value).desired_width(room);
+        changed |= ui.add(field.hint_text("sys or sys/world")).changed();
         ui_kit::combo(salt, "pick…").show_ui(ui, |ui| {
             if refs.locations.is_empty() {
                 ui_kit::placeholder(ui, "no systems in the sector yet");
@@ -926,10 +935,10 @@ fn faction_field(
     let mut changed = false;
     let mut buf = slot.as_ref().map(|f| f.to_string()).unwrap_or_default();
     ui.horizontal(|ui| {
-        if ui
-            .add(egui::TextEdit::singleline(&mut buf).hint_text("faction id"))
-            .changed()
-        {
+        // Leaves room for the list and the button.
+        let room = (ui.available_width() - 240.0).min(280.0);
+        let field = egui::TextEdit::singleline(&mut buf).desired_width(room);
+        if ui.add(field.hint_text("faction id")).changed() {
             let trimmed = buf.trim();
             *slot = if trimmed.is_empty() {
                 None

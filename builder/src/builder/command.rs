@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::data_catalogs::CatalogSnapshot;
-use super::derivation_cache::DepClass;
+use super::derivation_cache::{digest_input, DepClass};
 use sectorforge::archetypes::ArchetypeState;
 use sectorforge::conflict::ConflictState;
 use sectorforge::history::{HistoryEvent, SectorChronicle};
@@ -1068,6 +1068,18 @@ impl BuilderCommand {
             // (and `redo`) right after this returns.
             Self::EditCatalog { .. } => Ok(()),
         }
+    }
+
+    /// Whether this command, once applied, left everything as it was. A text field runs
+    /// its command each time the cursor leaves it.
+    pub(crate) fn changed_nothing(&self) -> bool {
+        let (before, after) = match self {
+            Self::SetStar { before, after, .. } => (digest_input(before), digest_input(after)),
+            Self::EditWorld { before, after, .. } => (digest_input(before), digest_input(after)),
+            Self::EditSystem { before, after, .. } => (digest_input(before), digest_input(after)),
+            _ => return false,
+        };
+        before.is_some() && before == after
     }
 
     pub fn revert(&self, sector: &mut GeneratedSector) -> Result<(), MutationError> {

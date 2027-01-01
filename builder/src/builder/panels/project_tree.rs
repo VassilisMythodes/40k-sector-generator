@@ -33,6 +33,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         .max_height(360.0)
         .show(ui, |ui| {
             render_dir(ui, &root, &root, state);
+            ui_kit::follow_focus(ui);
         });
 }
 

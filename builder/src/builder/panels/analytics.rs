@@ -63,6 +63,7 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
             show_actions(ui, state);
             ui.separator();
             show_dashboard(ui, state);
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -450,6 +451,8 @@ fn show_subsector_variety(ui: &mut Ui, a: &SectorAnalysis) {
                 .num_columns(3)
                 .striped(true)
                 .spacing([12.0, 2.0])
+                // As above, with two columns of numbers.
+                .max_col_width(ui.available_width() - 270.0)
                 .show(ui, |ui| {
                     for h in ["Subsector", "Unique dominants", "Contested worlds"] {
                         ui.label(RichText::new(h).strong());

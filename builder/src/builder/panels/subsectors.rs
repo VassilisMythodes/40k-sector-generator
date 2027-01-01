@@ -304,6 +304,7 @@ fn show_cluster_list(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector]) 
                 // vertical. Flag text/colour are meaning-bearing and preserved.
                 let (resp, _) = card::selectable_plate(ui, ("sub_row", &s.id), selected, |ui| {
                     ui.vertical(|ui| {
+                        ui.style_mut().wrap_mode = None;
                         ui.label(RichText::new(line));
                         if !flags.is_empty() {
                             ui.colored_label(
@@ -326,6 +327,7 @@ fn show_cluster_list(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector]) 
                     pick = Some(s.id.to_string());
                 }
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some(id) = pick {
         state.selection.subsector_id = Some(id);
@@ -350,7 +352,10 @@ fn show_inspector(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector]) {
 
     egui::ScrollArea::vertical()
         .auto_shrink([false; 2])
-        .show(ui, |ui| show_inspector_body(ui, state, target, subs));
+        .show(ui, |ui| {
+            show_inspector_body(ui, state, target, subs);
+            ui_kit::follow_focus(ui);
+        });
 }
 
 fn show_inspector_body(
@@ -621,6 +626,7 @@ fn show_manual_reassign(
                         ui.end_row();
                     }
                 });
+            ui_kit::follow_focus(ui);
         });
     for (sid, target_id) in moves {
         state

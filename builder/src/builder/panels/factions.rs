@@ -105,7 +105,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
 
     egui::SidePanel::left("factions_roster_panel")
         .resizable(true)
-        .default_width(280.0)
+        .default_width(360.0)
         .show_inside(ui, |ui| show_roster_list(ui, state));
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -394,6 +394,7 @@ fn show_roster_list(ui: &mut Ui, state: &mut BuilderState) {
         if groups.is_empty() {
             ui_kit::placeholder(ui, "No factions match your filter.");
         }
+        ui_kit::follow_focus(ui);
     });
     if let Some(id) = new_selection {
         state.selection.faction_id = Some(id);
@@ -507,6 +508,7 @@ fn show_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                     });
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 
     if draft != original {
@@ -641,7 +643,9 @@ where
     let mut buf = slot.as_ref().map(|v| v.to_string()).unwrap_or_default();
     let id = egui::Id::new(salt);
     ui.horizontal(|ui| {
-        let resp = ui.add(egui::TextEdit::singleline(&mut buf).id(id));
+        let width = (ui.available_width() - 42.0).min(280.0); // the × needs room too
+        let field = egui::TextEdit::singleline(&mut buf).id(id);
+        let resp = ui.add(field.desired_width(width));
         if resp.changed() {
             let trimmed = buf.trim();
             *slot = if trimmed.is_empty() {
@@ -757,6 +761,7 @@ fn pick_multi(
                         bucket.push(key.clone());
                     }
                 }
+                ui_kit::follow_focus(ui);
             });
     });
     ui.separator();
@@ -766,7 +771,7 @@ fn pick_multi(
 
 fn show_style_preview(ui: &mut Ui, draft: &FactionDef) {
     let style = resolve_style(draft);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         palette::draw_faction_style_rgb_preview(ui, style);
         ui.label(
             RichText::new(format!(

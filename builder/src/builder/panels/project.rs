@@ -77,6 +77,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
                     );
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -297,7 +298,7 @@ fn show_snapshots(ui: &mut egui::Ui, state: &mut BuilderState) {
     let buf_id = egui::Id::new("project_snapshot_name");
     let mut name: String = ui.data_mut(|d| d.get_temp::<String>(buf_id).unwrap_or_default());
     let mut take = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Name:");
         if ui
             .add(egui::TextEdit::singleline(&mut name).hint_text("snapshot name…"))

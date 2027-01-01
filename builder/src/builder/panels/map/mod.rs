@@ -146,6 +146,7 @@ fn show_tool_rail(ui: &mut egui::Ui, state: &mut BuilderState) {
             ui.separator();
             // §35 T1/T2/T3/T4 — theme picker, custom editor, heatmap selector, legend.
             theme::show(ui, state);
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -402,6 +403,7 @@ fn show_map_inspector(ui: &mut egui::Ui, state: &mut BuilderState) {
             if let Some(fid) = open_faction {
                 state.focus_entity(EntityRef::Faction(fid));
             }
+            ui_kit::follow_focus(ui);
         });
 }
 

@@ -15,7 +15,7 @@
 //! §H8  Chronicle snippets appear on the WORLD inspector — wired from
 //!      `panels/world.rs`.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::history::{
     event_kind_from_str, kind_slug, EventKind, HistoryAnchor, HistoryConsequence,
@@ -68,7 +68,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     ui.heading("History");
     ui.add_space(2.0);
     ui.colored_label(
-        Color32::DARK_GRAY,
+        palette::chrome_text_dim(),
         "The story of your sector — set the timeframe, shape the eras, then build a chronicle of events.",
     );
     ui.separator();
@@ -125,11 +125,12 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                             let label = path.unwrap_or_else(|| {
                                 format!("will be saved to {DEFAULT_HISTORY_PATH}")
                             });
-                            ui.colored_label(Color32::DARK_GRAY, label);
+                            ui.colored_label(palette::chrome_text_dim(), label);
                         },
                     );
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -623,6 +624,7 @@ fn show_events_editor(ui: &mut Ui, state: &mut BuilderState) {
                         state.selection.history_event = Some(ev.id.clone());
                     }
                 }
+                ui_kit::follow_focus(ui);
             });
 
         ui.separator();
@@ -661,7 +663,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
                 ui.colored_label(palette::success(), "hand-added")
                     .on_hover_text("You added or edited this event; it survives regeneration.");
             } else {
-                ui.colored_label(Color32::DARK_GRAY, "generated")
+                ui.colored_label(palette::chrome_text_dim(), "generated")
                     .on_hover_text("Produced by Regenerate chronicle; editing it pins it so it is kept.");
             }
             if ui
@@ -1085,7 +1087,7 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
                     .hint_text(preview.clone()),
             );
             if !preview.is_empty() {
-                ui.colored_label(Color32::DARK_GRAY, format!("preview: {preview}"));
+                ui.colored_label(palette::chrome_text_dim(), format!("preview: {preview}"));
             }
 
             ui.horizontal_wrapped(|ui| {
@@ -1289,7 +1291,7 @@ fn preview_narrative(w: &HistoryWizardState, sector: &GeneratedSector) -> String
     };
     format!(
         "{actors} entered the chronicle around {anchor_name} as a {} event.",
-        kind_label(w.kind)
+        kind_label(w.kind).to_lowercase()
     )
 }
 
@@ -1323,7 +1325,7 @@ fn show_timeline(ui: &mut Ui, state: &mut BuilderState) {
                                     ui.label(RichText::new(&ev.date).monospace().strong());
                                     ui.label(kind_label(ev.kind));
                                     let place = format!("({})", anchor_label(&ev.anchor));
-                                    ui.colored_label(Color32::DARK_GRAY, place);
+                                    ui.colored_label(palette::chrome_text_dim(), place);
                                 });
                                 open = sectorforge_gui_core::entity_link(ui, &ev.narrative, false)
                                     .on_hover_text(format!(
@@ -1347,6 +1349,7 @@ Open this event",
                         target = Some(anchor_target(&ev.anchor));
                     }
                 }
+                ui_kit::follow_focus(ui);
             });
         if let Some(target) = target {
             state.focus_entity(target);
@@ -1424,24 +1427,24 @@ pub(crate) fn kind_label(k: EventKind) -> &'static str {
         EventKind::Foundation => "Foundation",
         EventKind::Discovery => "Discovery",
         EventKind::Annexation => "Annexation",
-        EventKind::ImperialMandateGranted => "ImperialMandateGranted",
+        EventKind::ImperialMandateGranted => "Imperial mandate granted",
         EventKind::Consecration => "Consecration",
-        EventKind::CommercialCharter => "CommercialCharter",
-        EventKind::DynasticClaim => "DynasticClaim",
+        EventKind::CommercialCharter => "Commercial charter",
+        EventKind::DynasticClaim => "Dynastic claim",
         EventKind::Secession => "Secession",
         EventKind::Uprising => "Uprising",
         EventKind::Reconquest => "Reconquest",
         EventKind::Purge => "Purge",
-        EventKind::CultExposed => "CultExposed",
-        EventKind::NecronAwakening => "NecronAwakening",
-        EventKind::TyranidContact => "TyranidContact",
-        EventKind::OrkWaaagh => "OrkWaaagh",
-        EventKind::QuarantineDeclared => "QuarantineDeclared",
+        EventKind::CultExposed => "Cult exposed",
+        EventKind::NecronAwakening => "Necron awakening",
+        EventKind::TyranidContact => "Tyranid contact",
+        EventKind::OrkWaaagh => "Ork Waaagh",
+        EventKind::QuarantineDeclared => "Quarantine declared",
         EventKind::Blockade => "Blockade",
-        EventKind::WarpStormSurge => "WarpStormSurge",
-        EventKind::TauContact => "TauContact",
-        EventKind::AeldariActivity => "AeldariActivity",
-        EventKind::ChaosIncursion => "ChaosIncursion",
+        EventKind::WarpStormSurge => "Warp storm surge",
+        EventKind::TauContact => "Tau contact",
+        EventKind::AeldariActivity => "Aeldari activity",
+        EventKind::ChaosIncursion => "Chaos incursion",
         _ => "UNKNOWN",
     }
 }

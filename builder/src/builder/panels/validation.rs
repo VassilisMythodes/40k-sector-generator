@@ -170,6 +170,7 @@ fn show_issue_list(ui: &mut egui::Ui, report: &ValidationReport) {
                     palette::warning(),
                 );
             }
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -223,6 +224,7 @@ fn issue_row(ui: &mut egui::Ui, issue: &ValidationIssue, colour: egui::Color32) 
         ui.label(RichText::new("●").color(colour));
         // Below each other, because only there a long message goes on in the next line.
         ui.vertical(|ui| {
+            ui.style_mut().wrap_mode = None;
             ui.label(label);
             ui.label(
                 RichText::new(&issue.code)
@@ -262,6 +264,7 @@ fn show_issue_detail(ui: &mut egui::Ui, state: &mut BuilderState, report: &Valid
 
             ui.separator();
             render_workbook(ui, report);
+            ui_kit::follow_focus(ui);
         });
 }
 

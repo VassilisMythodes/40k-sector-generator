@@ -114,6 +114,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     show_metrics_chart(right, state);
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -239,9 +240,12 @@ fn show_metrics_chart(ui: &mut Ui, state: &mut BuilderState) {
 
 fn draw_metric_row(ui: &mut Ui, score: &MetricScore) {
     ui.horizontal(|ui| {
-        ui.add_sized([200.0, 18.0], egui::Label::new(metric_label(&score.name)).wrap())
-            .on_hover_text(format!("metric id: {}", score.name));
-        let bar_size = Vec2::new(320.0, 18.0);
+        ui.add_sized(
+            [200.0, 18.0],
+            egui::Label::new(metric_label(&score.name)).wrap(),
+        )
+        .on_hover_text(format!("metric id: {}", score.name));
+        let bar_size = Vec2::new(ui.available_width().min(320.0), 18.0);
         let (rect, _) = ui.allocate_exact_size(bar_size, Sense::hover());
 
         let vmax = (score.target_high * 1.5)
@@ -271,23 +275,23 @@ fn draw_metric_row(ui: &mut Ui, score: &MetricScore) {
             2.0,
             Stroke::new(1.0, Color32::from_gray(120)),
         );
-
-        ui.label(
-            RichText::new(format!(
-                "now {:.2} · ideal {:.2}..={:.2} · fit {:>3.0}% · weight {:.1}",
-                score.observed,
-                score.target_low,
-                score.target_high,
-                score.fit * 100.0,
-                score.weight
-            ))
-            .monospace()
-            .color(fit_color(score.fit)),
-        )
-        .on_hover_text(
-            "now = your sector's value · ideal = the target band · fit = how close (100% is inside the band) · weight = how much this metric counts toward the overall score",
-        );
     });
+    // Below the bar, because beside it there is no room in any window.
+    ui.label(
+        RichText::new(format!(
+            "now {:.2} · ideal {:.2}..={:.2} · fit {:>3.0}% · weight {:.1}",
+            score.observed,
+            score.target_low,
+            score.target_high,
+            score.fit * 100.0,
+            score.weight
+        ))
+        .monospace()
+        .color(fit_color(score.fit)),
+    )
+    .on_hover_text(
+        "now = your sector's value · ideal = the target band · fit = how close (100% is inside the band) · weight = how much this metric counts toward the overall score",
+    );
 }
 
 fn lerp_x(rect: Rect, t: f32) -> f32 {
@@ -326,7 +330,7 @@ fn show_custom_editor(ui: &mut Ui, state: &mut BuilderState) {
     let mut updates: Vec<(String, MetricTarget)> = Vec::new();
     for (name, target) in &entries {
         let mut current = *target;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_sized([200.0, 18.0], egui::Label::new(metric_label(name)).wrap())
                 .on_hover_text(format!("metric id: {name}"));
             ui.label("low")

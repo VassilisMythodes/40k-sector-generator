@@ -16,7 +16,7 @@
 //!     re-exported.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::export::sanitize_dir_name;
 use sectorforge::ids::SystemId;
@@ -55,7 +55,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         RichText::new(
             "Compose several independently-generated child sectors into one super-grid, stitched together with inter-sector warp links.",
         )
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.separator();
 
@@ -96,6 +96,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
                 }
                 composed_section(ui, state); // §SG3 + §SG4 + §SG5
             }
+            ui_kit::follow_focus(ui);
         });
 }
 

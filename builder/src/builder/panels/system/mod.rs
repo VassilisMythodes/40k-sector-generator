@@ -143,24 +143,25 @@ fn show_system_roster(ui: &mut Ui, state: &mut BuilderState) {
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             for sys in &state.sector.systems {
-                let sel = current.as_ref() == Some(&sys.id);
-                // §BEAUTY: animated selectable plate (card::selectable_plate).
-                let (resp, _) = card::selectable_plate(ui, ("system_row", &sys.id), sel, |ui| {
-                    ui.label(
-                        RichText::new(sys.name.to_string())
-                            .color(palette::chrome_text())
-                            .strong(),
-                    );
-                    ui.label(
-                        RichText::new(format!("({})", sys.id))
-                            .color(palette::chrome_text_dim())
-                            .small(),
-                    );
+                ui_kit::list_entry(ui, "system_row", |ui| {
+                    let sel = current.as_ref() == Some(&sys.id);
+                    // §BEAUTY: animated selectable plate (card::selectable_plate).
+                    let (resp, _) =
+                        card::selectable_plate(ui, ("system_row", &sys.id), sel, |ui| {
+                            let name = RichText::new(sys.name.to_string());
+                            let id = RichText::new(format!("({})", sys.id)).small();
+                            card::text_and_end(
+                                ui,
+                                |ui| _ = ui.label(name.color(palette::chrome_text()).strong()),
+                                |ui| _ = ui.label(id.color(palette::chrome_text_dim())),
+                            );
+                        });
+                    if resp.clicked() {
+                        pick = Some(sys.id.clone());
+                    }
                 });
-                if resp.clicked() {
-                    pick = Some(sys.id.clone());
-                }
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some(id) = pick {
         state.selection.system_id = Some(id.clone());
@@ -177,6 +178,7 @@ fn show_system_inspector(ui: &mut Ui, state: &mut BuilderState) {
             .show(ui, |ui| {
                 ui_kit::placeholder(ui, "Select a system from the roster or the MAP tab.");
                 show_bulk_ops(ui, state);
+                ui_kit::follow_focus(ui);
             });
         return;
     };
@@ -250,6 +252,7 @@ fn show_system_inspector(ui: &mut Ui, state: &mut BuilderState) {
             show_regen_section(ui, state, sys_idx);
             ui.add_space(8.0);
             show_bulk_ops(ui, state);
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -313,7 +316,7 @@ fn show_worlds_link(ui: &mut Ui, state: &mut BuilderState, sys_idx: usize) {
             ui_kit::placeholder(ui, "No worlds yet — use Add world above.");
         }
         for (wid, name) in world_ids {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let clicked = sectorforge_gui_core::entity_link(ui, name, true).clicked();
                 ui.label(
                     RichText::new(wid.to_string())

@@ -103,6 +103,7 @@ pub(super) fn show_world_list(ui: &mut Ui, state: &mut BuilderState) {
                         show_world_row(ui, state, si, wi, &factions);
                         ui.add_space(2.0);
                     }
+                    ui_kit::follow_focus(ui);
                 });
         },
     );
@@ -129,7 +130,7 @@ fn show_world_row(
     };
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(name).strong());
             if contested {
                 ui.label(
@@ -155,7 +156,7 @@ fn show_world_row(
         });
 
         let mut remove: Option<usize> = None;
-        ui.horizontal_wrapped(|ui| {
+        ui.vertical(|ui| {
             for (i, c) in claims_snapshot.iter().enumerate() {
                 let (bg, fg) = claim_chip_colours(c.claim_type);
                 egui::Frame::none()
@@ -238,14 +239,15 @@ fn show_add_claim_row(
     };
     let mut buf: AddBuf = ui.data_mut(|d| d.get_temp::<AddBuf>(row_id).unwrap_or(default));
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Add claim:");
         let label = factions
             .iter()
             .find(|(fid, _)| fid == &buf.faction)
             .map(|(_, n)| n.clone())
             .unwrap_or_else(|| "(none)".into());
-        ui_kit::combo(("cl_add_fac", wid.as_str()), label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(("cl_add_fac", wid.as_str()), label);
+        list.truncate().show_ui(ui, |ui| {
             for (fid, n) in factions {
                 if ui
                     .selectable_label(&buf.faction == fid, n)
@@ -256,6 +258,8 @@ fn show_add_claim_row(
                 }
             }
         });
+        // A list does not go to the next line by itself.
+        ui.end_row();
         ui_kit::combo(("cl_add_kind", wid.as_str()), claim_label(buf.claim_type)).show_ui(
             ui,
             |ui| {

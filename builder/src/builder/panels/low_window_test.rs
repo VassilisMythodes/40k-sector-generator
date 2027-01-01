@@ -1,9 +1,10 @@
-//! What a low window shows of the tabs SEARCH, ITERATIVE, SEGMENTUM and EXPORT.
+//! What a low window shows of the tabs SEARCH, ITERATIVE, SEGMENTUM and EXPORT, and what long
+//! names and long lists do to the others.
 
 use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use egui::{Event, Pos2, Rect};
+use egui::{collapsing_header::CollapsingState, epaint::ClippedShape, Event, Pos2, Rect};
 use sectorforge::config::OutputFormat;
 use sectorforge::random_sector::{build_random_config, SectorSize};
 use sectorforge::search::{CandidateReport, SearchOutcome, WishesFile};
@@ -34,9 +35,13 @@ impl Window {
         Self { ctx, screen }
     }
 
-    /// Draws the open tab until it is still. Returns the texts in view, none of them cut off at
-    /// its side.
-    fn show(&self, state: &mut BuilderState, mut events: Vec<Event>) -> Vec<(String, Rect)> {
+    /// Draws the open tab. Returns the texts in view, none of them cut off at its side.
+    fn show(&self, state: &mut BuilderState, events: Vec<Event>) -> Vec<(String, Rect)> {
+        self.texts(self.draw(state, events))
+    }
+
+    /// Draws the open tab until it is still.
+    fn draw(&self, state: &mut BuilderState, mut events: Vec<Event>) -> Vec<ClippedShape> {
         let mut shapes = Vec::new();
         for _ in 0..20 {
             let input = egui::RawInput {
@@ -59,8 +64,16 @@ impl Window {
                     _ => show_active_panel(ui, state),
                 });
             });
+            let still = output.shapes == shapes;
             shapes = output.shapes;
+            if still {
+                break;
+            }
         }
+        shapes
+    }
+
+    fn texts(&self, shapes: Vec<ClippedShape>) -> Vec<(String, Rect)> {
         let mut texts = Vec::new();
         for shape in shapes {
             let egui::Shape::Text(text) = shape.shape else {
@@ -70,11 +83,53 @@ impl Window {
             let (text, view) = (text.galley.text(), view.intersect(self.screen));
             if view.y_range().contains(rect.top()) && view.y_range().contains(rect.bottom()) {
                 let field = view.height() < 40.0; // scrolls its text
-                assert!(field || rect.right() <= view.right(), "“{text}” is cut off");
+                let whole = field || rect.right() <= view.right();
+                assert!(whole, "“{text}” is cut off: {rect} in {view}");
                 texts.push((text.to_string(), rect));
             }
         }
         texts
+    }
+
+    /// Opens each folded section, and those in it. None of them is wider than the window or lies
+    /// on another one.
+    fn unfold(&self, state: &mut BuilderState) -> Vec<ClippedShape> {
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let back = egui::LayerId::background();
+            let ids: Vec<_> = self.ctx.viewport(|v| {
+                let widgets = v.prev_pass.widgets.get_layer(back);
+                widgets.map(|w| w.id).collect()
+            });
+            for id in ids {
+                if let Some(mut section) = CollapsingState::load(&self.ctx, id) {
+                    section.set_open(true);
+                    section.store(&self.ctx);
+                }
+            }
+            shapes = self.draw(state, vec![]);
+        }
+        let mut sections = Vec::<Rect>::new();
+        for shape in &shapes {
+            // A shadow and the box.
+            let egui::Shape::Vec(parts) = &shape.shape else {
+                continue;
+            };
+            let Some(egui::Shape::Rect(new)) = parts.last() else {
+                continue;
+            };
+            let (new, view) = (new.rect, shape.clip_rect);
+            assert!(new.right() <= view.right() + 1.0, "{new} in {view}");
+            let new = new.intersect(view);
+            for old in &sections {
+                let apart = !old.shrink(2.0).intersects(new.shrink(2.0));
+                let inside = |a: &Rect, b: &Rect| a.expand(2.0).contains_rect(*b);
+                let right = apart || inside(old, &new) || inside(&new, old);
+                assert!(right, "one section lies on another: {old} {new}");
+            }
+            sections.push(new);
+        }
+        shapes
     }
 
     fn click(&self, state: &mut BuilderState, text: &str) -> Vec<(String, Rect)> {
@@ -363,6 +418,88 @@ fn the_markdown_preview_draws_only_the_lines_in_view() {
         &window.click(&mut state, "Markdown preview"),
         "line 3"
     ));
+    let drawn = window.ctx.fonts(|f| f.num_galleys_in_cache());
+    assert!(drawn < 1_000, "{drawn} texts");
+}
+
+/// A full sector whose names are longer than any window is wide.
+fn long_names() -> BuilderState {
+    let mut state = crate::builder::smoke_test::filled(None);
+    let long =
+        |what: &str| format!("{what} of the Most Holy and Undivided Saint Aurelia ").repeat(4);
+    for system in &mut state.sector.systems {
+        system.name = long("System").as_str().into();
+        for world in &mut system.worlds {
+            world.name = long("World").as_str().into();
+            world.claims = world.claims.iter().cycle().take(3).cloned().collect();
+        }
+    }
+    for faction in &mut state.sector.factions {
+        faction.name = long("Faction").as_str().into();
+    }
+    for faction in &mut state.data_catalogs.factions.as_mut().unwrap().factions {
+        faction.name = long("Faction").as_str().into();
+    }
+    // "Re-roll" draws a seed of this length.
+    state.config.generation.seed = "f".repeat(64);
+    state.recompute_hooks();
+    state.recompute_missions();
+    state.recompute_personae();
+    state.recompute_prose();
+    let sector = &state.sector;
+    let report = sectorforge::derive_interestingness_with(sector, &Default::default());
+    state.interestingness_panel.report = Some(report);
+    state.analytics.report = Some(sectorforge::analyze_sector(sector));
+    state
+}
+
+#[test]
+fn long_names_push_nothing_out_of_the_window() {
+    let mut state = long_names();
+    for &tab in BuilderTab::ALL {
+        state.active_tab = tab;
+        let widths = match tab {
+            // A map, a table that scrolls sideways, and slanted text that leans over the edge.
+            BuilderTab::Map | BuilderTab::Economy | BuilderTab::Sites => continue,
+            BuilderTab::Briefing => continue,
+            BuilderTab::Relations => &WIDTHS[..1],
+            // The last one gives SYSTEM its narrowest two columns.
+            _ => &[WIDTHS[0], WIDTHS[1], 1180.0][..],
+        };
+        for width in widths {
+            let mut window = Window::new(*width);
+            window.screen.max.y = 30_000.0;
+            window.show(&mut state, vec![]);
+            let unfolded = window.unfold(&mut state);
+            // Their wide tables scroll sideways.
+            if !matches!(
+                tab,
+                BuilderTab::Control | BuilderTab::Project | BuilderTab::Routes
+            ) {
+                window.texts(unfolded);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_cast_is_drawn_only_near_the_view() {
+    let mut state = crate::builder::smoke_test::filled(None);
+    state.active_tab = BuilderTab::Personae;
+    let cast = &mut state.personae_report.as_mut().unwrap().personae;
+    let one = cast[0].clone();
+    *cast = (0..5_000)
+        .map(|n| {
+            let (id, name) = (format!("persona-{n}").into(), format!("Name {n}"));
+            sectorforge::personae::Persona {
+                id,
+                name,
+                ..one.clone()
+            }
+        })
+        .collect();
+    let window = Window::new(WIDTHS[0]);
+    assert!(seen(&window.show(&mut state, vec![]), "Name 3"));
     let drawn = window.ctx.fonts(|f| f.num_galleys_in_cache());
     assert!(drawn < 1_000, "{drawn} texts");
 }

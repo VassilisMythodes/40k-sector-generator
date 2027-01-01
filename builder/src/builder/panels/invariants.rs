@@ -155,6 +155,7 @@ fn show_violation_list(ui: &mut egui::Ui, state: &mut BuilderState, report: &Inv
                     },
                 );
             }
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -223,6 +224,7 @@ fn show_violation_detail(ui: &mut egui::Ui, state: &mut BuilderState, report: &I
 
             ui.separator();
             render_catalogue(ui);
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -383,7 +385,7 @@ fn render_catalogue(ui: &mut egui::Ui) {
                     .color(palette::chrome_text_dim()),
             );
             for (code, desc) in INVARIANT_CODES {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.monospace(*code);
                     ui.colored_label(palette::chrome_text_dim(), *desc);
                 });
