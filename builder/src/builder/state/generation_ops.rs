@@ -1,12 +1,12 @@
 //! Per-system / per-world / preview / partial-regen helpers on
 //! [`super::BuilderState`]. §G2..§G5 + §S5 + §W4 wiring.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::TryRecvError;
 
-use sectorforge::ids::{SystemId, WorldId};
+use sectorforge::conflict::derive_system_conflict;
+use sectorforge::ids::{system_id, FactionId, SystemId, WorldId};
 use sectorforge::invariants::check_sector;
-use sectorforge::sector_model::{GeneratedSystem, GeneratedWorld};
+use sectorforge::sector_model::{GeneratedSector, GeneratedSystem, GeneratedWorld};
 use sectorforge::MutationError;
 use sectorforge::SectorError;
 use sectorforge_gui_core::jobs::start_job;
@@ -17,14 +17,31 @@ use super::super::index::BuilderIndex;
 use super::super::preview::{PreviewJob, PreviewJobResult};
 use super::{BuilderState, ModalKind};
 
+fn no_worlds() -> BuilderError {
+    BuilderError::Refused(
+        "the project has no list of world types, so no world can be generated".into(),
+    )
+}
+
+/// Routes, pins and overrides name a system by its id.
+fn take_number(system: &mut GeneratedSystem, index: usize, id: SystemId) {
+    for w in &mut system.worlds {
+        w.id = WorldId::from(format!("{id}-w{:02}", w.index));
+    }
+    (system.index, system.id) = (index, id);
+}
+
+/// §C5: the three factions that hold most of a system.
+pub(crate) fn leading_factions(sys: &GeneratedSystem) -> Vec<FactionId> {
+    let ranked = sectorforge::control::derive_system_control(sys).top_factions;
+    ranked.into_iter().take(3).map(|f| f.faction_id).collect()
+}
+
 impl BuilderState {
-    /// §S5: drop a freshly generated system at `coord`. The new system is built
-    /// via [`sectorforge::generate_system_standalone`] using the in-memory
-    /// catalogs, then committed through the command bus as
-    /// [`super::super::command::BuilderCommand::ReplaceSystem`]. Any existing
-    /// system at `coord` is replaced (the prior payload survives in the
-    /// command log so undo restores it). Pinned systems at `coord` refuse the
-    /// operation.
+    /// §S5: put a freshly generated system at `coord`, built from the in-memory
+    /// catalogs, as one undo step. A pinned system there refuses it. `index`
+    /// decides what comes out; the system keeps the number and the name of the
+    /// one it replaces, and never takes the number of another.
     pub fn generate_system_here(
         &mut self,
         coord: sectorforge::sector_model::HexCoord,
@@ -36,35 +53,19 @@ impl BuilderState {
             || (coord.q as u32) >= self.sector.width
             || (coord.r as u32) >= self.sector.height
         {
-            return Err(BuilderError::ParseFailed {
-                file: "generate-system-here".into(),
-                message: format!(
-                    "coord ({},{}) outside sector {}x{}",
-                    coord.q, coord.r, self.sector.width, self.sector.height
-                ),
-            });
+            return Err(BuilderError::Refused(format!(
+                "the cell ({},{}) is outside the {} x {} sector",
+                coord.q, coord.r, self.sector.width, self.sector.height
+            )));
         }
-        let preserved_name =
-            if let Some(existing) = self.sector.systems.iter().find(|s| s.coord == coord) {
-                if self.pinned_systems.contains(&existing.id) {
-                    return Err(BuilderError::ParseFailed {
-                        file: "generate-system-here".into(),
-                        message: format!(
-                            "system {} at ({},{}) is pinned",
-                            existing.id, coord.q, coord.r
-                        ),
-                    });
-                }
-                Some(existing.name.clone())
-            } else {
-                None
-            };
-        let mut input =
-            self.synthesize_project_input()
-                .ok_or_else(|| BuilderError::ParseFailed {
-                    file: "generate-system-here".into(),
-                    message: "worlds catalog not loaded".into(),
-                })?;
+        let existing = self.sector.systems.iter().find(|s| s.coord == coord);
+        if let Some(existing) = existing.filter(|s| self.is_pinned(s)) {
+            return Err(BuilderError::Refused(format!(
+                "{} or one of its worlds is pinned",
+                existing.name
+            )));
+        }
+        let mut input = self.synthesize_project_input().ok_or_else(no_worlds)?;
         if let Some(seed) = seed_override {
             input.config.generation.seed = seed.to_string();
         }
@@ -78,22 +79,48 @@ impl BuilderState {
                          already includes them"
                         .into(),
                 },
-                other => BuilderError::ParseFailed {
-                    file: "generate-system-here".into(),
-                    message: other.to_string(),
-                },
+                other => BuilderError::Refused(other.to_string()),
             })?;
-        if let Some(name) = preserved_name {
-            new_sys.name = name;
+        if let Some(existing) = existing {
+            new_sys.name = existing.name.clone();
+            take_number(&mut new_sys, existing.index, existing.id.clone());
+        } else if self.index.systems.contains_key(&new_sys.id) {
+            let free = self.sector.systems.iter().map(|s| s.index).max();
+            let free = free.unwrap_or(0) + 1;
+            take_number(&mut new_sys, free, system_id(free));
         }
         let id = new_sys.id.clone();
-        let cmd = BuilderCommand::ReplaceSystem {
-            coord,
-            new_system: Box::new(new_sys),
-            before: None,
-        };
-        self.run(cmd)?;
+        self.place_systems(vec![new_sys])?;
         Ok(id)
+    }
+
+    /// A pinned world keeps its system as well.
+    fn is_pinned(&self, system: &GeneratedSystem) -> bool {
+        let mut worlds = system.worlds.iter();
+        self.pinned_systems.contains(&system.id)
+            || worlds.any(|w| self.pinned_worlds.contains(&w.id))
+    }
+
+    fn place_systems(&mut self, systems: Vec<GeneratedSystem>) -> Result<(), BuilderError> {
+        let catalog = self.data_catalogs.factions.as_ref();
+        let catalog = catalog.map_or(&[][..], |f| &f.factions);
+        let mut new_factions = sectorforge::generation::aggregate_factions(&[], catalog);
+        new_factions.retain(|new| self.sector.factions.iter().all(|f| f.id != new.id));
+        // As in a generated sector: assets, conflicts, intel and archetypes.
+        let mut part = GeneratedSector::empty("", "", "", 0, 0);
+        part.factions.clone_from(&self.sector.factions);
+        part.factions.extend(new_factions.iter().cloned());
+        part.systems = systems;
+        part.systems
+            .iter_mut()
+            .for_each(sectorforge::generation::derive_system_state);
+        sectorforge::archetypes::apply_all(&mut part);
+        self.run(BuilderCommand::ReplaceSystems {
+            systems: part.systems,
+            new_factions,
+            before: Vec::new(),
+            before_factions: Vec::new(),
+        })
     }
 
     /// §W1 / §W4: locate a world by id, returning `(system_idx, world_idx)`.
@@ -102,8 +129,9 @@ impl BuilderState {
     }
 
     /// §E-S3: clone the world `world`, run `f` on the clone, and commit it via
-    /// [`BuilderCommand::EditWorld`] (`before: None` — the bus captures the
-    /// prior payload on apply, so undo/redo are exact). This collapses the
+    /// [`BuilderCommand::EditWorld`], or via [`BuilderCommand::EditSystem`] when
+    /// what its system sums up from its worlds follows (`before: None` — the bus
+    /// captures the prior payload on apply, so undo/redo are exact). This collapses the
     /// clone-mutate-dispatch idiom the WORLD / CONTROL panels repeat: a caller
     /// writes `state.edit_world(wid, |w| { … })?` instead of cloning by hand,
     /// boxing the draft, and spelling `before: None`.
@@ -121,12 +149,30 @@ impl BuilderState {
         let (si, wi) = self
             .find_world_indices(&world)
             .ok_or_else(|| MutationError::WorldNotFound(world.to_string()))?;
-        let mut draft = self.sector.systems[si].worlds[wi].clone();
-        f(&mut draft);
+        let old = &self.sector.systems[si];
+        let mut draft = old.clone();
+        f(&mut draft.worlds[wi]);
+        // What the user has set by hand does not follow.
+        if old.conflict == derive_system_conflict(old)
+            && !self.system_conflict_override.contains(&old.id)
+        {
+            draft.conflict = derive_system_conflict(&draft);
+        }
+        let leading = leading_factions(&draft);
+        if leading != leading_factions(old) && !self.primary_factions_locked.contains(&old.id) {
+            draft.primary_factions = leading;
+        }
+        if draft.conflict != old.conflict || draft.primary_factions != old.primary_factions {
+            return self.run(BuilderCommand::EditSystem {
+                system: draft.id.clone(),
+                before: None,
+                after: Box::new(draft),
+            });
+        }
         self.run(BuilderCommand::EditWorld {
             world,
             before: None,
-            after: Box::new(draft),
+            after: Box::new(draft.worlds.swap_remove(wi)),
         })
     }
 
@@ -159,21 +205,15 @@ impl BuilderState {
     pub fn regenerate_world(&mut self, id: &WorldId) -> Result<(), BuilderError> {
         use sectorforge::worlds::StarColour;
         if self.pinned_worlds.contains(id) {
-            return Err(BuilderError::ParseFailed {
-                file: "regenerate-world".into(),
-                message: format!("world {id} is pinned"),
-            });
+            return Err(BuilderError::Refused(format!("world {id} is pinned")));
         }
         // `w_idx` is intentionally unused: the world index is now resolved
         // again inside `edit_world` (via `find_world_indices`) when the payload
         // is committed through the bus. Only `sys_idx` is needed here, to read
         // the host system's star colour for the reroll pool.
-        let (sys_idx, _w_idx) =
-            self.find_world_indices(id)
-                .ok_or_else(|| BuilderError::ParseFailed {
-                    file: "regenerate-world".into(),
-                    message: format!("world {id} not found"),
-                })?;
+        let (sys_idx, _w_idx) = self
+            .find_world_indices(id)
+            .ok_or_else(|| MutationError::WorldNotFound(id.to_string()))?;
         let star_code = self.sector.systems[sys_idx]
             .star
             .as_ref()
@@ -181,12 +221,7 @@ impl BuilderState {
             .unwrap_or_else(|| "G".into());
         let star_colour: StarColour = star_code.parse().unwrap_or(StarColour::Yellow);
 
-        let input = self
-            .synthesize_project_input()
-            .ok_or_else(|| BuilderError::ParseFailed {
-                file: "regenerate-world".into(),
-                message: "worlds catalog not loaded".into(),
-            })?;
+        let input = self.synthesize_project_input().ok_or_else(no_worlds)?;
         let mut pool = sectorforge::world_pool::build_pool(
             &input.catalogs.world_rows,
             &input.config.generation.world_selection,
@@ -202,10 +237,7 @@ impl BuilderState {
             id.as_str(),
             self.generation.world_reroll_counter,
         )
-        .map_err(|e| BuilderError::ParseFailed {
-            file: "regenerate-world".into(),
-            message: e.to_string(),
-        })?;
+        .map_err(|e| BuilderError::Refused(e.to_string()))?;
         // §R4: route the redrawn payload through the command bus so the reroll
         // lands on the undo/redo log. `edit_world` clones the live world,
         // applies the mutation, and dispatches `BuilderCommand::EditWorld`
@@ -234,40 +266,44 @@ impl BuilderState {
             self.generation.seed_reroll_counter,
         );
         self.config.generation.seed = new_seed.clone();
+        self.mark_file_dirty("sectorforge.toml");
         new_seed
     }
 
     /// §G4: promote the live preview to the active sector. Manual edits to
-    /// systems flagged in [`Self::pinned_systems`] survive — their
-    /// pre-preview snapshot replaces the regenerated entry at the same id.
+    /// pinned systems survive — their
+    /// pre-preview snapshot replaces the regenerated entry at the same id, and
+    /// whatever the preview has put on their hex.
     /// Returns `true` on success; `false` when no preview is ready.
     pub fn apply_preview(&mut self) -> bool {
         let Some(mut preview_sector) = self.generation.preview.sector.take() else {
             return false;
         };
-        if !self.pinned_systems.is_empty() {
-            let pinned: BTreeMap<_, _> = self
-                .sector
-                .systems
-                .iter()
-                .filter(|s| self.pinned_systems.contains(&s.id))
-                .map(|s| (s.id.clone(), s.clone()))
-                .collect();
-            if !pinned.is_empty() {
-                let mut seen: BTreeSet<_> = BTreeSet::new();
-                for sys in preview_sector.systems.iter_mut() {
-                    if let Some(orig) = pinned.get(&sys.id) {
-                        *sys = orig.clone();
-                        seen.insert(sys.id.clone());
-                    }
-                }
-                for (id, orig) in pinned.into_iter() {
-                    if !seen.contains(&id) {
-                        preview_sector.systems.push(orig);
-                    }
-                }
-                preview_sector.systems.sort_by(|a, b| a.id.cmp(&b.id));
+        let systems = self.sector.systems.iter();
+        let pinned: Vec<_> = systems.filter(|s| self.is_pinned(s)).collect();
+        if !pinned.is_empty() {
+            let mut keep = BuilderCommand::ReplaceSystems {
+                systems: pinned.iter().copied().cloned().collect(),
+                new_factions: Vec::new(),
+                before: Vec::new(),
+                before_factions: Vec::new(),
+            };
+            let in_the_way = |s: &&GeneratedSystem| {
+                pinned.iter().any(|p| p.coord == s.coord) && pinned.iter().all(|p| p.id != s.id)
+            };
+            let others = preview_sector.systems.iter().filter(in_the_way);
+            let others: Vec<_> = others.map(|s| s.id.clone()).collect();
+            let removals = others.into_iter().map(|id| BuilderCommand::RemoveSystem {
+                id,
+                before: None,
+                removed_routes: Vec::new(),
+            });
+            for mut cmd in removals {
+                let _ = cmd.apply(&mut preview_sector); // each one was just found
             }
+            let _ = keep.apply(&mut preview_sector);
+            preview_sector.systems.sort_by(|a, b| a.id.cmp(&b.id));
+            preview_sector.recompute_route_distances();
         }
         self.sector = preview_sector.into();
         self.index = BuilderIndex::rebuild(&self.sector);
@@ -288,59 +324,30 @@ impl BuilderState {
     }
 
     /// §G5: regenerate only the systems whose coord falls inside
-    /// the `map_view.partial_regen_rect`. Pinned systems are skipped. Each
-    /// regenerated slot is rebuilt via
+    /// the `map_view.partial_regen_rect`, as one undo step. Pinned systems are
+    /// skipped. Each regenerated slot is rebuilt via
     /// [`sectorforge::generate_system_standalone`] so the rest of the sector
     /// stays untouched. Returns the number of systems regenerated, or an
     /// error when no rect is selected / no project input can be synthesised.
     pub fn regenerate_partial(&mut self) -> Result<usize, BuilderError> {
-        let rect = self
-            .map_view
-            .partial_regen_rect
-            .ok_or_else(|| BuilderError::ParseFailed {
-                file: "partial-regen".into(),
-                message: "no rectangle selected".into(),
-            })?;
-        let input = self
-            .synthesize_project_input()
-            .ok_or_else(|| BuilderError::ParseFailed {
-                file: "partial-regen".into(),
-                message: "project worlds catalog is not loaded".into(),
-            })?;
+        let rect = self.map_view.partial_regen_rect.ok_or_else(|| {
+            BuilderError::Refused("type the edges of the box, or set its corners on the map".into())
+        })?;
+        let input = self.synthesize_project_input().ok_or_else(no_worlds)?;
 
-        let mut regenerated = 0usize;
-        let mut replacements: Vec<sectorforge::sector_model::GeneratedSystem> = Vec::new();
-        for sys in &self.sector.systems {
-            if !rect.contains(sys.coord) {
-                continue;
-            }
-            if self.pinned_systems.contains(&sys.id) {
-                continue;
-            }
-            let new_sys =
-                sectorforge::generate_system_standalone(input.clone(), sys.index, sys.coord)
-                    .map_err(|e| BuilderError::ParseFailed {
-                        file: format!("partial-regen:{}", sys.id),
-                        message: e.to_string(),
-                    })?;
-            replacements.push(new_sys);
-            regenerated += 1;
+        let in_box = |s: &&GeneratedSystem| rect.contains(s.coord) && !self.is_pinned(s);
+        let old: Vec<_> = self.sector.systems.iter().filter(in_box).collect();
+        let slots: Vec<_> = old.iter().map(|s| (s.index, s.coord)).collect();
+        let mut rebuilt = sectorforge::generate_systems_standalone(&input, &slots)
+            .map_err(|e| BuilderError::Refused(e.to_string()))?;
+        for (new, old) in rebuilt.iter_mut().zip(old) {
+            take_number(new, old.index, old.id.clone());
         }
-        for new_sys in replacements {
-            if let Some(slot) = self.sector.systems.iter_mut().find(|s| s.id == new_sys.id) {
-                *slot = new_sys;
-            }
+        let count = rebuilt.len();
+        if count > 0 {
+            self.place_systems(rebuilt)?;
         }
-        self.sector.systems.sort_by(|a, b| a.id.cmp(&b.id));
-        self.index = BuilderIndex::rebuild(&self.sector);
-        if regenerated > 0 {
-            self.derivations.invalidate_all();
-            self.dirty = true;
-            self.invariant_report = Some(check_sector(&self.sector));
-            self.mark_validation_dirty();
-            self.trigger_auto_save();
-        }
-        Ok(regenerated)
+        Ok(count)
     }
 
     /// §SR3: generate the sector of `seed`, which the SEARCH tab found, and show
@@ -351,12 +358,7 @@ impl BuilderState {
         seed: &str,
         commit: bool,
     ) -> Result<(), BuilderError> {
-        let mut input =
-            self.synthesize_project_input()
-                .ok_or_else(|| BuilderError::ParseFailed {
-                    file: "apply-search-seed".into(),
-                    message: "worlds catalog not loaded".into(),
-                })?;
+        let mut input = self.synthesize_project_input().ok_or_else(no_worlds)?;
         input.config.generation.seed = seed.to_string();
         self.search.applying = Some(start_job(
             "apply-search-seed",

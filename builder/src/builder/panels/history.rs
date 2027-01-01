@@ -738,7 +738,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Prominence of the event (schema: weight, 0–100). Higher = more likely to be a highlight.",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut ev.weight).range(0..=100))
+                    .add(egui::DragValue::new(&mut ev.weight).range(0..=100).clamp_existing_to_range(false))
                     .changed();
             },
         );
@@ -837,7 +837,11 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
                     "How serious the consequence is (schema: severity, 0–100).",
                 );
                 changed |= ui
-                    .add(egui::DragValue::new(&mut c.severity).range(0..=100))
+                    .add(
+                        egui::DragValue::new(&mut c.severity)
+                            .range(0..=100)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
                 if ui
                     .button(RichText::new("🗑").color(palette::danger()))
@@ -1499,7 +1503,7 @@ fn on_catalog_edited(state: &mut BuilderState) {
     // itself is undoable. (The chronicle recompute below already routes through
     // the bus as an `EditChronicle`, a separate undo entry.)
     state.note_catalog_edit();
-    state.mark_catalog_dirty(state.config.inputs.history.clone(), DEFAULT_HISTORY_PATH);
+    state.mark_catalog_dirty(|i| &mut i.history, DEFAULT_HISTORY_PATH);
     state.mark_validation_dirty();
     if state.history_panel.auto_recompute {
         // D2/D11: route through the bus so the auto-recompute is undoable and

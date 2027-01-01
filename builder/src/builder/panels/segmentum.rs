@@ -297,7 +297,7 @@ fn sg_config_section(ui: &mut Ui, file: &mut sectorforge::segmentum::SegmentumFi
             "Columns",
             "Number of columns in the super-grid (schema: columns). Children are placed by column/row.",
             |ui| {
-                ui.add(egui::DragValue::new(&mut file.segmentum.columns).range(1..=64));
+                ui.add(egui::DragValue::new(&mut file.segmentum.columns).range(1..=64).clamp_existing_to_range(false));
             },
         );
         labeled(
@@ -305,7 +305,11 @@ fn sg_config_section(ui: &mut Ui, file: &mut sectorforge::segmentum::SegmentumFi
             "Rows",
             "Number of rows in the super-grid (schema: rows). Children are placed by column/row.",
             |ui| {
-                ui.add(egui::DragValue::new(&mut file.segmentum.rows).range(1..=64));
+                ui.add(
+                    egui::DragValue::new(&mut file.segmentum.rows)
+                        .range(1..=64)
+                        .clamp_existing_to_range(false),
+                );
             },
         );
         labeled(
@@ -442,7 +446,7 @@ fn sg_children_section(
                         |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut child.column)
-                                    .range(0..=cols.saturating_sub(1)),
+                                    .range(0..=cols.saturating_sub(1)).clamp_existing_to_range(false),
                             );
                         },
                     );
@@ -453,7 +457,7 @@ fn sg_children_section(
                         |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut child.row)
-                                    .range(0..=rows.saturating_sub(1)),
+                                    .range(0..=rows.saturating_sub(1)).clamp_existing_to_range(false),
                             );
                         },
                     );
@@ -776,7 +780,7 @@ fn link_editor(ui: &mut Ui, state: &mut BuilderState) {
                             "Travel distance along the link, in map units (schema: distance_units).",
                             |ui| {
                                 ui.add(
-                                    egui::DragValue::new(&mut link.distance_units).range(1..=999),
+                                    egui::DragValue::new(&mut link.distance_units).range(1..=999).clamp_existing_to_range(false),
                                 );
                             },
                         );

@@ -175,7 +175,11 @@ fn show_regions_editor(
                     "How firmly the dominant faction holds this region, 0–100 (schema: \
                      control_score).",
                     |ui| {
-                        ui.add(egui::Slider::new(&mut region.control_score, 0..=100).text("/100"));
+                        ui.add(
+                            egui::Slider::new(&mut region.control_score, 0..=100)
+                                .clamping(egui::SliderClamping::Edits)
+                                .text("/100"),
+                        );
                     },
                 );
                 labeled(
@@ -185,7 +189,9 @@ fn show_regions_editor(
                      population_weight). Shares across regions should add up to at most 100.",
                     |ui| {
                         ui.add(
-                            egui::Slider::new(&mut region.population_weight, 0..=100).text("/100"),
+                            egui::Slider::new(&mut region.population_weight, 0..=100)
+                                .clamping(egui::SliderClamping::Edits)
+                                .text("/100"),
                         );
                     },
                 );
@@ -195,7 +201,11 @@ fn show_regions_editor(
                     "How visible this region is from orbit, 0–100 (schema: visibility). \
                      Underground places read low even on a bright world.",
                     |ui| {
-                        ui.add(egui::Slider::new(&mut region.visibility, 0..=100).text("/100"));
+                        ui.add(
+                            egui::Slider::new(&mut region.visibility, 0..=100)
+                                .clamping(egui::SliderClamping::Edits)
+                                .text("/100"),
+                        );
                     },
                 );
                 labeled(

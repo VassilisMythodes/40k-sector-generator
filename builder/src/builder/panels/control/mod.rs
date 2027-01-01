@@ -33,6 +33,7 @@ use sectorforge_gui_core::sector_view::SectorMapCache;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::command::BuilderCommand;
+use crate::builder::state::generation_ops::leading_factions;
 use crate::builder::state::{BuilderTab, ControlOverlay, EntityRef, ModalKind};
 use crate::builder::BuilderState;
 
@@ -359,7 +360,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             ui.label("Intel:").on_hover_text(
                                 "How confident the player's intel is, 0..=100 (schema: intel_confidence).",
                             );
-                            ui.add(egui::DragValue::new(&mut edit.intel_confidence).range(0..=100));
+                            ui.add(egui::DragValue::new(&mut edit.intel_confidence).range(0..=100).clamp_existing_to_range(false));
                         });
 
                         ui.label(
@@ -395,13 +396,14 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                         // §C3 dominance picker + manual lock.
                         ui.horizontal(|ui| {
                             ui.label("Dominance:").on_hover_text(
-                                "How firmly this faction holds the world (schema: dominance). Auto-derived from the dimensions unless you lock it.",
+                                "How firmly this faction holds the world (schema: dominance). Follows the dimensions when you change them, unless you lock it.",
                             );
                             let score = edit.dimensions.local_control_score();
                             let derived = DominanceState::from_score(score);
-                            if !locked {
+                            if !locked && edit.dimensions != p.dimensions {
                                 edit.dominance = derived;
                             }
+                            let was_locked = locked;
                             ui_kit::combo(
                                 ("c3_dom", p.faction_id.as_str()),
                                 dominance_label(edit.dominance),
@@ -421,11 +423,13 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                                     }
                                 }
                             });
-                            let was_locked = locked;
                             ui.checkbox(&mut locked, "Lock")
                                 .on_hover_text("Keep this dominance fixed instead of auto-deriving it");
                             if was_locked != locked {
                                 lock_toggles.push((p.faction_id.clone(), locked));
+                                if !locked {
+                                    edit.dominance = derived;
+                                }
                             }
                             ui.colored_label(
                                 Color32::DARK_GRAY,
@@ -454,30 +458,22 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                     .remove(&(world_id.clone(), faction_id));
             }
         }
-        // §R4 (CTL-1): per-presence edits + remove route through EditWorld so
+        // §R4 (CTL-1): per-presence edits + remove route through `edit_world` so
         // dimension/tier/intel/dominance tweaks and row removal are undoable.
         // The transient `dominance_locked` side-table is written directly
         // above/below (it is UI lock state, not sector model).
         if !edits.is_empty() || remove_at.is_some() {
-            let id = state.sector.systems[sys_idx].worlds[w_idx].id.clone();
-            let mut draft = state.sector.systems[sys_idx].worlds[w_idx].clone();
-            for (i, p) in edits {
-                if i < draft.factions.len() {
-                    draft.factions[i] = p;
-                }
-            }
             if let Some(i) = remove_at {
-                if i < draft.factions.len() {
-                    let removed = draft.factions.remove(i);
-                    state
-                        .dominance_locked
-                        .remove(&(world_id.clone(), removed.faction_id));
-                }
+                let faction = presences[i].faction_id.clone();
+                state.dominance_locked.remove(&(world_id.clone(), faction));
             }
-            if let Err(e) = state.run(BuilderCommand::EditWorld {
-                world: id,
-                before: None,
-                after: Box::new(draft),
+            if let Err(e) = state.edit_world(world_id.clone(), |w| {
+                for (i, p) in edits {
+                    w.factions[i] = p;
+                }
+                if let Some(i) = remove_at {
+                    w.factions.remove(i);
+                }
             }) {
                 state.feedback.modal = Some(ModalKind::Message(format!("Edit failed: {e}")));
             }
@@ -502,7 +498,7 @@ fn presence_changed(a: &WorldFactionPresence, b: &WorldFactionPresence) -> bool 
 fn dim_slider(ui: &mut Ui, field: &str, value: &mut f32) {
     let (label, help) = dimension_label(field);
     ui.label(label).on_hover_text(help);
-    ui.add(egui::Slider::new(value, 0.0..=100.0).clamping(egui::SliderClamping::Always));
+    ui.add(egui::Slider::new(value, 0.0..=100.0).clamping(egui::SliderClamping::Edits));
 }
 
 fn show_add_presence_row(
@@ -679,62 +675,41 @@ fn show_system_control_editor(ui: &mut Ui, state: &mut BuilderState) {
             }
         }
 
-        // §C5 primary_factions: auto-derive top-3 unless locked.
+        // §C5 primary_factions: `edit_world` keeps the top-3 current unless locked.
         ui.add_space(4.0);
         let mut locked = state.primary_factions_locked.contains(&system_id);
-        let derived: Vec<FactionId> = {
-            let summary = derive_system_control(&state.sector.systems[sys_idx]);
-            summary
-                .top_factions
-                .iter()
-                .take(3)
-                .map(|s| s.faction_id.clone())
-                .collect()
-        };
-        // §R4 / §C5 (IMPROVEMENT_REVIEW E2): the auto-derived top-3 is denormalized
-        // document state mirroring presence. Like the passive LD4 chronicle refresh,
-        // this reconcile stays OFF the undo bus — dispatching a command here would
-        // inject an undo entry on mere tab navigation and fight undo (undo → re-derive
-        // from unchanged presence → re-dispatch). Write only on real change and mark
-        // the project dirty so the reconciled value saves. The "↺ Re-derive" button
-        // below routes through EditSystem; when locked, the manual override is kept.
-        if !locked && state.sector.systems[sys_idx].primary_factions != derived {
-            state.sector.systems[sys_idx].primary_factions = derived.clone();
-            state.dirty = true;
-        }
+        let mut derive = false;
         let factions = &state.sector.systems[sys_idx].primary_factions.clone();
         ui.horizontal(|ui| {
             ui.label(RichText::new("Leading factions").strong())
                 .on_hover_text(
-                    "The top factions ranked in this system (schema: primary_factions). Auto-derived from presence unless you override it.",
+                    "The top factions ranked in this system (schema: primary_factions). Ranked again when you change who is present, unless you override it.",
                 );
-            let was_locked = locked;
-            ui.checkbox(&mut locked, "Override")
-                .on_hover_text("Keep this list fixed instead of auto-deriving the top 3");
-            if was_locked != locked {
+            if ui
+                .checkbox(&mut locked, "Override")
+                .on_hover_text("Keep this list fixed instead of auto-deriving the top 3")
+                .changed()
+            {
                 if locked {
                     state.primary_factions_locked.insert(system_id.clone());
                 } else {
-                    state.primary_factions_locked.remove(&system_id);
+                    derive = true;
                 }
-                state.dirty = true;
             }
-            if ui
+            derive |= ui
                 .small_button("↺ Re-derive")
                 .on_hover_text("Clear the override and rank the top factions from presence again")
-                .clicked()
-            {
-                // §R4 (CTL-3): Recompute writes derived primary_factions via
-                // EditSystem so the override-clear is undoable. The transient
-                // `primary_factions_locked` table is UI lock state (direct).
-                state.primary_factions_locked.remove(&system_id);
-                let id = state.sector.systems[sys_idx].id.clone();
-                if let Err(e) = state.edit_system(id, |sys| sys.primary_factions = derived.clone())
-                {
-                    state.feedback.modal = Some(ModalKind::Message(format!("Edit failed: {e}")));
-                }
-            }
+                .clicked();
         });
+        if derive {
+            // §R4 (CTL-3): through EditSystem, so that it is undoable. The transient
+            // `primary_factions_locked` table is UI lock state (direct).
+            state.primary_factions_locked.remove(&system_id);
+            let id = system_id.clone();
+            if let Err(e) = state.edit_system(id, |s| s.primary_factions = leading_factions(s)) {
+                state.feedback.modal = Some(ModalKind::Message(format!("Edit failed: {e}")));
+            }
+        }
         if factions.is_empty() {
             ui_kit::placeholder(
                 ui,

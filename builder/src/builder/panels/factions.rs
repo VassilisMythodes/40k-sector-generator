@@ -841,7 +841,8 @@ fn color_override(ui: &mut Ui, slot: &mut Option<String>, derived: (u8, u8, u8))
     let mut color = [rgb.0, rgb.1, rgb.2];
     ui.horizontal(|ui| {
         let resp = egui::color_picker::color_edit_button_srgb(ui, &mut color);
-        if resp.changed() {
+        // An open picker reports its own rounding as a change.
+        if resp.changed() && color != [rgb.0, rgb.1, rgb.2] {
             *slot = Some(rgb_to_hex((color[0], color[1], color[2])));
         }
         ui.monospace(slot.clone().unwrap_or_else(|| rgb_to_hex(derived)));

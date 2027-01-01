@@ -493,7 +493,7 @@ fn ensure_prose_catalog(state: &mut BuilderState) {
 fn on_catalog_edited(state: &mut BuilderState) {
     // Audit finding #8: arm the coalescing session (see personae.rs).
     state.note_catalog_edit();
-    state.mark_catalog_dirty(state.config.inputs.prose.clone(), DEFAULT_PROSE_PATH);
+    state.mark_catalog_dirty(|i| &mut i.prose, DEFAULT_PROSE_PATH);
     state.mark_validation_dirty();
     if state.prose_auto_recompute {
         state.recompute_prose();

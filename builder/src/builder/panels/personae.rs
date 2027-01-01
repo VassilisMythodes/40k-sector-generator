@@ -700,8 +700,11 @@ fn show_kind_pools_section(ui: &mut Ui, state: &mut BuilderState) {
 
     for kind in &kinds {
         ui_kit::collapsing_section(ui, ("per_kind", kind), kind, false, |ui| {
-            let pools = cfg.kinds.entry(kind.clone()).or_default();
-            changed |= pool_editor(ui, kind, pools);
+            let mut pools = cfg.kinds.get(kind).cloned().unwrap_or_default();
+            if pool_editor(ui, kind, &mut pools) {
+                cfg.kinds.insert(kind.clone(), pools);
+                changed = true;
+            }
             if ui
                 .button(RichText::new("↺  Reset to defaults").color(palette::warning()))
                 .on_hover_text(
@@ -830,7 +833,7 @@ fn ensure_personae_catalog(state: &mut BuilderState) {
 /// Does **not** call `note_catalog_edit` so the discrete-delete path does not
 /// re-open a session after its own commit.
 fn after_catalog_commit(state: &mut BuilderState) {
-    state.mark_catalog_dirty(state.config.inputs.personae.clone(), DEFAULT_PERSONAE_PATH);
+    state.mark_catalog_dirty(|i| &mut i.personae, DEFAULT_PERSONAE_PATH);
     state.mark_validation_dirty();
     if state.personae_panel.auto_recompute {
         state.recompute_personae();

@@ -406,6 +406,27 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     fs::create_dir_all(Path::new(root.as_str()))?;
     let mut digests: BTreeMap<String, String> = BTreeMap::new();
 
+    // An undo can take back a catalog that `[inputs]` already names. Without its
+    // file the project would not open again.
+    let (inputs, catalogs) = (&mut state.config.inputs, &state.data_catalogs);
+    for (path, missing) in [
+        (&mut inputs.factions, catalogs.factions.is_none()),
+        (&mut inputs.route_rules, catalogs.route_rules.is_none()),
+        (&mut inputs.relations, catalogs.relations.is_none()),
+        (&mut inputs.regions, catalogs.regions.is_none()),
+        (&mut inputs.economy, catalogs.economy.is_none()),
+        (&mut inputs.history, catalogs.history.is_none()),
+        (&mut inputs.personae, catalogs.personae.is_none()),
+        (&mut inputs.hooks, catalogs.hooks.is_none()),
+        (&mut inputs.sites, catalogs.sites.is_none()),
+        (&mut inputs.missions, catalogs.missions.is_none()),
+        (&mut inputs.prose, catalogs.prose.is_none()),
+    ] {
+        if missing {
+            *path = None;
+        }
+    }
+
     // sectorforge.toml — always rewritten from the live config.
     let cfg_text =
         toml::to_string_pretty(&state.config).map_err(|e| BuilderError::ParseFailed {
@@ -1196,6 +1217,35 @@ mod tests {
         assert!(!before.is_empty());
         save_project_as(&mut state, &root).unwrap();
         assert_eq!(state.file_mtimes, before);
+    }
+
+    #[test]
+    fn a_list_that_the_project_had_not_is_saved() {
+        let dir = td();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.data_catalogs.worlds = Some(Default::default());
+        let personae = state.data_catalogs.personae.get_or_insert_default();
+        personae.max_per_world = 9;
+        state.mark_catalog_dirty(|i| &mut i.personae, "data/personae.toml");
+        save_project_as(&mut state, &root).unwrap();
+        let personae = open_project(&root).unwrap().data_catalogs.personae;
+        assert_eq!(personae.unwrap().max_per_world, 9);
+    }
+
+    #[test]
+    fn a_list_that_was_undone_does_not_stop_the_project_from_opening() {
+        let dir = td();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.data_catalogs.worlds = Some(Default::default());
+        state.begin_catalog_session();
+        state.data_catalogs.personae = Some(Default::default());
+        state.config.inputs.personae = Some("data/personae.toml".into());
+        state.note_catalog_edit();
+        state.undo().unwrap();
+        save_project_as(&mut state, &root).unwrap();
+        open_project(&root).unwrap();
     }
 
     #[test]

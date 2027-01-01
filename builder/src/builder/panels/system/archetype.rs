@@ -118,7 +118,7 @@ pub(super) fn show_archetype_section(ui: &mut Ui, state: &mut BuilderState, sys_
 
                 ui.label("Ork Waaagh!")
                     .on_hover_text("Strength of the Ork Waaagh!, 0–100 (schema: archetype.ork_waaagh).");
-                ui.add(egui::Slider::new(&mut working.ork_waaagh, 0..=100).text("/100"));
+                ui.add(egui::Slider::new(&mut working.ork_waaagh, 0..=100).clamping(egui::SliderClamping::Edits).text("/100"));
                 ui.end_row();
 
                 ui.label("Genestealer stage").on_hover_text(
@@ -164,17 +164,17 @@ pub(super) fn show_archetype_section(ui: &mut Ui, state: &mut BuilderState, sys_
 
                 ui.label("Aeldari activity")
                     .on_hover_text("Level of Aeldari presence, 0–100 (schema: archetype.aeldari_activity).");
-                ui.add(egui::Slider::new(&mut working.aeldari_activity, 0..=100).text("/100"));
+                ui.add(egui::Slider::new(&mut working.aeldari_activity, 0..=100).clamping(egui::SliderClamping::Edits).text("/100"));
                 ui.end_row();
 
                 ui.label("Chaos corruption")
                     .on_hover_text("Degree of Chaos taint, 0–100 (schema: archetype.chaos_corruption).");
-                ui.add(egui::Slider::new(&mut working.chaos_corruption, 0..=100).text("/100"));
+                ui.add(egui::Slider::new(&mut working.chaos_corruption, 0..=100).clamping(egui::SliderClamping::Edits).text("/100"));
                 ui.end_row();
 
                 ui.label("Daemon manifestation")
                     .on_hover_text("Strength of daemonic incursion, 0–100 (schema: archetype.daemon_manifestation).");
-                ui.add(egui::Slider::new(&mut working.daemon_manifestation, 0..=100).text("/100"));
+                ui.add(egui::Slider::new(&mut working.daemon_manifestation, 0..=100).clamping(egui::SliderClamping::Edits).text("/100"));
                 ui.end_row();
             });
 

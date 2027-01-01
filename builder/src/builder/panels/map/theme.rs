@@ -514,7 +514,8 @@ fn colour_row(
             .and_then(|s| Color32::from_hex(s).ok())
             .map(|c| [c.r(), c.g(), c.b()])
             .unwrap_or(default_rgb);
-        if ui.color_edit_button_srgb(&mut rgb).changed() {
+        let shown = rgb; // an open picker reports its own rounding as a change
+        if ui.color_edit_button_srgb(&mut rgb).changed() && rgb != shown {
             *slot = Some(to_hex(rgb));
             changed = true;
         }

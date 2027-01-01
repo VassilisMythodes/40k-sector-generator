@@ -271,10 +271,10 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                 let w = state.sector.width.saturating_sub(1) as i32;
                 let h = state.sector.height.saturating_sub(1) as i32;
                 ui.label("q");
-                ui.add(egui::DragValue::new(&mut q).range(0..=w));
+                ui.add(egui::DragValue::new(&mut q).range(0..=w).clamp_existing_to_range(false));
                 ui.label("r");
                 let mut r = r_old;
-                ui.add(egui::DragValue::new(&mut r).range(0..=h));
+                ui.add(egui::DragValue::new(&mut r).range(0..=h).clamp_existing_to_range(false));
                 if (q, r) != (region.centre.q, region.centre.r) {
                     let _ = state.update_region(&id, |reg| {
                         reg.centre = HexCoord { q, r };

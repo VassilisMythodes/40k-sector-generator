@@ -77,12 +77,7 @@ pub(crate) fn show_world_conflict_section(
             });
 
             if working != original {
-                let cmd = BuilderCommand::SetWorldConflict {
-                    world: world_id.clone(),
-                    before: None,
-                    after: working,
-                };
-                if let Err(e) = state.run(cmd) {
+                if let Err(e) = state.edit_world(world_id.clone(), |w| w.conflict = working) {
                     state.feedback.modal = Some(ModalKind::Message(format!(
                         "World conflict update failed: {e}"
                     )));
@@ -155,13 +150,16 @@ pub(crate) fn show_system_conflict_section(ui: &mut Ui, state: &mut BuilderState
             .map(|f| (f.id.clone(), f.name.to_string()))
             .collect();
         let mut override_on = state.system_conflict_override.contains(&sys_id);
+        let original = state.sector.systems[sys_idx].conflict.clone();
+        let derived = derive_system_conflict(&state.sector.systems[sys_idx]);
+        let mut working = original.clone();
 
         ui.horizontal(|ui| {
             if ui
                 .checkbox(&mut override_on, "Edit system conflict directly")
                 .on_hover_text(
-                    "Off: the system's conflict is rolled up automatically from its worlds. \
-                     On: you set the system's conflict by hand, ignoring the rollup.",
+                    "Off: the system's conflict follows its worlds when you edit them. \
+                     On: you set the system's conflict by hand.",
                 )
                 .changed()
             {
@@ -169,6 +167,7 @@ pub(crate) fn show_system_conflict_section(ui: &mut Ui, state: &mut BuilderState
                     state.system_conflict_override.insert(sys_id.clone());
                 } else {
                     state.system_conflict_override.remove(&sys_id);
+                    working = derived.clone();
                 }
             }
             ui.colored_label(
@@ -182,32 +181,25 @@ pub(crate) fn show_system_conflict_section(ui: &mut Ui, state: &mut BuilderState
         });
 
         if !override_on {
-            // Aggregate-from-worlds view: keep `sys.conflict` in sync with
-            // the world rollup so the read-only display matches what
-            // `advance_sector` would write next tick. Only dispatch when
-            // the rollup actually drifts from `sys.conflict`.
-            let sys = &state.sector.systems[sys_idx];
-            let derived = derive_system_conflict(sys);
-            if derived != sys.conflict {
-                let cmd = BuilderCommand::SetSystemConflict {
-                    system: sys_id.clone(),
-                    before: None,
-                    after: derived,
-                };
-                if let Err(e) = state.run(cmd) {
-                    state.feedback.last_command_error = Some(format!("aggregate sync: {e}"));
-                }
+            let follows = working == derived;
+            let text = if follows {
+                "Rolled up from this system's worlds (read-only)."
+            } else {
+                "Differs from what this system's worlds add up to now (read-only)."
+            };
+            ui.label(RichText::new(text).small().color(Color32::DARK_GRAY));
+            show_conflict_readout(ui, &working);
+            if !follows
+                && ui
+                    .button("↺  Roll up from worlds")
+                    .on_hover_text(
+                        "Take over the conflict of the world with the heaviest fighting.",
+                    )
+                    .clicked()
+            {
+                working = derived;
             }
-            ui.label(
-                RichText::new("Rolled up from this system's worlds (read-only).")
-                    .small()
-                    .color(Color32::DARK_GRAY),
-            );
-            let sys = &state.sector.systems[sys_idx];
-            show_conflict_readout(ui, &sys.conflict);
         } else {
-            let mut working = state.sector.systems[sys_idx].conflict.clone();
-            let original = working.clone();
             conflict_editor(ui, &format!("s_conf_{sys_id}"), &mut working, &factions);
             if ui
                 .button("🗑  Clear conflict")
@@ -216,17 +208,17 @@ pub(crate) fn show_system_conflict_section(ui: &mut Ui, state: &mut BuilderState
             {
                 working = ConflictState::default();
             }
-            if working != original {
-                let cmd = BuilderCommand::SetSystemConflict {
-                    system: sys_id.clone(),
-                    before: None,
-                    after: working,
-                };
-                if let Err(e) = state.run(cmd) {
-                    state.feedback.modal = Some(ModalKind::Message(format!(
-                        "System conflict update failed: {e}"
-                    )));
-                }
+        }
+        if working != original {
+            let cmd = BuilderCommand::SetSystemConflict {
+                system: sys_id.clone(),
+                before: None,
+                after: working,
+            };
+            if let Err(e) = state.run(cmd) {
+                state.feedback.modal = Some(ModalKind::Message(format!(
+                    "System conflict update failed: {e}"
+                )));
             }
         }
 
@@ -384,7 +376,10 @@ fn conflict_editor(
         "Which side is winning, -100..100 (schema: momentum). Positive favours the attacker, \
          negative the defender.",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.momentum, -100..=100));
+            ui.add(
+                egui::Slider::new(&mut state.momentum, -100..=100)
+                    .clamping(egui::SliderClamping::Edits),
+            );
         },
     );
     labeled(
@@ -392,7 +387,11 @@ fn conflict_editor(
         "Intensity",
         "Overall ferocity of the fighting / unrest, 0..100 (schema: intensity).",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.intensity, 0..=100).text("/100"));
+            ui.add(
+                egui::Slider::new(&mut state.intensity, 0..=100)
+                    .clamping(egui::SliderClamping::Edits)
+                    .text("/100"),
+            );
         },
     );
     labeled(
@@ -400,7 +399,11 @@ fn conflict_editor(
         "Mobilisation",
         "How fully each side has committed its forces, 0..100 (schema: mobilisation).",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.mobilisation, 0..=100).text("/100"));
+            ui.add(
+                egui::Slider::new(&mut state.mobilisation, 0..=100)
+                    .clamping(egui::SliderClamping::Edits)
+                    .text("/100"),
+            );
         },
     );
     labeled(
@@ -461,7 +464,10 @@ fn stability_editor(ui: &mut Ui, _salt: &str, state: &mut StabilityState) {
         "Public order",
         "How calm and well-policed the world is (schema: public_order). Higher is calmer.",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.public_order, 0.0..=100.0));
+            ui.add(
+                egui::Slider::new(&mut state.public_order, 0.0..=100.0)
+                    .clamping(egui::SliderClamping::Edits),
+            );
         },
     );
     labeled(
@@ -469,7 +475,10 @@ fn stability_editor(ui: &mut Ui, _salt: &str, state: &mut StabilityState) {
         "Corruption",
         "Extent of Chaos taint and graft (schema: corruption). Higher is worse.",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.corruption, 0.0..=100.0));
+            ui.add(
+                egui::Slider::new(&mut state.corruption, 0.0..=100.0)
+                    .clamping(egui::SliderClamping::Edits),
+            );
         },
     );
     labeled(
@@ -477,7 +486,10 @@ fn stability_editor(ui: &mut Ui, _salt: &str, state: &mut StabilityState) {
         "Fear",
         "Level of dread gripping the populace (schema: fear). Higher is worse.",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.fear, 0.0..=100.0));
+            ui.add(
+                egui::Slider::new(&mut state.fear, 0.0..=100.0)
+                    .clamping(egui::SliderClamping::Edits),
+            );
         },
     );
     labeled(
@@ -485,7 +497,10 @@ fn stability_editor(ui: &mut Ui, _salt: &str, state: &mut StabilityState) {
         "Rebellion risk",
         "Chance of open revolt against the rulers (schema: rebellion_risk). Higher is worse.",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.rebellion_risk, 0.0..=100.0));
+            ui.add(
+                egui::Slider::new(&mut state.rebellion_risk, 0.0..=100.0)
+                    .clamping(egui::SliderClamping::Edits),
+            );
         },
     );
     labeled(
@@ -493,7 +508,10 @@ fn stability_editor(ui: &mut Ui, _salt: &str, state: &mut StabilityState) {
         "Xenos threat",
         "Pressure from alien forces (schema: xenos_threat). Higher is worse.",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.xenos_threat, 0.0..=100.0));
+            ui.add(
+                egui::Slider::new(&mut state.xenos_threat, 0.0..=100.0)
+                    .clamping(egui::SliderClamping::Edits),
+            );
         },
     );
     labeled(
@@ -502,7 +520,10 @@ fn stability_editor(ui: &mut Ui, _salt: &str, state: &mut StabilityState) {
         "Severity of warp storms and psychic turbulence (schema: warp_instability). Higher is \
          worse.",
         |ui| {
-            ui.add(egui::Slider::new(&mut state.warp_instability, 0.0..=100.0));
+            ui.add(
+                egui::Slider::new(&mut state.warp_instability, 0.0..=100.0)
+                    .clamping(egui::SliderClamping::Edits),
+            );
         },
     );
     labeled(
@@ -510,10 +531,10 @@ fn stability_editor(ui: &mut Ui, _salt: &str, state: &mut StabilityState) {
         "Famine / resource stress",
         "Strain on food and supplies (schema: famine_or_resource_stress). Higher is worse.",
         |ui| {
-            ui.add(egui::Slider::new(
-                &mut state.famine_or_resource_stress,
-                0.0..=100.0,
-            ));
+            ui.add(
+                egui::Slider::new(&mut state.famine_or_resource_stress, 0.0..=100.0)
+                    .clamping(egui::SliderClamping::Edits),
+            );
         },
     );
 }

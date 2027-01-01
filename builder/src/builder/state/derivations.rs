@@ -60,14 +60,23 @@ impl BuilderState {
     }
 
     /// Mark the session dirty and flag the catalog file that backs it (§E13):
-    /// the configured input path, or `default` when the project has not pinned
-    /// one. Replaces the `if let Some(rel) = … { … } else { … default … }`
+    /// the configured input path. A project that has none gets `default`, because
+    /// a save writes only the catalogs that `[inputs]` names. Replaces the
     /// boilerplate the catalog panels' post-edit hooks hand-rolled (now
     /// `on_catalog_edited` in prose / history, `after_catalog_commit` elsewhere).
-    pub(crate) fn mark_catalog_dirty(&mut self, configured: Option<String>, default: &str) {
+    pub(crate) fn mark_catalog_dirty(
+        &mut self,
+        input: fn(&mut sectorforge::config::InputConfig) -> &mut Option<String>,
+        default: &str,
+    ) {
+        let path = input(&mut self.config.inputs).get_or_insert_with(|| default.into());
+        let path = path.clone();
+        self.mark_file_dirty(&path);
+    }
+
+    pub(crate) fn mark_file_dirty(&mut self, path: &str) {
         self.dirty = true;
-        self.dirty_files
-            .insert(configured.unwrap_or_else(|| default.to_string()));
+        self.dirty_files.insert(path.to_string());
     }
 
     // ── §39 live derivations (LD1..LD4) ─────────────────────────────────────

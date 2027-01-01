@@ -1195,10 +1195,7 @@ pub(crate) fn delete_disposition_rule(state: &mut BuilderState, idx: usize) {
 /// `note_catalog_edit` so the discrete-delete path does not re-open a session
 /// after its own commit.
 fn after_catalog_commit(state: &mut BuilderState) {
-    state.mark_catalog_dirty(
-        state.config.inputs.relations.clone(),
-        DEFAULT_RELATIONS_PATH,
-    );
+    state.mark_catalog_dirty(|i| &mut i.relations, DEFAULT_RELATIONS_PATH);
     state.mark_validation_dirty();
     if state.relations_panel.auto_recompute {
         state.recompute_relations();

@@ -173,7 +173,7 @@ fn show_search_settings(ui: &mut egui::Ui, state: &mut BuilderState, project_see
             |ui| {
                 ui.add(
                     egui::DragValue::new(&mut wishes.search.budget)
-                        .range(1..=100_000)
+                        .range(1..=100_000).clamp_existing_to_range(false)
                         .speed(1.0),
                 );
             },
@@ -186,6 +186,7 @@ fn show_search_settings(ui: &mut egui::Ui, state: &mut BuilderState, project_see
                 ui.add(
                     egui::DragValue::new(&mut wishes.search.report_top)
                         .range(1..=50)
+                        .clamp_existing_to_range(false)
                         .speed(1.0),
                 );
             },
@@ -672,7 +673,7 @@ fn constraint_editor(ui: &mut egui::Ui, idx: usize, c: &mut Constraint, factions
                         *n_way = if on { Some(2) } else { None };
                     }
                     if let Some(k) = n_way.as_mut() {
-                        ui.add(egui::DragValue::new(k).range(2..=20));
+                        ui.add(egui::DragValue::new(k).range(2..=20).clamp_existing_to_range(false));
                     }
                 },
             );
@@ -859,13 +860,18 @@ fn row_faction(ui: &mut egui::Ui, idx: usize, faction_id: &mut String, factions:
 
 fn row_u32(ui: &mut egui::Ui, label: &str, help: &str, v: &mut u32) {
     labeled(ui, label, help, |ui| {
-        ui.add(egui::DragValue::new(v).range(0..=100_000).speed(1.0));
+        ui.add(
+            egui::DragValue::new(v)
+                .range(0..=100_000)
+                .clamp_existing_to_range(false)
+                .speed(1.0),
+        );
     });
 }
 
 fn row_frac(ui: &mut egui::Ui, label: &str, help: &str, v: &mut f32) {
     labeled(ui, label, help, |ui| {
-        ui.add(egui::Slider::new(v, 0.0..=1.0).clamping(egui::SliderClamping::Always));
+        ui.add(egui::Slider::new(v, 0.0..=1.0).clamping(egui::SliderClamping::Edits));
     });
 }
 

@@ -279,7 +279,7 @@ fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
             "Whole-number zoom over the base sector map size, 1 to 8 (schema: sector_scale). Higher = larger, sharper image.",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut bm.sector_scale).range(1..=8))
+                    .add(egui::DragValue::new(&mut bm.sector_scale).range(1..=8).clamp_existing_to_range(false))
                     .changed();
             },
         );
@@ -289,7 +289,11 @@ fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
                 "Whole-number zoom for the per-system maps, 1 to 8 (schema: system_scale).",
                 |ui| {
                     changed |= ui
-                        .add(egui::DragValue::new(&mut bm.system_scale).range(1..=8))
+                        .add(
+                            egui::DragValue::new(&mut bm.system_scale)
+                                .range(1..=8)
+                                .clamp_existing_to_range(false),
+                        )
                         .changed();
                 },
             );
@@ -394,7 +398,7 @@ fn show_html_settings(ui: &mut Ui, state: &mut BuilderState) {
             "Hide anything the chosen player faction knows below this confidence, 0 to 100 (schema: player_min_confidence).",
             |ui| {
                 changed |= ui
-                    .add(egui::Slider::new(&mut html.player_min_confidence, 0..=100))
+                    .add(egui::Slider::new(&mut html.player_min_confidence, 0..=100).clamping(egui::SliderClamping::Edits))
                     .changed();
             },
         );

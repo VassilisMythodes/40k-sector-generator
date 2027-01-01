@@ -282,7 +282,10 @@ fn show_view_editor(
         "How sure this faction is of the current picture, 0–100 (schema: confidence).",
         |ui| {
             dirty |= ui
-                .add(egui::Slider::new(&mut view.confidence, 0..=100))
+                .add(
+                    egui::Slider::new(&mut view.confidence, 0..=100)
+                        .clamping(egui::SliderClamping::Edits),
+                )
                 .changed();
         },
     );
@@ -335,7 +338,10 @@ fn show_view_editor(
             ui.label("confidence")
                 .on_hover_text("Certainty for this one faction, 0–100 (schema: confidence).");
             dirty |= ui
-                .add(egui::Slider::new(&mut sus.confidence, 0..=100))
+                .add(
+                    egui::Slider::new(&mut sus.confidence, 0..=100)
+                        .clamping(egui::SliderClamping::Edits),
+                )
                 .changed();
             if ui
                 .small_button("🗑")
