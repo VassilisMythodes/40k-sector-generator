@@ -203,6 +203,9 @@ impl App {
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
         let mut world =
             sectorforge::sector_model::empty_world(sys.index, next, format!("Planet {next}"));
+        // Two worlds on one orbit would cover each other in the picture.
+        let outermost = sys.worlds.iter().map(|w| w.orbit).max().unwrap_or(0);
+        world.orbit = outermost.saturating_add(1);
         let old = world.world.clone();
         if let Some(star) = &sys.star {
             world.world.star_colour = star
@@ -407,6 +410,7 @@ mod tests {
             .find(|w| w.index == 6)
             .unwrap();
         assert_eq!(&*world.name, "Planet 6");
+        assert_eq!(world.orbit, 2, "the old one is on the first");
     }
 
     /// A new planet inherits the system star's colour when its `colour_code` parses

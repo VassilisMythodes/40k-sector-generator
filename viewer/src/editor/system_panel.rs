@@ -130,6 +130,9 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     if add_world {
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
         let mut w = empty_world(sys_index, next, format!("World {next}"));
+        // Two worlds on one orbit would cover each other in the picture.
+        let outermost = sys.worlds.iter().map(|w| w.orbit).max().unwrap_or(0);
+        w.orbit = outermost.saturating_add(1);
         let old = w.world.clone();
         if let Some(star) = &sys.star {
             w.world.star_colour = star
@@ -222,14 +225,17 @@ mod tests {
             spectral_type: None,
             source_row_index: None,
         });
+        sector.add_world_to_system(&system, "Old").unwrap();
         let mut state = EditorState::default();
         state.set_sector(sector, None);
         state.selection = Selection::System(system);
-        // The name, two coordinates and two fields of the star come before "+ ADD WORLD".
-        press(6, |ctx| {
+        // The name, two coordinates, two fields of the star and two of the old world come before
+        // "+ ADD WORLD".
+        press(8, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| show_system_inspector(ui, &mut state));
         });
-        let world = &state.sector.as_ref().unwrap().systems[0].worlds[0];
+        let world = &state.sector.as_ref().unwrap().systems[0].worlds[1];
+        assert_eq!(world.orbit, 2);
         let tags = world.tags.iter().filter(|t| t.starts_with("star:"));
         assert_eq!(tags.map(|t| &**t).collect::<Vec<_>>(), ["star:red_dwarf"]);
     }
