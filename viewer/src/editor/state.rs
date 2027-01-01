@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use sectorforge::ids::{FactionId, SystemId};
-use sectorforge::sector_model::{GeneratedSector, HexCoord, SystemKind};
+use sectorforge::ids::{FactionId, SystemId, WorldId};
+use sectorforge::sector_model::{GeneratedRoute, GeneratedSector, HexCoord, SystemKind};
 use sectorforge_gui_core::dialogs;
 
 use crate::sector_view::SectorMapCache;
@@ -157,6 +157,11 @@ impl Default for EditorState {
     }
 }
 
+/// Asks before something goes for good, because the Viewer has no undo.
+pub(crate) fn may_delete(confirm: fn(&str) -> bool, what: &str) -> bool {
+    confirm(&format!("Delete {what}? This cannot be undone."))
+}
+
 impl EditorState {
     pub(crate) fn set_sector(&mut self, sector: GeneratedSector, source_path: Option<String>) {
         self.sector = Some(sector);
@@ -176,6 +181,54 @@ impl EditorState {
         self.revision = self.revision.wrapping_add(1);
         // Sector mutated — drop the stale editor map render cache (AREA_F F4).
         self.map_cache = None;
+    }
+
+    /// Deletes a system, unless the user wants to keep it.
+    pub(crate) fn delete_system(&mut self, id: &SystemId) -> bool {
+        let Some(sector) = self.sector.as_mut() else {
+            return false;
+        };
+        let Some(sys) = sector.get_system(id) else {
+            return false;
+        };
+        let touches = |r: &&GeneratedRoute| r.from_system_id == *id || r.to_system_id == *id;
+        let what = format!(
+            "the system {} with its worlds ({}) and routes ({})",
+            sys.name,
+            sys.worlds.len(),
+            sector.routes.iter().filter(touches).count()
+        );
+        if !may_delete(self.confirm, &what) || sector.remove_system(id).is_err() {
+            return false;
+        }
+        if let Selection::System(s) | Selection::World { system_id: s, .. } = &self.selection {
+            if s == id {
+                self.selection = Selection::None;
+            }
+        }
+        self.route_pick = None; // it counts the routes
+        self.pending_route_start = None;
+        self.mark_dirty();
+        true
+    }
+
+    /// Deletes a world, unless the user wants to keep it.
+    pub(crate) fn delete_world(&mut self, id: &WorldId) -> bool {
+        let Some(sector) = self.sector.as_mut() else {
+            return false;
+        };
+        let Some(world) = sector.get_world(id) else {
+            return false;
+        };
+        let what = format!("the world {}", world.name);
+        if !may_delete(self.confirm, &what) || sector.remove_world(id).is_err() {
+            return false;
+        }
+        if let Selection::World { system_id, .. } = &self.selection {
+            self.selection = Selection::System(system_id.clone());
+        }
+        self.mark_dirty();
+        true
     }
 }
 

@@ -8,7 +8,7 @@ use egui::{RichText, Ui};
 
 use sectorforge::sector_model::empty_faction;
 
-use super::state::{EditorState, FactionSort};
+use super::state::{may_delete, EditorState, FactionSort};
 use super::ui_helpers::{
     combo_kv_id, combo_str_id, dim, field_height, label, rows_in_view, section, text_field,
     text_field_id,
@@ -258,10 +258,13 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
     }
 
     if let Some(i) = remove {
-        let id = sector.factions[i].id.clone();
-        let _ = sector.remove_faction(i); // `i` is a live index
-        state.faction_pinned.remove(&id);
-        dirty = true;
+        let (id, name) = (sector.factions[i].id.clone(), &sector.factions[i].name);
+        let what = format!("the faction {name} with its presence, claims and relations");
+        if may_delete(state.confirm, &what) {
+            let _ = sector.remove_faction(i); // `i` is a live index
+            state.faction_pinned.remove(&id);
+            dirty = true;
+        }
     }
     if let Some(id) = toggle_pin {
         if state.faction_pinned.contains(&id) {

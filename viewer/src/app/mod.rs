@@ -273,6 +273,8 @@ impl App {
         }
         self.synced_revision = self.editor.revision;
         if let Some(sec) = &self.editor.sector {
+            self.sector_selected
+                .take_if(|id| sec.get_system(id).is_none());
             self.sector = Some(Arc::new(sec.clone()));
             let (subs, sub_err) = Self::build_display_subsectors(sec);
             self.subsectors = subs;

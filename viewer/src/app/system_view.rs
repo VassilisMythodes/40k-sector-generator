@@ -217,29 +217,15 @@ impl App {
         system_id: &sectorforge::ids::SystemId,
         world_index: usize,
     ) {
-        let Some(sector) = self.editor.sector.as_mut() else {
-            self.export_status = "no sector loaded".into();
-            return;
-        };
-        let Some(sys) = sector.systems.iter_mut().find(|s| &s.id == system_id) else {
-            self.export_status = "system not found".into();
-            return;
-        };
-        let removed_world_id = sys
-            .worlds
-            .iter()
-            .find(|w| w.index == world_index)
-            .map(|w| w.id.clone());
-        let before = sys.worlds.len();
-        sys.worlds.retain(|w| w.index != world_index);
-        if sys.worlds.len() == before {
+        let sector = self.editor.sector.as_ref();
+        let sys = sector.and_then(|s| s.get_system(system_id));
+        let world = sys.and_then(|s| s.worlds.iter().find(|w| w.index == world_index));
+        let Some(id) = world.map(|w| w.id.clone()) else {
             self.export_status = "selected planet not found".into();
             return;
-        }
-        if let Some(world_id) = removed_world_id {
-            for faction in &mut sector.factions {
-                faction.world_presence.retain(|x| x != &world_id);
-            }
+        };
+        if !self.editor.delete_world(&id) {
+            return;
         }
         self.view = View::System {
             system_id: system_id.clone(),

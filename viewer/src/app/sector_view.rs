@@ -456,16 +456,7 @@ impl App {
             self.export_status = "select a system first".into();
             return;
         };
-        let Some(sector) = self.editor.sector.as_mut() else {
-            self.export_status = "no sector loaded".into();
-            return;
-        };
-        // F11: the cascade (drop routes touching the system + scrub it and its
-        // worlds from every faction's system_presence/world_presence + refresh
-        // manifest counts) lives once in `GeneratedSector::remove_system`.
-        if sector.remove_system(&id).is_err() {
-            self.export_status = "selected system not found".into();
-            self.sector_selected = None;
+        if !self.editor.delete_system(&id) {
             return;
         }
         self.sector_selected = None;
@@ -694,6 +685,20 @@ mod tests {
         // selection cleared, dirty set
         assert!(app.sector_selected.is_none());
         assert!(app.editor.dirty);
+    }
+
+    #[test]
+    fn a_no_keeps_the_system_and_the_planet() {
+        let mut app = app_with_two_systems();
+        app.sector_selected = Some(system_id(1));
+        app.editor.confirm = |_| false;
+
+        app.remove_selected_system();
+        app.remove_planet_from_system(&system_id(1), 1);
+
+        let sector = app.editor.sector.as_ref().unwrap();
+        assert_eq!((sector.systems.len(), sector.all_worlds().count()), (2, 1));
+        assert!(!app.editor.dirty);
     }
 
     /// With no system selected, `remove_selected_system` is a no-op: it sets a
