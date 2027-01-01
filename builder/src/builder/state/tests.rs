@@ -1919,7 +1919,12 @@ fn every_step_leads_back_to_exactly_the_same_document() {
     for cmd in crate::builder::command::tests::every_variant(&s) {
         let name = format!("{cmd:?}");
         let name = name.split([' ', '(']).next().unwrap().to_string();
+        s.drag_step = Some(usize::MAX); // a mouse button goes down
+        if cmd.replaces(&cmd) {
+            s.run(cmd.clone()).unwrap();
+        }
         s.run(cmd).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(s.command_log.len(), steps.len(), "{name}");
         let text = document(&s);
         assert!(text != steps.last().unwrap().1, "{name} changes nothing");
         steps.push((name, text));
@@ -1932,6 +1937,20 @@ fn every_step_leads_back_to_exactly_the_same_document() {
         s.redo().unwrap();
         assert_same(&s, text, &format!("forward to {name}"));
     }
+}
+
+#[test]
+fn a_drag_on_a_world_is_one_step() {
+    let mut s = crate::builder::smoke_test::generated();
+    let world = s.sector.systems[0].worlds[0].id.clone();
+    let before = document(&s);
+    s.drag_step = Some(usize::MAX);
+    // Its system takes over the first change, but not the second.
+    s.edit_world(world.clone(), |w| w.conflict.intensity = 99)
+        .unwrap();
+    s.edit_world(world, |w| w.orbit += 1).unwrap();
+    s.undo().unwrap();
+    assert_same(&s, &before, "undo of the drag");
 }
 
 #[test]

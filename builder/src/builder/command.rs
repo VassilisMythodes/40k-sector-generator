@@ -489,19 +489,21 @@ fn update_presence(
 }
 
 /// Puts `new` in the place of `old`, or at `index` when the chronicle has no such event.
+/// Returns what was there.
 fn replace_event(
     sector: &mut GeneratedSector,
     index: usize,
     old: &Option<Box<HistoryEvent>>,
     new: &Option<Box<HistoryEvent>>,
-) {
+) -> Option<Box<HistoryEvent>> {
     let events = &mut sector.chronicle.events;
     let found = old
         .as_ref()
         .and_then(|old| events.iter().position(|e| e.id == old.id));
     let start = found.unwrap_or(index.min(events.len()));
     let end = start + usize::from(found.is_some());
-    events.splice(start..end, new.as_deref().cloned());
+    let mut gone = events.splice(start..end, new.as_deref().cloned());
+    gone.next().map(Box::new)
 }
 
 /// Puts `new` in the place of the system `id`, and returns that one.
@@ -660,6 +662,33 @@ impl BuilderCommand {
             Self::EditChronicle { .. } | Self::EditEvent { .. } => &[],
             Self::Several(_) => &[D::SystemsWorlds, D::Routes],
         }
+    }
+
+    /// What this command gives a new value as a whole.
+    fn sets(&self) -> Option<&str> {
+        match self {
+            Self::EditWorld { world, .. }
+            | Self::SetSurfaceRegions { world, .. }
+            | Self::SetWorldStability { world, .. } => Some(world.as_str()),
+            Self::EditSystem { system, .. }
+            | Self::SetArchetype { system, .. }
+            | Self::SetOrbitalAssets { system, .. }
+            | Self::SetBlockadeReport { system, .. }
+            | Self::SetSystemConflict { system, .. } => Some(system.as_str()),
+            Self::EditRegion { region, .. } => Some(region),
+            Self::EditEvent {
+                after: Some(event), ..
+            } => Some(&event.id),
+            Self::ReplaceRoutes { .. } | Self::EditChronicle { .. } => Some(""),
+            _ => None,
+        }
+    }
+
+    /// Whether nothing of `old` is left after this command. A slider sends one for each
+    /// picture of a drag.
+    pub(crate) fn replaces(&self, old: &Self) -> bool {
+        let same_kind = std::mem::discriminant(self) == std::mem::discriminant(old);
+        same_kind && self.sets().is_some() && self.sets() == old.sets()
     }
 
     pub fn apply(&mut self, sector: &mut GeneratedSector) -> Result<(), MutationError> {
@@ -1030,7 +1059,7 @@ impl BuilderCommand {
                 before,
                 after,
             } => {
-                replace_event(sector, *index, before, after);
+                *before = replace_event(sector, *index, before, after);
                 Ok(())
             }
             Self::BulkEditWorlds { before, after } => {

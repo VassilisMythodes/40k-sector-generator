@@ -260,6 +260,8 @@ fn cluster_of(tab: BuilderTab) -> Option<&'static str> {
 
 /// Dispatch the active tab to its panel module (§N2).
 pub fn show_active_panel(ui: &mut egui::Ui, state: &mut BuilderState) {
+    let held = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+    state.drag_step = held.then(|| state.drag_step.unwrap_or(usize::MAX));
     match state.active_tab {
         BuilderTab::Project => project::show(ui, state),
         BuilderTab::Map => map::show(ui, state),

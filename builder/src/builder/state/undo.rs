@@ -70,8 +70,19 @@ impl BuilderState {
     /// the report exposes the violation so the user can choose to undo. This
     /// matches the spec's "soft" invariant policy outside of export.
     pub fn run(&mut self, mut cmd: BuilderCommand) -> Result<(), BuilderError> {
-        if matches!(&cmd, BuilderCommand::Several(commands) if commands.is_empty()) {
-            return Ok(());
+        if let BuilderCommand::Several(commands) = &mut cmd {
+            match commands.len() {
+                0 => return Ok(()),
+                1 => cmd = commands.remove(0),
+                _ => {}
+            }
+        }
+        // All that one drag does to the same thing is one step.
+        if self.drag_step == Some(self.command_cursor) {
+            if let Some(last) = self.command_log.pop_if(|last| cmd.replaces(last)) {
+                last.revert(self.sector_mut())?;
+                self.command_cursor -= 1;
+            }
         }
         cmd.apply(self.sector_mut())?;
         // Audit finding #8: `EditCatalog::apply` is a no-op on the sector; the
@@ -98,6 +109,7 @@ impl BuilderState {
         self.command_log.push(cmd);
         self.command_cursor = self.command_log.len();
         self.enforce_command_log_capacity();
+        self.drag_step = self.drag_step.map(|_| self.command_cursor);
         self.dirty = true;
         self.mark_validation_dirty();
         self.trigger_auto_save();

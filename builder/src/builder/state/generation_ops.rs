@@ -162,7 +162,10 @@ impl BuilderState {
         if leading != leading_factions(old) && !self.primary_factions_locked.contains(&old.id) {
             draft.primary_factions = leading;
         }
-        if draft.conflict != old.conflict || draft.primary_factions != old.primary_factions {
+        let follows =
+            draft.conflict != old.conflict || draft.primary_factions != old.primary_factions;
+        // One kind of command for a whole drag, so that it stays one undo step.
+        if follows || self.drag_step.is_some() {
             return self.run(BuilderCommand::EditSystem {
                 system: draft.id.clone(),
                 before: None,
