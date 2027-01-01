@@ -35,7 +35,8 @@ Viewer, and download or delete it.
   never saved asks for a name first.
 - An export leaves as a download: one file as it is, a folder as a `.zip`.
 - All open pages share the files. If one page changes a project that is open in another, the
-  Builder reloads it or asks which version to keep, as it does on the desktop.
+  Builder reloads it or asks which version to keep, as it does on the desktop. The Viewer shows a
+  note, and asks before a save replaces the version of the other page.
 
 ### What is different from the desktop
 
@@ -43,8 +44,9 @@ Viewer, and download or delete it.
   place of 3, and an 80 x 80 sector 51 in place of 39. The seed search uses one processor core on a
   page and took about eight times as long.
 - **Memory.** A page can use 4 GB at most. A map picture above about 130 megapixels is refused: a
-  48 x 48 sector works at scale 5, a 64 x 64 sector at scale 4. SVG has no such limit. If other work
-  runs out of memory, the page says so, and the saved files stay.
+  48 x 48 sector works at scale 5, a 64 x 64 sector at scale 4. SVG has no such limit. Neither a
+  `.toml` file above 8 MB nor any file of about 2 GB can be opened. If other work runs out of memory,
+  the page says so, and the saved files stay.
 - **Folders.** The Builder and the Viewer never ask for a folder. Projects go to `/Projects`, and
   exports leave as a download.
 - **Paths.** A project whose `world_data_dir` or output `directory` points outside its own folder
@@ -183,7 +185,7 @@ and choose **Disable workflow**. Otherwise the next push publishes it again.
   show a different sector. Kept and downloaded projects do not change.
 - **Presets and examples.** A visitor who changed an example keeps their version when you publish a new
   one. **Files** can undo their changes.
-- **Traffic.** GitHub Pages allows about 100 GB a month.
+- **Traffic.** GitHub Pages has a soft limit of 100 GB a month.
 
 ## 8. Another option: only ready-made maps
 
