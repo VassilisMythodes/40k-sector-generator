@@ -224,20 +224,17 @@ fn header(ui: &mut Ui, bundle: &SegmentumBundle) {
         .color(palette::chrome_text_dim()),
     );
     ui.add_space(8.0);
-    egui::Grid::new("segmentum_stats")
-        .num_columns(4)
-        .spacing([18.0, 4.0])
-        .show(ui, |ui| {
-            stat(ui, "systems", bundle.segmentum.manifest.system_count);
-            stat(ui, "worlds", bundle.segmentum.manifest.world_count);
-            stat(ui, "routes", bundle.segmentum.manifest.route_count);
-            stat(
-                ui,
-                "stitches",
-                bundle.segmentum.manifest.inter_sector_link_count,
-            );
-            ui.end_row();
-        });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(18.0, 4.0);
+        stat(ui, "systems", bundle.segmentum.manifest.system_count);
+        stat(ui, "worlds", bundle.segmentum.manifest.world_count);
+        stat(ui, "routes", bundle.segmentum.manifest.route_count);
+        stat(
+            ui,
+            "stitches",
+            bundle.segmentum.manifest.inter_sector_link_count,
+        );
+    });
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         chip(
@@ -492,39 +489,43 @@ fn super_grid(
                             ))
                             .inner_margin(8.0);
                         frame.show(ui, |ui| {
-                            ui.set_min_size(egui::vec2(220.0, 128.0));
-                            ui.label(
-                                RichText::new(child.id.to_uppercase())
-                                    .color(palette::chrome_text())
-                                    .strong(),
-                            );
-                            ui.label(RichText::new(&child.title).color(palette::chrome_text_dim()));
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "slot ({}, {})  {}x{}",
-                                    child.column, child.row, child.width, child.height
-                                ))
-                                .color(palette::chrome_text_dim()),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} sys  {} worlds  {} routes",
-                                    child.system_count, child.world_count, child.route_count
-                                ))
-                                .color(palette::chrome_text_dim()),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} stitch links",
-                                    bundle.link_count_for_child(&child.id)
-                                ))
-                                .color(palette::chrome_text_dim()),
-                            );
-                            ui.add_space(4.0);
-                            if ui.button(RichText::new("OPEN MAP")).clicked() {
-                                action = Some(SegmentumAction::OpenChild(child.id.clone()));
-                            }
+                            ui.vertical(|ui| {
+                                ui.set_min_size(egui::vec2(220.0, 128.0));
+                                ui.label(
+                                    RichText::new(child.id.to_uppercase())
+                                        .color(palette::chrome_text())
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new(&child.title).color(palette::chrome_text_dim()),
+                                );
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "slot ({}, {})  {}x{}",
+                                        child.column, child.row, child.width, child.height
+                                    ))
+                                    .color(palette::chrome_text_dim()),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} sys  {} worlds  {} routes",
+                                        child.system_count, child.world_count, child.route_count
+                                    ))
+                                    .color(palette::chrome_text_dim()),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} stitch links",
+                                        bundle.link_count_for_child(&child.id)
+                                    ))
+                                    .color(palette::chrome_text_dim()),
+                                );
+                                ui.add_space(4.0);
+                                if ui.button(RichText::new("OPEN MAP")).clicked() {
+                                    action = Some(SegmentumAction::OpenChild(child.id.clone()));
+                                }
+                            });
                         });
                     } else {
                         egui::Frame::none()
@@ -809,4 +810,51 @@ fn chip(ui: &mut Ui, text: &str, fill: Color32) {
         .show(ui, |ui| {
             ui.label(RichText::new(text).color(palette::chrome_text_dim()));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::{draw, find};
+    use serde_json::json;
+
+    #[test]
+    fn labels_are_whole_and_cards_are_narrow() {
+        let child = |id: &str, column: u32| {
+            json!({
+                "id": id, "project": id, "column": column, "row": 0, "title": id, "sector_id": id,
+                "seed": "s", "sector_digest": "", "width": 8, "height": 8,
+                "system_count": 0, "world_count": 0, "route_count": 0,
+            })
+        };
+        let segmentum = json!({
+            "id": "seg", "title": "Seg", "stitch_seed": "s", "columns": 2, "rows": 1,
+            "faction_mode": "shared", "generator_name": "", "generator_version": "",
+            "children": [child("a", 0), child("b", 1)], "inter_sector_links": [],
+            "manifest": {
+                "segmentum_id": "seg", "generator_name": "", "generator_version": "",
+                "stitch_seed": "s", "stitch_seed_hash": "", "settings_digest": "",
+                "faction_mode": "shared", "child_digests": {}, "system_count": 1,
+                "world_count": 1, "route_count": 1, "inter_sector_link_count": 0,
+            },
+        });
+        let bundle = SegmentumBundle {
+            source_path: "".into(),
+            root_dir: "".into(),
+            segmentum: serde_json::from_value(segmentum).unwrap(),
+            children: Vec::new(),
+            by_id: BTreeMap::new(),
+        };
+        let (texts, _) = draw([1100.0, 650.0], |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                show_overview(ui, &bundle, None, &mut None, Default::default());
+            });
+        });
+        for label in ["SYSTEMS", "WORLDS", "ROUTES", "STITCHES"] {
+            assert_eq!(find(&texts, label).galley.rows.len(), 1, "{label}");
+        }
+        // The lines of a card stand below each other.
+        let x = |label| find(&texts, label).pos.x;
+        assert!(x("OPEN MAP") - x("0 sys  0 worlds  0 routes") < 20.0);
+    }
 }

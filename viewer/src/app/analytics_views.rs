@@ -1,6 +1,7 @@
 use egui::{RichText, ScrollArea, TopBottomPanel};
 
 use super::{dashboard, palette, App, View};
+use crate::editor::ui_helpers::{field_height, follow_focus, rows_in_view};
 use crate::system_view::SystemSelection;
 
 impl App {
@@ -24,7 +25,7 @@ impl App {
                         self.dashboard.invalidate();
                     }
                     ui.label(
-                        RichText::new("§8 NEW.md — analytics dashboard")
+                        RichText::new("figures about the current sector")
                             .color(palette::chrome_text_dim()),
                     );
                 });
@@ -60,7 +61,7 @@ impl App {
                             .strong(),
                     );
                     ui.label(
-                        RichText::new("§1 NEW2.md — typed timeline records")
+                        RichText::new("events of this sector by date")
                             .color(palette::chrome_text_dim()),
                     );
                     ui.separator();
@@ -72,37 +73,43 @@ impl App {
             });
 
         super::page(ctx, |ui| {
-            ScrollArea::vertical().show(ui, |ui| {
-                if sector.chronicle.events.is_empty() {
+            let events = &sector.chronicle.events;
+            let area = |name: &str| ScrollArea::vertical().id_salt(name).auto_shrink([false; 2]);
+            ui.columns(2, |columns| {
+                columns[0].vertical(|ui| {
                     ui.label(
-                        RichText::new("no chronicle events embedded in this sector")
-                            .color(palette::chrome_text_dim()),
+                        RichText::new("TIMELINE")
+                            .color(palette::chrome_text())
+                            .strong(),
                     );
-                    return;
-                }
-
-                ui.columns(2, |columns| {
-                    columns[0].vertical(|ui| {
+                    ui.add_space(6.0);
+                    if events.is_empty() {
                         ui.label(
-                            RichText::new("TIMELINE")
-                                .color(palette::chrome_text())
-                                .strong(),
+                            RichText::new("no chronicle events embedded in this sector")
+                                .color(palette::chrome_text_dim()),
                         );
-                        ui.add_space(6.0);
+                    }
+                    area("timeline").show(ui, |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                         let selected = self.history_selected_event.clone();
-                        for e in &sector.chronicle.events {
+                        rows_in_view(ui, "events", field_height(ui), events.len(), |ui, i| {
+                            let e = &events[i];
                             let is_selected = selected.as_deref() == Some(e.id.as_str());
                             let label = format!("{}  {}  {}", e.date, e.kind, e.summary);
                             if ui
-                                .selectable_label(is_selected, RichText::new(short(&label, 96)))
+                                .selectable_label(is_selected, RichText::new(label))
+                                .on_hover_text(&e.summary)
                                 .clicked()
                             {
                                 self.history_selected_event = Some(e.id.as_str().into());
                             }
-                        }
+                        });
+                        follow_focus(ui);
                     });
+                });
 
-                    columns[1].vertical(|ui| {
+                columns[1].vertical(|ui| {
+                    area("detail").show(ui, |ui| {
                         let active = self
                             .history_selected_event
                             .as_ref()
@@ -175,36 +182,36 @@ impl App {
                                 }
                             }
                         }
-                    });
-                });
 
-                ui.add_space(18.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("SNAPSHOTS / VERSIONING")
-                        .color(palette::chrome_text())
-                        .strong(),
-                );
-                if ui.button(RichText::new("+ CREATE SNAPSHOT")).clicked() {
-                    let name = format!("Snapshot {}", self.history_snapshots.len() + 1);
-                    self.history_snapshots.push((name, sector.as_ref().clone()));
-                }
-                ui.add_space(8.0);
-                let mut revert_idx: Option<usize> = None;
-                // VAPP-5: snapshot names are user-editable (was a read-only auto-generated label).
-                // Nothing keys off the name — revert uses the index — so in-place rename is safe.
-                for (i, (name, _)) in self.history_snapshots.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.text_edit_singleline(name);
-                        if ui.button("REVERT").clicked() {
-                            revert_idx = Some(i);
+                        ui.add_space(18.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("SNAPSHOTS / VERSIONING")
+                                .color(palette::chrome_text())
+                                .strong(),
+                        );
+                        if ui.button(RichText::new("+ CREATE SNAPSHOT")).clicked() {
+                            let name = format!("Snapshot {}", self.history_snapshots.len() + 1);
+                            self.history_snapshots.push((name, sector.as_ref().clone()));
+                        }
+                        ui.add_space(8.0);
+                        let mut revert_idx: Option<usize> = None;
+                        // VAPP-5: snapshot names are user-editable (was a read-only auto-generated label).
+                        // Nothing keys off the name — revert uses the index — so in-place rename is safe.
+                        for (i, (name, _)) in self.history_snapshots.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.text_edit_singleline(name);
+                                if ui.button("REVERT").clicked() {
+                                    revert_idx = Some(i);
+                                }
+                            });
+                        }
+                        if let Some(i) = revert_idx {
+                            self.revert_to_snapshot(i);
                         }
                     });
-                }
-                if let Some(i) = revert_idx {
-                    self.revert_to_snapshot(i);
-                }
+                });
             });
         });
     }
@@ -239,12 +246,30 @@ fn first_system_from_event(
     systems.into_iter().min()
 }
 
-fn short(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
-        out.push('.');
-        out
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::draw;
+    use sectorforge::history::HistoryEvent;
+
+    /// The largest sectors have tens of thousands of events.
+    #[test]
+    fn a_long_history_lays_out_only_what_is_in_view() {
+        let event = serde_json::json!({
+            "id": "e", "date": "M34.000", "anchor": { "scope": "sector" }, "kind": "foundation",
+            "summary": "A long story. ".repeat(50), "narrative": "", "factions": [], "weight": 1,
+        });
+        let event: HistoryEvent = serde_json::from_value(event).unwrap();
+        let mut sector = sectorforge::sector_model::empty_sector("t", "T", "s", 8, 8);
+        sector.chronicle.events = vec![event; 2000];
+        for (i, event) in sector.chronicle.events.iter_mut().enumerate() {
+            event.date = format!("M34.{i:04}");
+        }
+        let mut app = App::new(sector);
+        let (texts, widgets) = draw([1366.0, 650.0], |ctx| app.draw_history_layout(ctx));
+        assert!(widgets < 200, "{widgets}");
+        let in_view = |text: &str| texts.iter().any(|t| t.galley.text().starts_with(text));
+        assert!(in_view("M34.0000") && !in_view("M34.0100"));
+        assert!(in_view("+ CREATE SNAPSHOT"));
     }
 }

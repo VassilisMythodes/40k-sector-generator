@@ -24,9 +24,14 @@ impl App {
                     .inner_margin(14.0),
             )
             .show(ctx, |ui| {
-                ScrollArea::vertical().show(ui, |ui| {
-                    use editor::state::Selection as Sel;
-                    let sel = self.editor.selection.clone();
+                use editor::state::Selection as Sel;
+                let sel = match self.editor.tab {
+                    editor::state::Tab::Map => self.editor.selection.clone(),
+                    _ => Sel::None,
+                };
+                // Each tab, system and world keeps its own scroll position.
+                let place = format!("{:?} {sel:?}", self.editor.tab);
+                ScrollArea::vertical().id_salt(place).show(ui, |ui| {
                     match self.editor.tab {
                         editor::state::Tab::Map => match sel {
                             Sel::World { .. } => editor::show_world_inspector(ui, &mut self.editor),
@@ -42,6 +47,7 @@ impl App {
                         editor::state::Tab::Factions => editor::show_factions(ui, &mut self.editor),
                         editor::state::Tab::Settings => editor::show_settings(ui, &mut self.editor),
                     }
+                    editor::ui_helpers::follow_focus(ui);
                 });
             });
 
@@ -52,11 +58,16 @@ impl App {
                     .inner_margin(6.0),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
                     ui.add(
                         egui::Slider::new(&mut self.editor.hex_size, 20.0..=80.0).show_value(false),
                     );
+                    use editor::state::Tab;
+                    if matches!(self.editor.tab, Tab::Map | Tab::Routes) {
+                        ui.separator();
+                        editor::show_tools(ui, &mut self.editor);
+                    }
                 });
             });
 
@@ -173,5 +184,78 @@ impl App {
             .show(ctx, |ui| {
                 crate::data_editor::show(ui, &mut self.data_editor);
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::state::{Selection, Tab};
+    use crate::editor::{draw, find};
+    use crate::system_view::SystemSelection;
+    use sectorforge::sector_model::{empty_faction, empty_route, empty_sector, HexCoord};
+
+    /// An open sector with the system `sys-0001`.
+    fn app() -> App {
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        sector.add_system(HexCoord { q: 0, r: 0 }, "S").unwrap();
+        App::new(sector)
+    }
+
+    /// The largest sectors have 5600 routes, and a faction in 2300 systems and on 5400 worlds.
+    #[test]
+    fn long_lists_lay_out_only_what_is_in_view() {
+        let mut app = app();
+        let sector = app.editor.sector.as_mut().unwrap();
+        let id = sector.systems[0].id.clone();
+        sector.routes = vec![empty_route(id.clone(), id.clone()); 2000];
+        let mut faction = empty_faction(&"f".into());
+        faction.system_presence = vec![id; 2000];
+        faction.world_presence = vec!["w".into(); 2000];
+        sector.factions = vec![faction; 2];
+        for tab in [Tab::Routes, Tab::Factions] {
+            app.editor.tab = tab;
+            let (_, widgets) = draw([1366.0, 650.0], |ctx| app.draw_edit_layout(ctx));
+            assert!(widgets < 400, "{tab:?}: {widgets}");
+        }
+    }
+
+    #[test]
+    fn every_list_keeps_its_own_scroll_position() {
+        let mut app = app();
+        let id = app.sector.as_ref().unwrap().systems[0].id.clone();
+        let ctx = egui::Context::default();
+        let world = |world_index| Selection::World {
+            system_id: id.clone(),
+            world_index,
+        };
+        for (tab, selection) in [
+            (Tab::Routes, Selection::None),
+            (Tab::Factions, Selection::None),
+            (Tab::Settings, Selection::None),
+            (Tab::Map, Selection::System(id.clone())),
+            (Tab::Map, world(1)),
+            (Tab::Map, world(2)),
+        ] {
+            (app.editor.tab, app.editor.selection) = (tab, selection);
+            let _ = ctx.run(Default::default(), |ctx| app.draw_edit_layout(ctx));
+        }
+        let positions = || ctx.data(|d| d.count::<egui::scroll_area::State>());
+        assert_eq!(positions(), 6 + 1); // and the map
+
+        let _ = ctx.run(Default::default(), |ctx| app.draw_sector_layout(ctx));
+        let _ = ctx.run(Default::default(), |ctx| {
+            app.draw_system_layout(ctx, &id, SystemSelection::None);
+        });
+        assert_eq!(positions(), 7 + 2 + 1); // and the picture of the system
+    }
+
+    /// On the map they would cover the first hexes, and scroll out of view with it.
+    #[test]
+    fn the_tools_stand_below_the_map() {
+        let mut app = app();
+        let (texts, _) = draw([1100.0, 650.0], |ctx| app.draw_edit_layout(ctx));
+        let y = |label| find(&texts, label).pos.y;
+        assert!((y("DELETE") - y("HEX SIZE")).abs() < 10.0);
     }
 }

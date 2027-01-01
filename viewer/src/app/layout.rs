@@ -11,6 +11,9 @@ pub(crate) fn draw_top_bar(app: &mut App, ctx: &egui::Context) {
                 .inner_margin(6.0),
         )
         .show(ctx, |ui| {
+            // Narrow enough for one line each on a laptop.
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().button_padding.x = 8.0;
             ui.horizontal_wrapped(|ui| {
                 crate::theme::menu(ui, &mut app.theme);
                 ui.separator();
@@ -202,5 +205,20 @@ pub(crate) fn draw_main_view(app: &mut App, ctx: &egui::Context) {
         View::Trade => crate::app::trade_view::ui(app, ctx),
         View::History => app.draw_history_layout(ctx),
         View::Segmentum => app.draw_segmentum_layout(ctx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::{draw, find};
+
+    #[test]
+    fn the_top_bar_has_two_lines_on_a_laptop() {
+        let mut app = App::new(sectorforge::sector_model::empty_sector("t", "T", "s", 8, 8));
+        let (texts, _) = draw([1366.0, 650.0], |ctx| draw_top_bar(&mut app, ctx));
+        let y = |label| find(&texts, label).pos.y;
+        assert_eq!(y("SECTOR"), y("DATA-RAW"));
+        assert_eq!(y("NEW"), y("EXPORT BUNDLE"));
     }
 }

@@ -23,7 +23,7 @@ impl App {
                     .inner_margin(14.0),
             )
             .show(ctx, |ui| {
-                ScrollArea::vertical().show(ui, |ui| {
+                ScrollArea::vertical().id_salt("system").show(ui, |ui| {
                     let sys_opt = self.system_by_id(system_id.as_str()).cloned();
                     if let Some(sys) = sys_opt.as_ref() {
                         let sector = self.sector.as_ref().expect("sector loaded");
@@ -151,7 +151,7 @@ impl App {
                 ui.label(RichText::new("system not found").color(palette::danger()));
                 return;
             };
-            let (_resp, click) = SystemView {
+            let (resp, click) = SystemView {
                 system: &sys,
                 selected: selection,
                 side: self.system_side,
@@ -159,6 +159,17 @@ impl App {
                 layout: self.system_layout,
             }
             .show(ui);
+            // The star and the worlds stand at half height. A low window shows them only if it
+            // starts there.
+            let shown = Some((sys.id, self.system_side, self.system_layout));
+            let last = |d: &mut egui::util::IdTypeMap| {
+                std::mem::replace(d.get_temp_mut_or_default(ui.id()), shown.clone())
+            };
+            if ui.data_mut(last) != shown {
+                let middle = egui::Rect::from_pos(resp.rect.left_center());
+                let jump = egui::style::ScrollAnimation::none();
+                ui.scroll_to_rect_animation(middle, Some(egui::Align::Center), jump);
+            }
             if let Some(c) = click {
                 let new_sel = match c {
                     SystemClick::Star => SystemSelection::Star,
@@ -480,5 +491,16 @@ mod tests {
         assert!(app.editor.sector.as_ref().unwrap().systems[0]
             .worlds
             .is_empty());
+    }
+    /// They stand at half the height of the picture, which is higher than the window.
+    #[test]
+    fn a_low_window_shows_the_worlds() {
+        let mut app = app_with_two_systems();
+        app.editor.mark_dirty();
+        app.sync_derived_sector();
+        let (texts, _) = crate::editor::draw([1366.0, 440.0], |ctx| {
+            app.draw_system_layout(ctx, &system_id(1), SystemSelection::None);
+        });
+        crate::editor::find(&texts, "W1");
     }
 }
