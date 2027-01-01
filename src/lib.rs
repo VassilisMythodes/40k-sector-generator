@@ -319,7 +319,20 @@ pub fn generate_system_standalone(
     index: usize,
     coord: HexCoord,
 ) -> Result<GeneratedSystem, SectorError> {
-    if index == 0 {
+    Ok(generate_systems_standalone(&project, &[(index, coord)])?.remove(0))
+}
+
+/// [`generate_system_standalone`] for many systems, each with its index and its
+/// place. Every one comes out as it would alone.
+///
+/// # Errors
+///
+/// Same as [`generate_system_standalone`].
+pub fn generate_systems_standalone(
+    project: &ProjectInput,
+    slots: &[(usize, HexCoord)],
+) -> Result<Vec<GeneratedSystem>, SectorError> {
+    if slots.iter().any(|(index, _)| *index == 0) {
         return Err(SectorError::InvalidConfig(
             "system index must be >= 1".to_string(),
         ));
@@ -334,24 +347,23 @@ pub fn generate_system_standalone(
     if pool.candidates.is_empty() {
         return Err(SectorError::NoWorldCandidates);
     }
-    let mut used_names: BTreeSet<String> = BTreeSet::new();
-    let mut sys = generation::build_system(
-        &project.config,
-        &pool,
-        &project.catalogs.names,
-        index,
-        coord,
-        &mut used_names,
-    )?;
-    let mut single = [sys.clone()];
+    let build = |&(index, coord): &(usize, HexCoord)| {
+        generation::build_system(
+            &project.config,
+            &pool,
+            &project.catalogs.names,
+            index,
+            coord,
+            &mut BTreeSet::new(),
+        )
+    };
+    let mut systems = slots.iter().map(build).collect::<Result<Vec<_>, _>>()?;
     generation::assign_factions_for_systems(
-        &mut single,
+        &mut systems,
         &project.catalogs.factions,
         &project.config.generation.seed,
-        &sys.id,
     );
-    sys = single[0].clone();
-    Ok(sys)
+    Ok(systems)
 }
 
 /// Spec §12: deterministic Markdown overview for a generated sector.

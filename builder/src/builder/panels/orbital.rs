@@ -233,7 +233,7 @@ fn show_assets_editor(
                 "Strength",
                 "How powerful the asset is, 0–100 (schema: strength). Higher means harder to overcome.",
                 |ui| {
-                    ui.add(egui::Slider::new(&mut asset.strength, 0..=100).text("/ 100"));
+                    ui.add(egui::Slider::new(&mut asset.strength, 0..=100).clamping(egui::SliderClamping::Edits).text("/ 100"));
                 },
             );
 
@@ -336,7 +336,11 @@ fn show_report_editor(ui: &mut Ui, report: &mut BlockadeReport, factions: &[(Fac
         "Intensity",
         "How tight the blockade is, 0–100 (schema: intensity).",
         |ui| {
-            ui.add(egui::Slider::new(&mut report.intensity, 0..=100).text("/ 100"));
+            ui.add(
+                egui::Slider::new(&mut report.intensity, 0..=100)
+                    .clamping(egui::SliderClamping::Edits)
+                    .text("/ 100"),
+            );
         },
     );
 }

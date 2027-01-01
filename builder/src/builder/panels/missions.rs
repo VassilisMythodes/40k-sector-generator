@@ -976,7 +976,7 @@ fn ensure_missions_catalog(state: &mut BuilderState) {
 /// the coalescing session via `note_catalog_edit`, audit finding #8) and the
 /// out-of-session `delete_manual` (which commits via `edit_catalogs`).
 fn after_catalog_commit(state: &mut BuilderState) {
-    state.mark_catalog_dirty(state.config.inputs.missions.clone(), DEFAULT_MISSIONS_PATH);
+    state.mark_catalog_dirty(|i| &mut i.missions, DEFAULT_MISSIONS_PATH);
     state.mark_validation_dirty();
     if state.missions_panel.auto_recompute {
         state.recompute_missions();

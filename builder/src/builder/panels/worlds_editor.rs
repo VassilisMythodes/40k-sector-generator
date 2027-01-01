@@ -80,6 +80,7 @@ fn worlds_rel(state: &BuilderState) -> String {
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
+    state.begin_catalog_session();
     ui.heading("World data");
     ui.label(
         RichText::new(
@@ -160,11 +161,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     );
 
     if any_change {
-        state.dirty = true;
-        state.dirty_files.insert(rel.clone());
+        state.note_catalog_edit();
+        state.mark_file_dirty(&rel);
     }
-    // §FRIENDLY_PANEL_PASS transform #7: a worlds.toml row delete bypasses the undo
-    // bus — confirm before dropping a recipe (the in-grid 🗑 only requests it).
+    // §FRIENDLY_PANEL_PASS transform #7: confirm before dropping a recipe (the
+    // in-grid 🗑 only requests it).
     if let Some(idx) = delete_request {
         state.feedback.modal = Some(ModalKind::ConfirmDestructive {
             title: "Delete world recipe?".into(),
@@ -287,7 +288,8 @@ fn edit_rows(
                             .add(
                                 egui::DragValue::new(&mut weight)
                                     .speed(0.1)
-                                    .range(0.0..=1e6),
+                                    .range(0.0..=1e6)
+                                    .clamp_existing_to_range(false),
                             )
                             .changed()
                         {
@@ -335,7 +337,7 @@ fn edit_rows(
 
 /// §FRIENDLY_PANEL_PASS transform #7: delete the worlds.toml generation row at
 /// `idx` (confirmed payload of [`ModalKind::ConfirmDestructive`]) and reproduce the
-/// panel's dirty bookkeeping. The worlds catalogue bypasses the undo bus.
+/// panel's dirty bookkeeping.
 pub(crate) fn delete_gen_row(state: &mut BuilderState, idx: usize) {
     // Audit finding #8: dispatched from the confirm modal (out of any catalog
     // session), so commit immediately via `edit_catalogs` for one undoable

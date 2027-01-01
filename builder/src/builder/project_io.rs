@@ -23,7 +23,7 @@ use std::path::Path;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use sectorforge::config::AppConfig;
+use sectorforge::config::{AppConfig, GenerationConfig};
 use sectorforge::factions::{FactionDef, FactionsFile};
 use sectorforge::fs;
 use sectorforge::history::HistoryFile;
@@ -33,12 +33,25 @@ use sectorforge::regions::RegionsFile;
 use sectorforge::relations::RelationsFile;
 use sectorforge::routes::RouteRulesFile;
 use sectorforge::sector_model::GeneratedSector;
+use sectorforge::validation::MAX_SECTOR_DIM;
 
 use super::data_catalogs::DataCatalogs;
 use super::derivation_cache::{DepClass, DerivationKind};
 use super::errors::BuilderError;
 use super::index::BuilderIndex;
-use super::state::BuilderState;
+use super::state::{BuilderState, ModalKind};
+
+/// What is wrong with the size in the settings, when no sector can have it.
+pub fn size_fault(settings: &GenerationConfig) -> Option<String> {
+    let (width, height) = (settings.sector_width, settings.sector_height);
+    let possible = width == height && (1..=MAX_SECTOR_DIM).contains(&width);
+    (!possible).then(|| {
+        format!(
+            "The settings ask for a sector of {width} × {height} hexes. Both sides must be the \
+             same, from 1 to {MAX_SECTOR_DIM}."
+        )
+    })
+}
 
 /// Default `sectorforge.toml` written next to a brand-new blank project.
 ///
@@ -212,8 +225,7 @@ fn scaffold_blank(opts: &NewProjectOptions) -> Result<(), BuilderError> {
     // and the EXPORT/TREE views show the canonical output file.
     let out_dir = dest.join("out");
     fs::create_dir_all(Path::new(out_dir.as_str()))?;
-    let empty_sector =
-        GeneratedSector::empty(&opts.id, &opts.title, &opts.seed, opts.width, opts.height);
+    let empty_sector = GeneratedSector::empty(&opts.id, &opts.title, &opts.seed, dim, dim);
     let sector_text = serde_json::to_string_pretty(&empty_sector)?;
     atomic_write(&out_dir.join("sector.json"), sector_text.as_bytes())?;
 
@@ -370,6 +382,15 @@ pub fn open_project(project_dir: &Utf8Path) -> Result<BuilderState, BuilderError
     state.project_path = Some(root.clone());
     state.dirty = false;
     state.invariant_report = Some(sectorforge::invariants::check_sector(&state.sector));
+    if let Some(fault) = size_fault(&state.config.generation) {
+        let fix = "Correct the size in PROJECT, under Generation.";
+        let map = if state.sector.systems.is_empty() {
+            " The empty map gets the new size when you save the project and open it again."
+        } else {
+            ""
+        };
+        state.feedback.modal = Some(ModalKind::Message(format!("{fault}\n\n{fix}{map}")));
+    }
 
     // §P4 + §P5: snapshot mtimes for every file the loader hashed and start
     // the polling watcher so external edits surface as ConflictResolver or
@@ -400,11 +421,32 @@ pub fn save_project(state: &mut BuilderState) -> Result<(), BuilderError> {
 /// §P3: write the project to a specific root. Updates `state.project_path` and
 /// clears the dirty flag on success.
 pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), BuilderError> {
-    // Refresh the in-sector relations / chronicle first so `sector.json` never
-    // persists a value an un-viewed edit left stale (economy stays as cached).
+    // Refresh the in-sector economy / relations / chronicle first so
+    // `sector.json` never persists a value an un-viewed edit left stale.
     state.refresh_for_save();
     fs::create_dir_all(Path::new(root.as_str()))?;
     let mut digests: BTreeMap<String, String> = BTreeMap::new();
+
+    // An undo can take back a catalog that `[inputs]` already names. Without its
+    // file the project would not open again.
+    let (inputs, catalogs) = (&mut state.config.inputs, &state.data_catalogs);
+    for (path, missing) in [
+        (&mut inputs.factions, catalogs.factions.is_none()),
+        (&mut inputs.route_rules, catalogs.route_rules.is_none()),
+        (&mut inputs.relations, catalogs.relations.is_none()),
+        (&mut inputs.regions, catalogs.regions.is_none()),
+        (&mut inputs.economy, catalogs.economy.is_none()),
+        (&mut inputs.history, catalogs.history.is_none()),
+        (&mut inputs.personae, catalogs.personae.is_none()),
+        (&mut inputs.hooks, catalogs.hooks.is_none()),
+        (&mut inputs.sites, catalogs.sites.is_none()),
+        (&mut inputs.missions, catalogs.missions.is_none()),
+        (&mut inputs.prose, catalogs.prose.is_none()),
+    ] {
+        if missing {
+            *path = None;
+        }
+    }
 
     // sectorforge.toml — always rewritten from the live config.
     let cfg_text =
@@ -660,22 +702,28 @@ fn load_or_blank_sector(input: &ProjectInput) -> Result<GeneratedSector, Builder
         .root_dir
         .join(input.config.outputs.directory.trim_end_matches('/'))
         .join("sector.json");
-    if fs::is_file(&candidate) {
+    let settings = &input.config.generation;
+    let mut sector = if fs::is_file(&candidate) {
         let text = fs::read_to_string(Path::new(candidate.as_str()))?;
-        let sector: GeneratedSector =
-            serde_json::from_str(&text).map_err(|e| BuilderError::ParseFailed {
-                file: candidate.to_string(),
-                message: e.to_string(),
-            })?;
-        return Ok(sector);
+        serde_json::from_str(&text).map_err(|e| BuilderError::ParseFailed {
+            file: candidate.to_string(),
+            message: e.to_string(),
+        })?
+    } else {
+        let project = &input.config.project;
+        GeneratedSector::empty(&project.id, &project.title, &settings.seed, 0, 0)
+    };
+    if sector.systems.is_empty() && sector.regions.is_empty() {
+        let side = settings.sector_width.max(settings.sector_height);
+        // The tabs go through every hex, so a size that no sector can have would stop them.
+        let side = if (1..=MAX_SECTOR_DIM).contains(&side) {
+            side
+        } else {
+            8
+        };
+        (sector.width, sector.height) = (side, side);
     }
-    Ok(GeneratedSector::empty(
-        &input.config.project.id,
-        &input.config.project.title,
-        &input.config.generation.seed,
-        input.config.generation.sector_width,
-        input.config.generation.sector_height,
-    ))
+    Ok(sector)
 }
 
 fn map_load_err(err: sectorforge::errors::SectorError) -> BuilderError {
@@ -1095,6 +1143,45 @@ mod tests {
     }
 
     #[test]
+    fn a_project_with_an_impossible_size_opens_and_can_be_corrected() {
+        let dir = td();
+        let root = Utf8PathBuf::from_path_buf(dir.path().join("proj")).unwrap();
+        let mut state = new_project(NewProjectOptions {
+            dest: root.clone(),
+            id: "s".into(),
+            title: "S".into(),
+            seed: "seed".into(),
+            width: 6,
+            height: 6,
+            preset: None,
+        })
+        .unwrap();
+        assert!(state.feedback.modal.is_none());
+        for (width, height, side) in [
+            (u32::MAX, u32::MAX, 8),
+            (MAX_SECTOR_DIM + 1, 8, 8),
+            (0, 0, 8),
+            (8, 20, 20),
+        ] {
+            let size = &mut state.config.generation;
+            (size.sector_width, size.sector_height) = (width, height);
+            save_project(&mut state).unwrap();
+            state = open_project(&root).unwrap();
+            let Some(ModalKind::Message(text)) = &state.feedback.modal else {
+                panic!("nothing is said about {width} x {height}");
+            };
+            assert!(text.contains(&format!("{width} × {height}")), "{text}");
+            assert_eq!((state.sector.width, state.sector.height), (side, side));
+        }
+        let size = &mut state.config.generation;
+        (size.sector_width, size.sector_height) = (20, 20);
+        save_project(&mut state).unwrap();
+        state = open_project(&root).unwrap();
+        assert!(state.feedback.modal.is_none());
+        assert_eq!((state.sector.width, state.sector.height), (20, 20));
+    }
+
+    #[test]
     fn open_then_save_creates_files_and_digests() {
         let dir = td();
         let dest = Utf8PathBuf::from_path_buf(dir.path().join("proj")).unwrap();
@@ -1196,6 +1283,35 @@ mod tests {
         assert!(!before.is_empty());
         save_project_as(&mut state, &root).unwrap();
         assert_eq!(state.file_mtimes, before);
+    }
+
+    #[test]
+    fn a_list_that_the_project_had_not_is_saved() {
+        let dir = td();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.data_catalogs.worlds = Some(Default::default());
+        let personae = state.data_catalogs.personae.get_or_insert_default();
+        personae.max_per_world = 9;
+        state.mark_catalog_dirty(|i| &mut i.personae, "data/personae.toml");
+        save_project_as(&mut state, &root).unwrap();
+        let personae = open_project(&root).unwrap().data_catalogs.personae;
+        assert_eq!(personae.unwrap().max_per_world, 9);
+    }
+
+    #[test]
+    fn a_list_that_was_undone_does_not_stop_the_project_from_opening() {
+        let dir = td();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.data_catalogs.worlds = Some(Default::default());
+        state.begin_catalog_session();
+        state.data_catalogs.personae = Some(Default::default());
+        state.config.inputs.personae = Some("data/personae.toml".into());
+        state.note_catalog_edit();
+        state.undo().unwrap();
+        save_project_as(&mut state, &root).unwrap();
+        open_project(&root).unwrap();
     }
 
     #[test]

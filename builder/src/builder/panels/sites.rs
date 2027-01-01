@@ -977,7 +977,7 @@ fn ensure_sites_catalog(state: &mut BuilderState) {
 /// the coalescing session via `note_catalog_edit`, audit finding #8) and the
 /// out-of-session `delete_manual` (which commits via `edit_catalogs`).
 fn after_catalog_commit(state: &mut BuilderState) {
-    state.mark_catalog_dirty(state.config.inputs.sites.clone(), DEFAULT_SITES_PATH);
+    state.mark_catalog_dirty(|i| &mut i.sites, DEFAULT_SITES_PATH);
     state.mark_validation_dirty();
     if state.sites_panel.auto_recompute {
         state.recompute_sites();

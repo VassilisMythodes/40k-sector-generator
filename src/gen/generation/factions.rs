@@ -16,16 +16,18 @@ use crate::sector_model::{
 /// Spec §10.9: at most this many primary factions per system.
 const PRIMARY_FACTION_LIMIT: usize = 3;
 
-/// Apply faction assignment to one or more systems. Public so the standalone
-/// system generator can reuse the same logic the sector generator does.
+/// Apply faction assignment to systems outside of a sector. Each has its own
+/// RNG, so that the others do not change what it gets.
 pub fn assign_factions_for_systems(
     systems: &mut [GeneratedSystem],
     factions: &[FactionDef],
     seed: &str,
-    discriminator: &str,
 ) {
-    let mut rng = rng::stage_rng(seed, "factions", discriminator);
-    assign_factions(systems, factions, &mut rng);
+    let groups = build_faction_groups(factions);
+    for sys in systems {
+        let mut rng = rng::stage_rng(seed, "factions", &sys.id);
+        assign_groups(std::slice::from_mut(sys), &groups, &mut rng);
+    }
 }
 
 pub(super) fn assign_factions(
@@ -33,11 +35,18 @@ pub(super) fn assign_factions(
     factions: &[FactionDef],
     rng: &mut ChaCha8Rng,
 ) {
-    if factions.is_empty() {
+    assign_groups(systems, &build_faction_groups(factions), rng);
+}
+
+fn assign_groups(
+    systems: &mut [GeneratedSystem],
+    groups: &[FactionGroup<'_>],
+    rng: &mut ChaCha8Rng,
+) {
+    if groups.is_empty() {
         return;
     }
-    let groups = build_faction_groups(factions);
-    let subgroups = build_subfaction_groups(&groups);
+    let subgroups = build_subfaction_groups(groups);
     // Stable faction/sub-faction order from first appearance in the source catalog.
     let catalog_order: BTreeMap<crate::ids::FactionId, usize> =
         groups.iter().map(|g| (g.id.clone(), g.order)).collect();
@@ -64,6 +73,8 @@ pub(super) fn assign_factions(
                 continue;
             }
 
+            let world_type = world.world.world_type.to_string();
+            let kind = (world_type, world.world.government.to_string());
             let mut weighted: Vec<(&SubfactionGroup<'_>, f64)> = subgroups
                 .iter()
                 .map(|g| {
@@ -71,7 +82,7 @@ pub(super) fn assign_factions(
                     let w = g
                         .members
                         .iter()
-                        .map(|f| faction_weight_for_world(f, world))
+                        .map(|f| faction_weight_for_world(f, world, &kind))
                         .fold(0.0_f64, f64::max);
                     (g, w)
                 })
@@ -96,7 +107,7 @@ pub(super) fn assign_factions(
                 };
                 let g = weighted[idx].0;
                 if chosen.insert(g.id.clone()) {
-                    let f = match choose_force(g, world, rng) {
+                    let f = match choose_force(g, world, &kind, rng) {
                         Some(f) => f,
                         None => {
                             weighted.remove(idx);
@@ -320,18 +331,16 @@ fn representative_disposition(members: &[&FactionDef]) -> String {
         .unwrap_or_default()
 }
 
-fn faction_weight_for_world(f: &FactionDef, world: &GeneratedWorld) -> f64 {
+fn faction_weight_for_world(
+    f: &FactionDef,
+    world: &GeneratedWorld,
+    (world_type, government): &(String, String),
+) -> f64 {
     let mut w = f.weight;
-    if f.preferred_world_types
-        .iter()
-        .any(|s| s.as_str() == world.world.world_type.to_string().as_str())
-    {
+    if f.preferred_world_types.contains(world_type) {
         w *= 1.5;
     }
-    if f.preferred_governments
-        .iter()
-        .any(|s| s.as_str() == world.world.government.to_string().as_str())
-    {
+    if f.preferred_governments.contains(government) {
         w *= 1.4;
     }
     let feat_hits = f
@@ -354,12 +363,13 @@ fn faction_weight_for_world(f: &FactionDef, world: &GeneratedWorld) -> f64 {
 fn choose_force<'a>(
     group: &SubfactionGroup<'a>,
     world: &GeneratedWorld,
+    kind: &(String, String),
     rng: &mut ChaCha8Rng,
 ) -> Option<&'a FactionDef> {
     let weighted: Vec<(&FactionDef, f64)> = group
         .members
         .iter()
-        .map(|f| (*f, faction_weight_for_world(f, world)))
+        .map(|f| (*f, faction_weight_for_world(f, world, kind)))
         .collect();
     let idx = weighted_index(&weighted, rng, "force").ok()?;
     Some(weighted[idx].0)
@@ -374,7 +384,9 @@ fn influence_rank(i: FactionInfluence) -> u8 {
     }
 }
 
-pub(super) fn aggregate_factions(
+/// The factions of `factions`, and where each of them, its sub-factions and its
+/// forces live in `systems`.
+pub fn aggregate_factions(
     systems: &[GeneratedSystem],
     factions: &[FactionDef],
 ) -> Vec<GeneratedFaction> {

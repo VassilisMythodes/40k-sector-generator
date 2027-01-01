@@ -60,14 +60,23 @@ impl BuilderState {
     }
 
     /// Mark the session dirty and flag the catalog file that backs it (§E13):
-    /// the configured input path, or `default` when the project has not pinned
-    /// one. Replaces the `if let Some(rel) = … { … } else { … default … }`
+    /// the configured input path. A project that has none gets `default`, because
+    /// a save writes only the catalogs that `[inputs]` names. Replaces the
     /// boilerplate the catalog panels' post-edit hooks hand-rolled (now
     /// `on_catalog_edited` in prose / history, `after_catalog_commit` elsewhere).
-    pub(crate) fn mark_catalog_dirty(&mut self, configured: Option<String>, default: &str) {
+    pub(crate) fn mark_catalog_dirty(
+        &mut self,
+        input: fn(&mut sectorforge::config::InputConfig) -> &mut Option<String>,
+        default: &str,
+    ) {
+        let path = input(&mut self.config.inputs).get_or_insert_with(|| default.into());
+        let path = path.clone();
+        self.mark_file_dirty(&path);
+    }
+
+    pub(crate) fn mark_file_dirty(&mut self, path: &str) {
         self.dirty = true;
-        self.dirty_files
-            .insert(configured.unwrap_or_else(|| default.to_string()));
+        self.dirty_files.insert(path.to_string());
     }
 
     // ── §39 live derivations (LD1..LD4) ─────────────────────────────────────
@@ -274,14 +283,12 @@ impl BuilderState {
     /// [`Self::world_economy_overrides`] / [`Self::world_strategic_overrides`]
     /// pin those fields on top of the derived report, the system rollups are
     /// recomputed from the patched worlds, and per-system tithe / supply /
-    /// priority overrides are applied last. When `cfg.feed_stability` is on
-    /// the §E4 stranded nudge is re-applied to the sector. The fresh report is
-    /// installed at `sector.economy` (as an `Arc`) and invariant / validation
-    /// dirty markers are armed.
+    /// priority overrides are applied last. The fresh report is installed at
+    /// `sector.economy` (as an `Arc`) and invariant / validation dirty markers
+    /// are armed. `cfg.feed_stability` is left to the generator: here the worlds
+    /// would get hungrier with every refresh, out of reach of undo.
     pub fn recompute_economy(&mut self) {
-        use sectorforge::economy::{
-            apply_stability_nudge, derive_with, ResourceVector, RESOURCE_KEYS,
-        };
+        use sectorforge::economy::{derive_with, ResourceVector, RESOURCE_KEYS};
         let mut cfg = self.data_catalogs.economy.clone().unwrap_or_default();
         cfg.enabled = true;
         let mut report = derive_with(&self.sector, &cfg);
@@ -362,24 +369,14 @@ impl BuilderState {
         report.sector_balance = sector_balance;
         report.strategic_output = strategic;
 
-        let feed_stability = cfg.feed_stability;
         // D6: this install is *not* per-frame — every caller reaches here via
         // `ensure_fresh`, which gates on the LD1/LD2 BLAKE3 fingerprint and
         // only recomputes when an economy dependency actually changed.
         self.sector.economy = std::sync::Arc::new(report);
-        if feed_stability {
-            let report = self.sector.economy.as_ref().clone();
-            apply_stability_nudge(&report, self.sector_mut());
-        }
         self.dirty = true;
         self.invariant_report = Some(check_sector(&self.sector));
         self.mark_validation_dirty();
         self.trigger_auto_save();
-        // §E4 feed-stability nudges per-world stability — a systems/worlds
-        // input change — so every other overlay reading stability is now stale.
-        if feed_stability {
-            self.derivations.invalidate(&[DepClass::SystemsWorlds]);
-        }
         // §39 table: the economy config also feeds hooks (lifeline / starving),
         // so an economy-catalog edit (which routes here) leaves hooks stale.
         self.derivations.invalidate(&[DepClass::EconomyCfg]);

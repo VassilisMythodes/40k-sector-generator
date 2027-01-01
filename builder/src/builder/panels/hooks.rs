@@ -882,7 +882,7 @@ fn ensure_hooks_catalog(state: &mut BuilderState) {
 /// Does **not** call `note_catalog_edit` so the discrete-delete path does not
 /// re-open a session after its own commit.
 fn after_catalog_commit(state: &mut BuilderState) {
-    state.mark_catalog_dirty(state.config.inputs.hooks.clone(), DEFAULT_HOOKS_PATH);
+    state.mark_catalog_dirty(|i| &mut i.hooks, DEFAULT_HOOKS_PATH);
     state.mark_validation_dirty();
     if state.hooks_panel.auto_recompute {
         state.recompute_hooks();

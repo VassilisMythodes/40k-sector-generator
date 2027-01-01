@@ -265,13 +265,13 @@ pub struct BuilderState {
     pub(crate) hidden_routes: HiddenRoutesState,
     /// §C3: per-(world, faction) dominance lock. When the pair is present the
     /// CONTROL panel leaves `WorldFactionPresence::dominance` alone; otherwise
-    /// it is recomputed from the presence's local-control score every time the
-    /// panel is rendered.
+    /// it is recomputed from the presence's local-control score when the user
+    /// changes that.
     pub(crate) dominance_locked: BTreeSet<(WorldId, FactionId)>,
     /// §C5: per-system `primary_factions` override lock. When the system is in
-    /// the set the CONTROL panel preserves whatever is in
-    /// `GeneratedSystem::primary_factions`; otherwise it auto-derives the
-    /// top-3 from `derive_system_control`.
+    /// the set [`Self::edit_world`] preserves whatever is in
+    /// `GeneratedSystem::primary_factions`; otherwise it takes over the top-3
+    /// from `derive_system_control` when an edit changes them.
     pub(crate) primary_factions_locked: BTreeSet<SystemId>,
     /// §REG3: scratch state for the "Grow seeded region" form on the REGIONS
     /// tab. Grouped on [`RegionGrowState`].
@@ -352,8 +352,8 @@ pub struct BuilderState {
     pub(crate) archetype_flags: super::command::ArchetypeApplyFlags,
     /// §CF2: per-system "override aggregate" toggle. When the system id is in
     /// the set the SYSTEM-level conflict editor pins
-    /// `GeneratedSystem::conflict` to whatever the panel saved; otherwise the
-    /// section re-derives via `conflict::derive_system_conflict` each frame.
+    /// `GeneratedSystem::conflict` to whatever the panel saved; otherwise it
+    /// follows the worlds in [`Self::edit_world`].
     /// Never serialised — purely an editor mode flag.
     pub(crate) system_conflict_override: BTreeSet<SystemId>,
     /// §CF4 / §CF5: CONFLICT-section runtime (ticks-to-advance scratch + tick

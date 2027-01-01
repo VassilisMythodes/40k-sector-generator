@@ -29,7 +29,8 @@ pub(super) fn show_identity_section(
         let mut name_buf = name_src.clone();
         let index_str = w.index.to_string();
         let source_row_str = w.source_row_index.to_string();
-        let mut orbit = i32::from(w.orbit);
+        let mut orbit = w.orbit;
+        let mut orbit_changed = false;
         let mut name_changed = false;
         labeled(
             ui,
@@ -71,7 +72,13 @@ pub(super) fn show_identity_section(
             "Orbit",
             "Orbital slot of this world around its star (schema: orbit). 1 = innermost.",
             |ui| {
-                ui.add(egui::DragValue::new(&mut orbit).range(1..=99));
+                orbit_changed = ui
+                    .add(
+                        egui::DragValue::new(&mut orbit)
+                            .range(1..=99)
+                            .clamp_existing_to_range(false),
+                    )
+                    .changed();
             },
         );
         labeled(
@@ -92,14 +99,12 @@ pub(super) fn show_identity_section(
         // §R4: orbit/name now route through the narrow commands so the edit
         // is undoable. Snapshot the live values, then dispatch with no
         // borrow of `state.sector` held across `state.run`.
-        let cur_orbit = state.sector.systems[sys_idx].worlds[w_idx].orbit;
         let cur_name = state.sector.systems[sys_idx].worlds[w_idx].name.to_string();
-        let new_orbit = orbit.clamp(1, 99) as u8;
-        if new_orbit != cur_orbit {
+        if orbit_changed {
             if let Err(e) = state.run(BuilderCommand::SetWorldOrbit {
                 world: wid.clone(),
                 before: 0,
-                after: new_orbit,
+                after: orbit,
             }) {
                 state.feedback.modal = Some(ModalKind::Message(format!("World edit failed: {e}")));
             }

@@ -516,8 +516,9 @@ fn show_colour_override(ui: &mut Ui, state: &mut BuilderState, target: &Subsecto
             "Fill colour for this subsector on the map (schema: subsector_colour_overrides). The default comes from the controlling faction's colour.",
             |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    let shown = rgb; // an open picker reports its own rounding as a change
                     let response = ui.color_edit_button_srgb(&mut rgb);
-                    if response.changed() {
+                    if response.changed() && rgb != shown {
                         state.subsector_colour_overrides.insert(sub_id.clone(), rgb);
                         state.subsector_manual.insert(sub_id.clone());
                         state.dirty = true;

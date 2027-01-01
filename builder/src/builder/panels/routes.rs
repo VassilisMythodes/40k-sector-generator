@@ -29,6 +29,7 @@ const ROUTE_STABILITIES: [RouteStability; 4] = [
 ];
 
 pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
+    state.begin_catalog_session();
     ui.heading("Routes");
     ui.label(
         RichText::new("Travel lanes between systems — their danger, who patrols them, and how the network stays connected.")
@@ -270,7 +271,7 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                 |ui| {
                     let mut distance = i64::from(draft.distance);
                     if ui
-                        .add(egui::DragValue::new(&mut distance).range(0..=999))
+                        .add(egui::DragValue::new(&mut distance).range(0..=999).clamp_existing_to_range(false))
                         .changed()
                     {
                         draft.distance = distance.clamp(0, 999) as u32;
@@ -480,6 +481,7 @@ fn percent_drag(ui: &mut Ui, value: &mut f32) {
         egui::DragValue::new(value)
             .speed(0.5)
             .range(0.0..=100.0)
+            .clamp_existing_to_range(false)
             .max_decimals(1),
     );
 }
@@ -826,12 +828,6 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                 .small()
                 .color(Color32::DARK_GRAY),
         );
-        if state.config.inputs.route_rules.is_none() {
-            ui.colored_label(
-                palette::warning(),
-                "No save file is set for these rules yet — changes apply now but won't be saved until the project has a route-rules file.",
-            );
-        }
 
         let mut changed = false;
         {
@@ -1041,10 +1037,8 @@ fn optional_enum_combo<T: Clone + PartialEq>(
 }
 
 fn mark_route_rules_changed(ui: &Ui, state: &mut BuilderState) {
-    state.dirty = true;
-    if let Some(rel) = &state.config.inputs.route_rules {
-        state.dirty_files.insert(rel.clone());
-    }
+    state.note_catalog_edit();
+    state.mark_catalog_dirty(|i| &mut i.route_rules, "data/routes/route_rules.toml");
     state.mark_validation_dirty();
     let now = ui.ctx().input(|i| i.time);
     state

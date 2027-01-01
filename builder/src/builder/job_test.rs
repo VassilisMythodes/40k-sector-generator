@@ -56,6 +56,24 @@ fn same_everywhere<J: Job>(job: J) -> J::Output {
 }
 
 #[test]
+fn a_preview_of_impossible_settings_does_not_stop_the_program() {
+    let mut input = project();
+    input.config.generation.sector_width = u32::MAX;
+    let PreviewJobResult::Failed(reason) = in_worker(&PreviewJob { input }) else {
+        panic!("generated a sector that is too large");
+    };
+    assert!(reason.contains("4294967295"), "{reason}");
+
+    let mut input = project();
+    input.config.generation.min_worlds_per_system = 5;
+    input.config.generation.max_worlds_per_system = 2;
+    let PreviewJobResult::Ready(sector) = in_worker(&PreviewJob { input }) else {
+        panic!("generated nothing");
+    };
+    assert!(sector.systems.iter().all(|s| s.worlds.len() == 5));
+}
+
+#[test]
 fn generating_jobs_give_the_same_sector_in_a_worker() {
     let input = project();
     let preview = same_everywhere(PreviewJob {

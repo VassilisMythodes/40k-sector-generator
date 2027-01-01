@@ -9,6 +9,7 @@
 
 use egui::RichText;
 
+use sectorforge::export::file_stem;
 use sectorforge_gui_core::ui_kit::labeled;
 use sectorforge_gui_core::{dialogs, palette};
 
@@ -144,10 +145,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
             .on_hover_text("Create the project in a new folder and open it")
             .clicked()
         {
-            if let Some(parent) = dialogs::new_project_parent("New project folder") {
+            let id = project_id(&name);
+            if id.is_empty() {
+                error = Some("Type a project id first, for example my-sector.".into());
+            } else if let Some(parent) = dialogs::new_project_parent("New project folder") {
                 let opts = NewProjectOptions {
-                    dest: parent.join(&name),
-                    id: name.clone(),
+                    dest: parent.join(&id),
+                    id,
                     title: title.clone(),
                     seed: seed.clone(),
                     width,
@@ -191,6 +195,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     close
 }
 
+/// The id is also the name of the project's folder: that one must stay in the chosen
+/// folder, and the list of files on the page leaves out names that begin with a dot.
+fn project_id(typed: &str) -> String {
+    let name = file_stem(typed.trim());
+    name.trim_start_matches('.').to_string()
+}
+
 fn default_modal() -> impl FnOnce() -> ModalKind {
     || ModalKind::NewProject {
         name: "new-sector".to_string(),
@@ -199,5 +210,26 @@ fn default_modal() -> impl FnOnce() -> ModalKind {
         width: 8,
         height: 8,
         error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::project_id;
+
+    #[test]
+    fn a_project_id_names_a_visible_folder_inside_the_chosen_one() {
+        for (typed, id) in [
+            ("my-sector", "my-sector"),
+            (" Vögel 2 ", "Vögel 2"),
+            ("../x", "_x"),
+            ("/tmp/x", "_tmp_x"),
+            ("C:\\x", "C__x"),
+            (".hidden", "hidden"),
+            ("..", ""),
+            (" ", ""),
+        ] {
+            assert_eq!(project_id(typed), id, "{typed}");
+        }
     }
 }

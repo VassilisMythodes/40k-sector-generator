@@ -61,7 +61,7 @@ pub fn validate(input: &ProjectInput) -> ValidationReport {
 
     // ── Sector geometry / counts ────────────────────────────────────────────
     let g = &input.config.generation;
-    let grid_cells = (g.sector_width as usize) * (g.sector_height as usize);
+    let grid_cells = (g.sector_width as usize).saturating_mul(g.sector_height as usize);
     if grid_cells == 0 {
         errors.push(issue(
             "GEN_GRID_EMPTY",

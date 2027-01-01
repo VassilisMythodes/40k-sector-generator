@@ -12,19 +12,19 @@ use super::data_catalogs::CatalogSnapshot;
 use super::derivation_cache::DepClass;
 use sectorforge::archetypes::ArchetypeState;
 use sectorforge::conflict::ConflictState;
-use sectorforge::history::SectorChronicle;
+use sectorforge::history::{HistoryEvent, SectorChronicle};
 use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::intel::SystemIntel;
 use sectorforge::orbital_assets::{BlockadeReport, OrbitalAsset};
 use sectorforge::regions::{RegionConditionKind, WarpRegion};
 use sectorforge::sector_model::{
-    GeneratedRoute, GeneratedSector, GeneratedStar, GeneratedSystem, GeneratedWorld, HexCoord,
-    PowerProfile, RouteStability, RouteType,
+    GeneratedFaction, GeneratedRoute, GeneratedSector, GeneratedStar, GeneratedSystem,
+    GeneratedWorld, HexCoord, PowerProfile, RouteStability, RouteType, WorldFactionPresence,
 };
 use sectorforge::stability::StabilityState;
 use sectorforge::surface_region::SurfaceRegion;
 use sectorforge::MutationError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// §AR3: per-axis enable mask for `BuilderCommand::AutoAssignArchetypes`. A
@@ -121,15 +121,17 @@ pub enum BuilderCommand {
     /// §S6: collision-swap. Used when a drag targets an occupied hex and the
     /// user picks "Swap" in the resolver dialog. Reverts by swapping again.
     SwapSystems { a: SystemId, b: SystemId },
-    /// §S5: drop in a freshly generated system at `coord`. The caller
-    /// (typically [`crate::builder::state::BuilderState::generate_system_here`])
-    /// builds `new_system` via `sectorforge::generate_system_standalone` and
-    /// hands the payload to the command bus. `before` records any system that
-    /// was replaced at the same coord so revert can restore it.
-    ReplaceSystem {
-        coord: HexCoord,
-        new_system: Box<GeneratedSystem>,
-        before: Option<Box<GeneratedSystem>>,
+    /// §S5 / §G5: put freshly generated systems on the map, each in place of the
+    /// one with its id, if there is one. One command for all of them, so that one
+    /// undo takes back a whole rebuilt part of the map.
+    ReplaceSystems {
+        systems: Vec<GeneratedSystem>,
+        /// Factions that the catalog has and the sector does not list yet.
+        new_factions: Vec<GeneratedFaction>,
+        /// Filled by `apply`: what each of `systems` took the place of.
+        before: Vec<Option<GeneratedSystem>>,
+        /// Filled by `apply`.
+        before_factions: Vec<GeneratedFaction>,
     },
     AddWorld {
         system: SystemId,
@@ -191,13 +193,6 @@ pub enum BuilderCommand {
         world: WorldId,
         before: Option<Vec<SurfaceRegion>>,
         after: Vec<SurfaceRegion>,
-    },
-    /// §CF1: overwrite a world's `ConflictState`. `before` snapshots the prior
-    /// state so `revert` is exact.
-    SetWorldConflict {
-        world: WorldId,
-        before: Option<Box<ConflictState>>,
-        after: ConflictState,
     },
     /// §CF2: overwrite a system's aggregated `ConflictState`. The "Override
     /// aggregate" toggle in the panel switches edits from `derive_system_conflict`
@@ -328,23 +323,27 @@ pub enum BuilderCommand {
     },
     /// §R4 (XC-2): replace a single system's full payload for the
     /// non-structural fields the inspector edits — kind, tags, notes,
-    /// `primary_factions`, control summary, intel. The panel clones the live
-    /// system, mutates the clone, and dispatches this; the system's `worlds`
-    /// vector rides through unchanged because only system-scope fields are
-    /// touched. `before` is captured on `apply`. Structural world add/remove
-    /// still goes through [`Self::AddWorld`] / [`Self::RemoveWorld`].
+    /// `primary_factions`, control summary, intel — and for an edit of one of
+    /// its worlds that changes what the system sums up from them. `before` is
+    /// captured on `apply`. Structural world add/remove still goes through
+    /// [`Self::AddWorld`] / [`Self::RemoveWorld`].
     EditSystem {
         system: SystemId,
         before: Option<Box<GeneratedSystem>>,
         after: Box<GeneratedSystem>,
     },
-    /// §R4 (XC-2 / §H): replace the sector chronicle. The HISTORY tab clones
-    /// `sector.chronicle`, applies the edit (event field change, delete,
-    /// manual pin, or wizard add), and dispatches this so chronicle edits are
-    /// undoable. `before` is captured on `apply`.
+    /// §R4 (XC-2 / §H6): replace the sector chronicle, as "Regenerate chronicle"
+    /// does. `before` is captured on `apply`.
     EditChronicle {
         before: Option<Box<SectorChronicle>>,
         after: Box<SectorChronicle>,
+    },
+    /// §H4 / §H5: add (`before` is none), change or remove (`after` is none) one
+    /// event of the chronicle. `index` is its place, in case it is not there yet.
+    EditEvent {
+        index: usize,
+        before: Option<Box<HistoryEvent>>,
+        after: Option<Box<HistoryEvent>>,
     },
     /// §R4 (XC-2 / CTL-4): replace many worlds in a single undo step — the
     /// CONTROL "bulk convert claim type" action rewrites claims across every
@@ -420,6 +419,134 @@ fn world_mut<'a>(
         .ok_or_else(|| MutationError::WorldNotFound(id.to_string()))
 }
 
+/// Each faction, sub-faction and force lists the systems and worlds it lives on.
+/// Corrects these lists after `new` took the place of `old`. What the user has
+/// entered by hand stays, as long as its system or world does.
+fn update_presence(
+    factions: &mut [GeneratedFaction],
+    old: &[&GeneratedSystem],
+    new: &[&GeneratedSystem],
+) {
+    #[derive(Default)]
+    struct Homes<'a>(BTreeSet<&'a SystemId>, BTreeSet<&'a WorldId>);
+    /// By 0 = faction, 1 = sub-faction, 2 = force, and by its id.
+    type ByOwner<'a> = BTreeMap<(usize, &'a str), Homes<'a>>;
+    fn homes<'a>(systems: &[&'a GeneratedSystem]) -> ByOwner<'a> {
+        let mut homes = ByOwner::new();
+        for s in systems {
+            for w in &s.worlds {
+                for p in &w.factions {
+                    let sub = p.subfaction_id.as_ref();
+                    let owners = [Some(&p.faction_id), sub, p.force_id.as_ref()];
+                    for (level, id) in owners.into_iter().enumerate() {
+                        if let Some(id) = id {
+                            let home = homes.entry((level, id.as_str())).or_default();
+                            home.0.insert(&s.id);
+                            home.1.insert(&w.id);
+                        }
+                    }
+                }
+            }
+        }
+        homes
+    }
+    fn ids<'a>(systems: &[&'a GeneratedSystem]) -> BTreeSet<&'a str> {
+        let of = |s: &&'a GeneratedSystem| {
+            let worlds = s.worlds.iter().map(|w| w.id.as_str());
+            worlds.chain([s.id.as_str()])
+        };
+        systems.iter().flat_map(of).collect()
+    }
+    let gone = &ids(old) - &ids(new);
+    let (was, is, none) = (homes(old), homes(new), Homes::default());
+    let update = |systems: &mut Vec<SystemId>, worlds: &mut Vec<WorldId>, owner| {
+        let (was, is) = (was.get(&owner), is.get(&owner));
+        let (was, is) = (was.unwrap_or(&none), is.unwrap_or(&none));
+        systems.retain(|id| !was.0.contains(id) && !gone.contains(id.as_str()));
+        worlds.retain(|id| !was.1.contains(id) && !gone.contains(id.as_str()));
+        systems.extend(is.0.iter().map(|id| (*id).clone()));
+        worlds.extend(is.1.iter().map(|id| (*id).clone()));
+        systems.sort();
+        systems.dedup();
+        worlds.sort();
+        worlds.dedup();
+    };
+    for f in factions {
+        let owner = (0, f.id.as_str());
+        update(&mut f.system_presence, &mut f.world_presence, owner);
+        for sub in &mut f.subfactions {
+            let owner = (1, sub.id.as_str());
+            update(&mut sub.system_presence, &mut sub.world_presence, owner);
+            for force in &mut sub.forces {
+                let owner = (2, force.id.as_str());
+                update(&mut force.system_presence, &mut force.world_presence, owner);
+            }
+        }
+    }
+}
+
+/// Puts `new` in the place of `old`, or at `index` when the chronicle has no such event.
+fn replace_event(
+    sector: &mut GeneratedSector,
+    index: usize,
+    old: &Option<Box<HistoryEvent>>,
+    new: &Option<Box<HistoryEvent>>,
+) {
+    let events = &mut sector.chronicle.events;
+    let found = old
+        .as_ref()
+        .and_then(|old| events.iter().position(|e| e.id == old.id));
+    let start = found.unwrap_or(index.min(events.len()));
+    let end = start + usize::from(found.is_some());
+    events.splice(start..end, new.as_deref().cloned());
+}
+
+/// Puts `new` in the place of the system `id`, and returns that one.
+fn replace_system(
+    sector: &mut GeneratedSector,
+    id: &SystemId,
+    new: GeneratedSystem,
+) -> Result<GeneratedSystem, MutationError> {
+    let old = std::mem::replace(system_mut(sector, id)?, new);
+    let who = |s: &GeneratedSystem| -> Vec<_> {
+        let ids = |p: &WorldFactionPresence| {
+            let sub = p.subfaction_id.clone();
+            (p.faction_id.clone(), sub, p.force_id.clone())
+        };
+        let on = |w: &GeneratedWorld| w.factions.iter().map(ids).collect::<Vec<_>>();
+        s.worlds.iter().map(on).collect()
+    };
+    if let Some(now) = sector.systems.iter().find(|s| s.id == *id) {
+        if who(&old) != who(now) {
+            update_presence(&mut sector.factions, &[&old], &[now]);
+        }
+    }
+    Ok(old)
+}
+
+/// Puts `new` in the place of the world `id`, and returns that one.
+fn replace_world(
+    sector: &mut GeneratedSector,
+    id: &WorldId,
+    new: GeneratedWorld,
+) -> Result<GeneratedWorld, MutationError> {
+    let world = |s: &GeneratedSystem| s.worlds.iter().position(|w| w.id == *id);
+    let holds = |s: &GeneratedSystem| Some((world(s)?, s.clone()));
+    let (at, mut sys) = sector
+        .systems
+        .iter()
+        .find_map(holds)
+        .ok_or_else(|| MutationError::WorldNotFound(id.to_string()))?;
+    sys.worlds[at] = new;
+    let id = sys.id.clone();
+    Ok(replace_system(sector, &id, sys)?.worlds.swap_remove(at))
+}
+
+fn count_systems_and_worlds(sector: &mut GeneratedSector) {
+    sector.manifest.system_count = sector.systems.len();
+    sector.manifest.world_count = sector.systems.iter().map(|s| s.worlds.len()).sum();
+}
+
 /// Warp-region counterpart to [`system_mut`]/[`world_mut`]. `sector.regions`
 /// is a shared `Arc<Vec<_>>`, so `f` edits a clone that replaces it only when
 /// `id` is found; a miss leaves the sector untouched (undo arms discard the
@@ -488,7 +615,7 @@ impl BuilderCommand {
             | Self::MoveSystem { .. }
             | Self::RenameSystem { .. }
             | Self::SwapSystems { .. }
-            | Self::ReplaceSystem { .. }
+            | Self::ReplaceSystems { .. }
             | Self::AddWorld { .. }
             | Self::RemoveWorld { .. }
             | Self::SetArchetype { .. }
@@ -496,7 +623,6 @@ impl BuilderCommand {
             | Self::SetOrbitalAssets { .. }
             | Self::SetBlockadeReport { .. }
             | Self::SetSurfaceRegions { .. }
-            | Self::SetWorldConflict { .. }
             | Self::SetSystemConflict { .. }
             | Self::SetWorldStability { .. }
             | Self::SetStar { .. }
@@ -506,7 +632,6 @@ impl BuilderCommand {
             | Self::AdvanceConflictTicks { .. }
             | Self::EditWorld { .. }
             | Self::EditSystem { .. }
-            | Self::EditChronicle { .. }
             | Self::BulkEditWorlds { .. }
             | Self::DeriveBaselineIntel { .. } => &[D::SystemsWorlds],
             // A coalesced catalog edit can touch *any* of the 13 config mirrors
@@ -517,6 +642,8 @@ impl BuilderCommand {
             // *all* derivations — the broadest, safe over-invalidation. Precise
             // per-catalog classing is unnecessary here (correctness > precision).
             Self::EditCatalog { .. } => &[D::SystemsWorlds],
+            // Nothing is derived from the chronicle.
+            Self::EditChronicle { .. } | Self::EditEvent { .. } => &[],
         }
     }
 
@@ -549,6 +676,7 @@ impl BuilderCommand {
                     .cloned()
                     .collect();
                 sector.remove_system(id)?;
+                update_presence(&mut sector.factions, &[&sys], &[]);
                 *before = Some(Box::new(sys));
                 Ok(())
             }
@@ -563,17 +691,30 @@ impl BuilderCommand {
             // D4: see `MoveSystem` — controls are endpoint-presence-derived, not
             // position-derived, so a swap leaves them correct.
             Self::SwapSystems { a, b } => sector.swap_systems(a, b),
-            Self::ReplaceSystem {
-                coord,
-                new_system,
+            Self::ReplaceSystems {
+                systems,
+                new_factions,
                 before,
+                before_factions,
             } => {
-                if let Some(pos) = sector.systems.iter().position(|s| s.coord == *coord) {
-                    *before = Some(Box::new(sector.systems.remove(pos)));
+                before.clear();
+                for new in systems.iter() {
+                    let old = sector.systems.iter_mut().find(|s| s.id == new.id);
+                    let old = old.map(|old| std::mem::replace(old, new.clone()));
+                    if old.is_none() {
+                        sector.systems.push(new.clone());
+                    }
+                    before.push(old);
                 }
-                sector.systems.push((**new_system).clone());
-                sector.manifest.system_count = sector.systems.len();
-                sector.manifest.world_count = sector.systems.iter().map(|s| s.worlds.len()).sum();
+                *before_factions = sector.factions.clone();
+                if !new_factions.is_empty() {
+                    sector.factions.extend(new_factions.iter().cloned());
+                    sector.factions.sort_by(|a, b| a.id.cmp(&b.id));
+                }
+                let old: Vec<_> = before.iter().flatten().collect();
+                let new: Vec<_> = systems.iter().collect();
+                update_presence(&mut sector.factions, &old, &new);
+                count_systems_and_worlds(sector);
                 Ok(())
             }
             Self::AddWorld {
@@ -591,15 +732,17 @@ impl BuilderCommand {
                 parent_system,
                 parent_position,
             } => {
-                for sys in &sector.systems {
-                    if let Some(pos) = sys.worlds.iter().position(|w| w.id == *world) {
-                        *before = Some(Box::new(sys.worlds[pos].clone()));
-                        *parent_system = Some(sys.id.clone());
-                        *parent_position = Some(pos);
-                        break;
-                    }
-                }
-                sector.remove_world(world)
+                let holds = |s: &&GeneratedSystem| s.worlds.iter().any(|w| w.id == *world);
+                let old = sector.systems.iter().find(holds).cloned();
+                let old = old.ok_or_else(|| MutationError::WorldNotFound(world.to_string()))?;
+                sector.remove_world(world)?;
+                let pos = old.worlds.iter().position(|w| w.id == *world);
+                *before = pos.map(|pos| Box::new(old.worlds[pos].clone()));
+                *parent_system = Some(old.id.clone());
+                *parent_position = pos;
+                let now = sector.systems.iter().find(|s| s.id == old.id);
+                update_presence(&mut sector.factions, &[&old], now.as_slice());
+                Ok(())
             }
             Self::AddRoute {
                 from,
@@ -693,16 +836,6 @@ impl BuilderCommand {
                 let w = world_mut(sector, world)?;
                 *before = Some(w.regions.clone());
                 w.regions = after.clone();
-                Ok(())
-            }
-            Self::SetWorldConflict {
-                world,
-                before,
-                after,
-            } => {
-                let w = world_mut(sector, world)?;
-                *before = Some(Box::new(w.conflict.clone()));
-                w.conflict = after.clone();
                 Ok(())
             }
             Self::SetSystemConflict {
@@ -867,9 +1000,7 @@ impl BuilderCommand {
                 before,
                 after,
             } => {
-                let w = world_mut(sector, world)?;
-                *before = Some(Box::new(w.clone()));
-                *w = (**after).clone();
+                *before = Some(Box::new(replace_world(sector, world, (**after).clone())?));
                 Ok(())
             }
             Self::EditSystem {
@@ -877,14 +1008,12 @@ impl BuilderCommand {
                 before,
                 after,
             } => {
-                let sys = system_mut(sector, system)?;
-                *before = Some(Box::new(sys.clone()));
-                *sys = (**after).clone();
+                let old = replace_system(sector, system, (**after).clone())?;
+                *before = Some(Box::new(old));
                 // The panel only edits system-scope fields, so `worlds` is
                 // unchanged — but recompute the manifest defensively in case a
                 // future caller diverges, keeping counts coherent.
-                sector.manifest.system_count = sector.systems.len();
-                sector.manifest.world_count = sector.systems.iter().map(|s| s.worlds.len()).sum();
+                count_systems_and_worlds(sector);
                 Ok(())
             }
             Self::EditChronicle { before, after } => {
@@ -892,12 +1021,19 @@ impl BuilderCommand {
                 sector.chronicle = (**after).clone();
                 Ok(())
             }
+            Self::EditEvent {
+                index,
+                before,
+                after,
+            } => {
+                replace_event(sector, *index, before, after);
+                Ok(())
+            }
             Self::BulkEditWorlds { before, after } => {
                 before.clear();
                 for (wid, new_w) in after.iter() {
-                    if let Ok(w) = world_mut(sector, wid) {
-                        before.push((wid.clone(), w.clone()));
-                        *w = new_w.clone();
+                    if let Ok(old) = replace_world(sector, wid, new_w.clone()) {
+                        before.push((wid.clone(), old));
                     }
                 }
                 Ok(())
@@ -949,9 +1085,8 @@ impl BuilderCommand {
             } => {
                 if let Some(sys) = before {
                     sector.systems.push((**sys).clone());
-                    sector.manifest.system_count = sector.systems.len();
-                    sector.manifest.world_count =
-                        sector.systems.iter().map(|s| s.worlds.len()).sum();
+                    update_presence(&mut sector.factions, &[], &[sys]);
+                    count_systems_and_worlds(sector);
                 }
                 for r in removed_routes {
                     sector.routes.push(r.clone());
@@ -962,17 +1097,22 @@ impl BuilderCommand {
             Self::MoveSystem { id, from, .. } => sector.move_system(id, *from),
             Self::RenameSystem { id, from, .. } => sector.rename_system(id, from),
             Self::SwapSystems { a, b } => sector.swap_systems(a, b),
-            Self::ReplaceSystem {
-                new_system, before, ..
+            Self::ReplaceSystems {
+                systems,
+                before,
+                before_factions,
+                ..
             } => {
-                if let Some(pos) = sector.systems.iter().position(|s| s.id == new_system.id) {
-                    sector.systems.remove(pos);
+                for (new, old) in systems.iter().zip(before).rev() {
+                    let pos = sector.systems.iter().position(|s| s.id == new.id);
+                    match (pos, old) {
+                        (Some(pos), Some(old)) => sector.systems[pos] = old.clone(),
+                        (Some(pos), None) => drop(sector.systems.remove(pos)),
+                        (None, _) => {}
+                    }
                 }
-                if let Some(prev) = before {
-                    sector.systems.push((**prev).clone());
-                }
-                sector.manifest.system_count = sector.systems.len();
-                sector.manifest.world_count = sector.systems.iter().map(|s| s.worlds.len()).sum();
+                sector.factions.clone_from(before_factions);
+                count_systems_and_worlds(sector);
                 Ok(())
             }
             Self::AddWorld { result_id, .. } => {
@@ -993,8 +1133,8 @@ impl BuilderCommand {
                     if let Some(sys) = sector.systems.iter_mut().find(|s| s.id == *sys_id) {
                         let insert_at = (*pos).min(sys.worlds.len());
                         sys.worlds.insert(insert_at, (**world).clone());
-                        sector.manifest.world_count =
-                            sector.systems.iter().map(|s| s.worlds.len()).sum();
+                        update_presence(&mut sector.factions, &[], &[sys]);
+                        count_systems_and_worlds(sector);
                     }
                 }
                 Ok(())
@@ -1051,14 +1191,6 @@ impl BuilderCommand {
                 if let Some(prev) = before {
                     if let Ok(w) = world_mut(sector, world) {
                         w.regions = prev.clone();
-                    }
-                }
-                Ok(())
-            }
-            Self::SetWorldConflict { world, before, .. } => {
-                if let Some(prev) = before {
-                    if let Ok(w) = world_mut(sector, world) {
-                        w.conflict = (**prev).clone();
                     }
                 }
                 Ok(())
@@ -1168,20 +1300,14 @@ impl BuilderCommand {
             }
             Self::EditWorld { world, before, .. } => {
                 if let Some(prev) = before {
-                    if let Ok(w) = world_mut(sector, world) {
-                        *w = (**prev).clone();
-                    }
+                    let _ = replace_world(sector, world, (**prev).clone());
                 }
                 Ok(())
             }
             Self::EditSystem { system, before, .. } => {
                 if let Some(prev) = before {
-                    if let Some(sys) = sector.systems.iter_mut().find(|s| s.id == *system) {
-                        *sys = (**prev).clone();
-                    }
-                    sector.manifest.system_count = sector.systems.len();
-                    sector.manifest.world_count =
-                        sector.systems.iter().map(|s| s.worlds.len()).sum();
+                    let _ = replace_system(sector, system, (**prev).clone());
+                    count_systems_and_worlds(sector);
                 }
                 Ok(())
             }
@@ -1189,6 +1315,14 @@ impl BuilderCommand {
                 if let Some(prev) = before {
                     sector.chronicle = (**prev).clone();
                 }
+                Ok(())
+            }
+            Self::EditEvent {
+                index,
+                before,
+                after,
+            } => {
+                replace_event(sector, *index, after, before);
                 Ok(())
             }
             Self::ApplyFactionPower { before, .. } => {
@@ -1201,9 +1335,7 @@ impl BuilderCommand {
             }
             Self::BulkEditWorlds { before, .. } => {
                 for (wid, prev) in before {
-                    if let Ok(w) = world_mut(sector, wid) {
-                        *w = prev.clone();
-                    }
+                    let _ = replace_world(sector, wid, prev.clone());
                 }
                 Ok(())
             }
@@ -1363,10 +1495,11 @@ pub(crate) mod tests {
                 a: a.clone(),
                 b: b.clone(),
             },
-            BuilderCommand::ReplaceSystem {
-                coord: HexCoord { q: 0, r: 0 },
-                new_system: Box::new(system.clone()),
-                before: None,
+            BuilderCommand::ReplaceSystems {
+                systems: vec![system.clone()],
+                new_factions: Vec::new(),
+                before: Vec::new(),
+                before_factions: Vec::new(),
             },
             BuilderCommand::AddWorld {
                 system: a.clone(),
@@ -1419,11 +1552,6 @@ pub(crate) mod tests {
                 world: wid.clone(),
                 before: None,
                 after: Vec::new(),
-            },
-            BuilderCommand::SetWorldConflict {
-                world: wid.clone(),
-                before: None,
-                after: ConflictState::default(),
             },
             BuilderCommand::SetSystemConflict {
                 system: a.clone(),
@@ -1510,6 +1638,11 @@ pub(crate) mod tests {
                 before: None,
                 after: Box::new(s.chronicle.clone()),
             },
+            BuilderCommand::EditEvent {
+                index: 0,
+                before: None,
+                after: None,
+            },
             BuilderCommand::BulkEditWorlds {
                 before: Vec::new(),
                 after: Vec::new(),
@@ -1531,7 +1664,8 @@ pub(crate) mod tests {
         (s, all)
     }
 
-    /// D-S1/D3: every variant must classify into a *non-empty* dependency set.
+    /// D-S1/D3: every variant must classify into a *non-empty* dependency set,
+    /// except those that only touch the chronicle.
     /// The exhaustive `match` already forces an arm per variant, but cannot
     /// catch an arm that returns `&[]` (which would silently skip derivation
     /// invalidation). Constructing one of each also documents the full command
@@ -1545,9 +1679,14 @@ pub(crate) mod tests {
             "add the new BuilderCommand variant to this exhaustive list"
         );
         for cmd in &all {
-            assert!(
-                !cmd.dep_classes().is_empty(),
-                "{cmd:?} returned an empty dep_classes() — derivations would never invalidate"
+            let chronicle = matches!(
+                cmd,
+                BuilderCommand::EditChronicle { .. } | BuilderCommand::EditEvent { .. }
+            );
+            assert_eq!(
+                cmd.dep_classes().is_empty(),
+                chronicle,
+                "{cmd:?}: derivations must invalidate, unless only the chronicle changes"
             );
         }
     }
@@ -1627,29 +1766,6 @@ pub(crate) mod tests {
         // revert restores the pre-apply snapshot captured on apply
         cmd.revert(&mut s).unwrap();
         assert_eq!(s.factions[0].power.military, 7.0);
-    }
-
-    #[test]
-    fn replace_system_round_trip() {
-        let mut s = empty();
-        let a = s.add_system(HexCoord { q: 1, r: 1 }, "A").unwrap();
-        let new_sys = GeneratedSystem::new_at(
-            sectorforge::ids::system_id(99),
-            99,
-            HexCoord { q: 1, r: 1 },
-            "Replacement",
-        );
-        let mut cmd = BuilderCommand::ReplaceSystem {
-            coord: HexCoord { q: 1, r: 1 },
-            new_system: Box::new(new_sys),
-            before: None,
-        };
-        cmd.apply(&mut s).unwrap();
-        assert!(s.systems.iter().any(|x| x.id != a));
-        assert!(s.systems.iter().any(|x| &*x.name == "Replacement"));
-        cmd.revert(&mut s).unwrap();
-        assert!(s.systems.iter().any(|x| x.id == a));
-        assert!(!s.systems.iter().any(|x| &*x.name == "Replacement"));
     }
 
     #[test]
@@ -2324,6 +2440,59 @@ pub(crate) mod tests {
         assert_eq!(s.chronicle.events.len(), 1);
         cmd.revert(&mut s).unwrap();
         assert!(s.chronicle.events.is_empty());
+    }
+
+    #[test]
+    fn edit_event_adds_changes_and_removes_one_event() {
+        use sectorforge::history::{EventKind, HistoryAnchor, HistoryEvent};
+        let event = |id: &str| {
+            Box::new(HistoryEvent {
+                id: id.into(),
+                date: "M41.000".into(),
+                era_id: String::new(),
+                era_label: String::new(),
+                relative_year: 0,
+                anchor: HistoryAnchor::Sector,
+                kind: EventKind::Foundation,
+                summary: String::new(),
+                narrative: String::new(),
+                factions: Vec::new(),
+                entities: Vec::new(),
+                consequences: Vec::new(),
+                weight: 10,
+                manual: true,
+            })
+        };
+        let mut s = empty();
+        s.chronicle.events = ["a", "b", "c"].map(|id| *event(id)).to_vec();
+        let shown = |s: &GeneratedSector| {
+            let events = s.chronicle.events.iter();
+            events
+                .map(|e| format!("{}{}", e.id, e.weight))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut heavier = event("b");
+        heavier.weight = 90;
+        for (index, before, after, result) in [
+            (1, None, Some(event("new")), "a10 new10 b10 c10"),
+            (1, Some(event("b")), Some(heavier), "a10 b90 c10"),
+            (1, Some(event("b")), None, "a10 c10"),
+            // The event moved since the command was made.
+            (0, Some(event("c")), None, "a10 b10"),
+        ] {
+            let mut cmd = BuilderCommand::EditEvent {
+                index,
+                before,
+                after,
+            };
+            cmd.apply(&mut s).unwrap();
+            assert_eq!(shown(&s), result);
+            cmd.revert(&mut s).unwrap();
+            if index == 1 {
+                assert_eq!(shown(&s), "a10 b10 c10");
+            }
+        }
     }
 
     #[test]
