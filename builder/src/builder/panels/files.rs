@@ -276,6 +276,14 @@ pub fn save_one(state: &mut BuilderState, rel: &str) -> Result<(), String> {
         return Err("this file was also changed in another tab or by another program. Copy your lines, save the project, press Revert, and add them again.".into());
     }
 
+    if rel == "sectorforge.toml" {
+        if let Some(file) = project_io::unsaved_list_left_out(state, &text) {
+            return Err(format!(
+                "{file} has unsaved changes. Save the project first, then this file."
+            ));
+        }
+    }
+
     // Keep the typed catalogs in sync with the hand edit. First, because a file that
     // they cannot read would keep the project from opening, and the next save of the
     // project would replace it.
@@ -530,6 +538,33 @@ mod tests {
         project_io::save_project(&mut state).unwrap();
         let text = &state.toml_editor.open["relations.toml"].buffer;
         assert!(text.contains("feed_conflict = true"), "{text}");
+    }
+
+    #[test]
+    fn an_open_text_shows_what_another_program_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut state = open_text(root);
+        let file = root.join("relations.toml");
+        // Only a comment is new, so nothing changes in the panels.
+        let theirs = format!("# theirs\n{}", std::fs::read_to_string(&file).unwrap());
+        std::fs::write(&file, &theirs).unwrap();
+        let old = [("relations.toml".into(), std::time::UNIX_EPOCH)].into();
+        let watcher = crate::builder::file_watcher::FileWatcher::new(root.into(), old);
+        state.file_watcher = Some(watcher);
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // one look a second
+        project_io::drain_watcher_events(&mut state);
+        assert_eq!(state.toml_editor.open["relations.toml"].buffer, theirs);
+
+        // A text with lines of its own stays, and stays unsaved.
+        let open = state.toml_editor.open.get_mut("relations.toml").unwrap();
+        open.buffer.push_str("# mine");
+        std::fs::write(&file, "[relations]\nfeed_conflict = true\n").unwrap();
+        super::super::conflict_resolver::reload(&mut state, "relations.toml");
+        assert!(state.data_catalogs.relations.as_ref().unwrap().feed_conflict);
+        let open = &state.toml_editor.open["relations.toml"];
+        assert!(open.buffer.ends_with("# mine"));
+        assert!(state.has_unsaved_changes());
     }
 
     #[test]
