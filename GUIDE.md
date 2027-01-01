@@ -4531,6 +4531,10 @@ runs it.
   `serde`. Start it with `jobs::start_job` and add it to `run_job` in
   [builder/src/page.rs](builder/src/page.rs). Anything slow outside a job freezes the
   browser tab.
+- **A list that grows with the sector lays out only the rows in view**, with
+  `ScrollArea::show_rows`, as [relations_view.rs](viewer/src/app/relations_view.rs) does.
+  Everything else is laid out again for every picture: the 34,000 history events of an
+  80 x 80 sector stopped the page for minutes.
 - **Ask for files and folders through `gui_core::dialogs`.** `open_file` and
   `open_folder` get their answer in a later frame on a page. Call them in every frame
   with `clicked`, not only after the click.
