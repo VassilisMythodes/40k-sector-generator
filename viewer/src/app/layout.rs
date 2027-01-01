@@ -220,7 +220,8 @@ mod tests {
     use crate::route_planner::{plan_route, Metric, PickTarget};
     use crate::system_view::SystemSelection;
     use crate::theme::Theme;
-    use egui::{Color32, Pos2, Rect, Shape};
+    use egui::epaint::ClippedShape;
+    use egui::{Color32, Pos2, Rect};
 
     #[test]
     fn the_top_bar_has_two_lines_on_a_laptop() {
@@ -231,16 +232,25 @@ mod tests {
         assert_eq!(y("NEW"), y("EXPORT BUNDLE"));
     }
 
-    /// The colour at `at` after `shape` was painted over `below`.
-    fn cover(below: Color32, shape: &Shape, at: Pos2) -> Color32 {
-        let fill = match shape {
-            Shape::Vec(all) => return all.iter().fold(below, |c, s| cover(c, s, at)),
-            Shape::Rect(r) if r.rect.contains(at) => r.fill,
-            Shape::Circle(c) if c.center.distance(at) <= c.radius => c.fill,
-            Shape::Path(p) if p.visual_bounding_rect().contains(at) => p.fill,
-            _ => return below,
-        };
-        below.lerp_to_gamma(fill.to_opaque(), f32::from(fill.a()) / 255.0)
+    /// The colour at `at` after `shapes` were painted.
+    fn color_at(shapes: &[ClippedShape], at: Pos2) -> Color32 {
+        let here = shapes.iter().filter(|s| s.clip_rect.contains(at));
+        let mut next: Vec<_> = here.map(|s| &s.shape).rev().collect();
+        let mut color = Color32::BLACK;
+        while let Some(shape) = next.pop() {
+            let fill = match shape {
+                egui::Shape::Vec(all) => {
+                    next.extend(all.iter().rev());
+                    continue;
+                }
+                egui::Shape::Rect(r) if r.rect.contains(at) => r.fill,
+                egui::Shape::Circle(c) if c.center.distance(at) <= c.radius => c.fill,
+                egui::Shape::Path(p) if p.visual_bounding_rect().contains(at) => p.fill,
+                _ => continue,
+            };
+            color = color.lerp_to_gamma(fill.to_opaque(), f32::from(fill.a()) / 255.0);
+        }
+        color
     }
 
     /// The program with something chosen in every view.
@@ -299,7 +309,7 @@ mod tests {
         ctx: &egui::Context,
         height: f32,
         times: usize,
-    ) -> Vec<egui::epaint::ClippedShape> {
+    ) -> Vec<ClippedShape> {
         let mut shapes = Vec::new();
         for _ in 0..times {
             let input = egui::RawInput {
@@ -349,7 +359,7 @@ mod tests {
             app.view = view;
             let shapes = pictures(&mut app, &ctx, 2000.0, 3);
             let texts = shapes.iter().filter_map(|s| match &s.shape {
-                Shape::Text(t) => Some(t.galley.text()),
+                egui::Shape::Text(t) => Some(t.galley.text()),
                 _ => None,
             });
             // The reports have the same HEALTH FLAGS.
@@ -375,14 +385,15 @@ mod tests {
                 theme.apply(&ctx);
                 let shapes = pictures(&mut app, &ctx, 2000.0, 3);
                 for (i, s) in shapes.iter().enumerate() {
-                    let Shape::Text(t) = &s.shape else { continue };
+                    let egui::Shape::Text(t) = &s.shape else {
+                        continue;
+                    };
                     let text = t.galley.text().trim();
                     let at = t.visual_bounding_rect().center();
                     if text.chars().count() < 2 || !s.clip_rect.contains(at) {
                         continue;
                     }
-                    let below = shapes[..i].iter().filter(|s| s.clip_rect.contains(at));
-                    let below = below.fold(Color32::BLACK, |c, s| cover(c, &s.shape, at));
+                    let below = color_at(&shapes[..i], at);
                     for section in &t.galley.job.sections {
                         let color = match section.format.color {
                             Color32::PLACEHOLDER => t.fallback_color,

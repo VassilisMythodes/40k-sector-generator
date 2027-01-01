@@ -522,6 +522,7 @@ mod tests {
             .worlds
             .is_empty());
     }
+
     #[test]
     fn a_long_word_stays_on_one_line_of_the_panel() {
         let mut app = app_with_two_systems();

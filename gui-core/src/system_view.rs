@@ -293,7 +293,7 @@ impl SystemGeom {
         // (e.g. 2:1 wide preview) don't draw planets taller than the viewport.
         let base_dim = side.min(height);
         let star_r = base_dim * 0.065;
-        let planet_r = (base_dim * 0.04).max(16.0);
+        let mut planet_r = (base_dim * 0.04).max(16.0);
         let (orbit_base, orbit_step) = match layout {
             SystemLayout::Orbital => {
                 let usable = base_dim * 0.45;
@@ -309,7 +309,9 @@ impl SystemGeom {
                 let right_pad = planet_r * 2.2 + 8.0;
                 let star_x = left_pad;
                 let usable = (side - left_pad - right_pad).max(planet_r * 2.5);
-                let step = (usable / max_orbit).max(planet_r * 2.5);
+                let step = usable / max_orbit;
+                // With many orbits the planets get smaller, else the last ones are out of view.
+                planet_r = planet_r.min(step / 2.5);
                 (star_x, step)
             }
         };
@@ -379,11 +381,11 @@ mod tests {
 
     #[test]
     fn the_name_of_the_last_world_fits_into_the_picture() {
-        let mut system = sys_with_world(3);
-        system.worlds[0].name = "Howling Octavia".into();
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
-        for side in [400.0, 800.0, 1200.0] {
+        for (orbit, side) in [(3, 400.0), (3, 800.0), (20, 400.0), (20, 1200.0)] {
+            let mut system = sys_with_world(orbit);
+            system.worlds[0].name = "Howling Octavia".into();
             let view = SystemView {
                 system: &system,
                 selected: SystemSelection::None,
@@ -401,7 +403,7 @@ mod tests {
                 _ => None,
             });
             let end = ends.fold(0.0, f32::max);
-            assert!(end <= side, "{end} {side}");
+            assert!(end <= side, "{orbit}: {end} {side}");
         }
     }
 
