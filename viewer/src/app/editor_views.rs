@@ -52,25 +52,25 @@ impl App {
                 });
             });
 
-        TopBottomPanel::bottom("edit_controls")
-            .frame(
-                egui::Frame::none()
-                    .fill(palette::chrome_bg())
-                    .inner_margin(6.0),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
-                    ui.add(
-                        egui::Slider::new(&mut self.editor.hex_size, 20.0..=80.0).show_value(false),
-                    );
-                    use editor::state::Tab;
-                    if matches!(self.editor.tab, Tab::Map | Tab::Routes) {
+        use editor::state::Tab;
+        if matches!(self.editor.tab, Tab::Map | Tab::Routes) {
+            TopBottomPanel::bottom("edit_controls")
+                .frame(
+                    egui::Frame::none()
+                        .fill(palette::chrome_bg())
+                        .inner_margin(6.0),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
+                        let sizes = 20.0..=80.0;
+                        let size = &mut self.editor.hex_size;
+                        ui.add(egui::Slider::new(size, sizes).show_value(false));
                         ui.separator();
                         editor::show_tools(ui, &mut self.editor);
-                    }
+                    });
                 });
-            });
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(palette::chrome_bg()))
@@ -308,5 +308,9 @@ mod tests {
         let (texts, _) = draw([1100.0, 650.0], |ctx| app.draw_edit_layout(ctx));
         let y = |label| find(&texts, label).pos.y;
         assert!((y("DELETE") - y("HEX SIZE")).abs() < 10.0);
+
+        app.editor.tab = Tab::Factions;
+        let (texts, _) = draw([1100.0, 650.0], |ctx| app.draw_edit_layout(ctx));
+        assert!(texts.iter().all(|t| t.galley.text() != "HEX SIZE"));
     }
 }

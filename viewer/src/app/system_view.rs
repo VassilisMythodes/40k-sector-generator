@@ -522,6 +522,26 @@ mod tests {
             .worlds
             .is_empty());
     }
+    #[test]
+    fn a_long_word_stays_on_one_line_of_the_panel() {
+        let mut app = app_with_two_systems();
+        let sector = app.editor.sector.as_mut().unwrap();
+        sector.systems[0].control.state = Some(sectorforge::sector_model::SystemState::Quarantined);
+        app.editor.mark_dirty();
+        app.sync_derived_sector();
+        // The panel has the width that it had in SECTOR.
+        let mut sector_first = [true, true, false, false].into_iter();
+        let (texts, _) = crate::editor::draw([1366.0, 2000.0], |ctx| {
+            if sector_first.next().unwrap() {
+                app.draw_sector_layout(ctx);
+            } else {
+                app.draw_system_layout(ctx, &system_id(1), SystemSelection::None);
+            }
+        });
+        let word = crate::editor::find(&texts, "QUARANTINED");
+        assert_eq!(word.galley.rows.len(), 1);
+    }
+
     /// They stand at half the height of the picture, which is higher than the window.
     #[test]
     fn a_low_window_shows_the_worlds() {

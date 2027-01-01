@@ -306,7 +306,7 @@ impl SystemGeom {
                 // and a small breathing gap. Right pad reserves room for the
                 // outermost planet disc + its name label.
                 let left_pad = star_r * 1.5 + 8.0;
-                let right_pad = planet_r * 1.8 + 8.0;
+                let right_pad = planet_r * 2.2 + 8.0;
                 let star_x = left_pad;
                 let usable = (side - left_pad - right_pad).max(planet_r * 2.5);
                 let step = (usable / max_orbit).max(planet_r * 2.5);
@@ -375,6 +375,34 @@ mod tests {
         w.orbit = orbit;
         sys.worlds.push(w);
         sys
+    }
+
+    #[test]
+    fn the_name_of_the_last_world_fits_into_the_picture() {
+        let mut system = sys_with_world(3);
+        system.worlds[0].name = "Howling Octavia".into();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        for side in [400.0, 800.0, 1200.0] {
+            let view = SystemView {
+                system: &system,
+                selected: SystemSelection::None,
+                side,
+                height: side,
+                layout: SystemLayout::Horizontal,
+            };
+            let mut view = Some(view);
+            let output = ctx.run(Default::default(), |ctx| {
+                let panel = egui::CentralPanel::default().frame(egui::Frame::none());
+                panel.show(ctx, |ui| view.take().unwrap().show(ui));
+            });
+            let ends = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.visual_bounding_rect().right()),
+                _ => None,
+            });
+            let end = ends.fold(0.0, f32::max);
+            assert!(end <= side, "{end} {side}");
+        }
     }
 
     #[test]
