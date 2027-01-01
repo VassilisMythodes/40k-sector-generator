@@ -271,8 +271,11 @@ pub fn save_one(state: &mut BuilderState, rel: &str) -> Result<(), String> {
     if let Some(msg) = validate_toml(&text) {
         return Err(format!("invalid TOML — fix before saving: {msg}"));
     }
-    // The text does not have that change and would take it back.
-    if project_io::reload_changes(state, rel, &before) == Some(true) {
+    // The text does not have that change and would take it back. The panels do not show comments,
+    // nor files like segmentum.toml.
+    let abs = root.join(rel);
+    let changed = sectorforge::fs::read_to_string(&abs).is_ok_and(|now| now != before);
+    if changed || project_io::reload_changes(state, rel, &before) == Some(true) {
         return Err("this file was also changed in another tab or by another program. Copy your lines, save the project, press Revert, and add them again.".into());
     }
 
@@ -291,14 +294,13 @@ pub fn save_one(state: &mut BuilderState, rel: &str) -> Result<(), String> {
         format!("cannot be read — fix before saving: {message}")
     })?;
 
-    let abs = root.join(rel);
     project_io::atomic_write(&abs, text.as_bytes()).map_err(|e| e.to_string())?;
     if let Some(b) = state.toml_editor.open.get_mut(rel) {
         b.mark_saved();
         b.revalidate();
     }
     state.dirty_files.remove(rel);
-    project_io::refresh_watcher_baseline(state);
+    project_io::refresh_watcher_baseline(state, rel);
     Ok(())
 }
 
@@ -480,6 +482,26 @@ mod tests {
         let open = &state.toml_editor.open["relations.toml"];
         assert!(open.buffer.ends_with("# mine"));
         assert!(state.has_unsaved_changes());
+    }
+
+    #[test]
+    fn a_text_does_not_overwrite_what_the_panels_do_not_show() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut state = open_text(root);
+        // The settings do not name this one.
+        std::fs::write(root.join("segmentum.toml"), "title = \"S\"\n").unwrap();
+        state.selected_file = Some("segmentum.toml".into());
+        ensure_selected_open(&mut state).unwrap();
+        for rel in ["segmentum.toml", "relations.toml"] {
+            let file = root.join(rel);
+            let theirs = format!("# theirs\n{}", std::fs::read_to_string(&file).unwrap());
+            std::fs::write(&file, &theirs).unwrap();
+            let open = state.toml_editor.open.get_mut(rel).unwrap();
+            open.buffer.push_str("# mine");
+            assert!(save_one(&mut state, rel).is_err(), "{rel}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+        }
     }
 
     #[test]

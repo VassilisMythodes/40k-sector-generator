@@ -419,7 +419,7 @@ fn save(state: &mut BuilderState, rel: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     state.dirty_files.remove(rel);
     project_io::refresh_open_texts(state);
-    project_io::refresh_watcher_baseline(state);
+    project_io::refresh_watcher_baseline(state, rel);
     Ok(())
 }
 

@@ -61,8 +61,9 @@ impl FileWatcher {
     }
 }
 
-/// Pure pass over `baseline`: returns the files whose mtime advanced and
-/// updates `baseline` in-place with the new values.
+/// Pure pass over `baseline`: returns the files with another mtime and
+/// updates `baseline` in-place with the new values. An older file from a
+/// backup counts too.
 pub(crate) fn scan_once(
     root: &Utf8Path,
     baseline: &mut BTreeMap<String, SystemTime>,
@@ -77,7 +78,7 @@ pub(crate) fn scan_once(
             continue;
         };
         let Ok(now) = meta.modified() else { continue };
-        if now > *last {
+        if now != *last {
             updates.push((rel.clone(), now));
         }
     }

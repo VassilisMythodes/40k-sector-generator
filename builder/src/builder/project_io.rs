@@ -112,12 +112,8 @@ pub fn new_project(opts: NewProjectOptions) -> Result<BuilderState, BuilderError
     }
 
     if let Some(preset_id) = opts.preset.as_deref() {
-        sectorforge::presets::scaffold_to_dir(preset_id, &dest, Some(&opts.seed)).map_err(|e| {
-            BuilderError::ParseFailed {
-                file: dest.to_string(),
-                message: e.to_string(),
-            }
-        })?;
+        sectorforge::presets::scaffold_to_dir(preset_id, &dest, Some(&opts.seed))
+            .map_err(|e| BuilderError::Refused(e.to_string()))?;
     } else {
         scaffold_blank(&opts)?;
     }
@@ -367,6 +363,9 @@ fn default_starter_roster() -> Vec<FactionDef> {
 pub fn open_project(project_dir: &Utf8Path) -> Result<BuilderState, BuilderError> {
     let input: ProjectInput = load_project(project_dir).map_err(map_load_err)?;
     let catalogs = catalogs_from_input(&input);
+    // §P4 + §P5: snapshot mtimes for every file the loader hashed, and for the
+    // sector before it is read.
+    let mtimes = watched_mtimes(&input.root_dir, &input.config, input.input_digests.keys());
     let sector = load_or_blank_sector(&input)?;
 
     let index = BuilderIndex::rebuild(&sector);
@@ -397,12 +396,10 @@ pub fn open_project(project_dir: &Utf8Path) -> Result<BuilderState, BuilderError
         state.feedback.modal = Some(ModalKind::Message(format!("{fault}\n\n{fix}{map}")));
     }
 
-    // §P4 + §P5: snapshot mtimes for every file the loader hashed and start
-    // the polling watcher so external edits surface as ConflictResolver or
+    // Start the polling watcher so external edits surface as ConflictResolver or
     // silent reloads.
-    let mtimes = collect_mtimes(&root, input.input_digests.keys());
-    state.file_mtimes = mtimes.clone();
-    state.file_watcher = Some(super::file_watcher::FileWatcher::new(root.clone(), mtimes));
+    state.file_mtimes = mtimes;
+    restart_watcher(&mut state);
 
     // §P6: push the open path onto the MRU.
     push_recent_silent(&root);
@@ -426,11 +423,37 @@ pub fn save_project(state: &mut BuilderState) -> Result<(), BuilderError> {
 /// §P3: write the project to a specific root. Updates `state.project_path` and
 /// clears the dirty flag on success.
 pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), BuilderError> {
+    if state.project_path.as_deref() == Some(root) {
+        refuse_unseen_changes(state, root)?;
+    }
+    fs::create_dir_all(Path::new(root.as_str()))?;
+    let mut digests: BTreeMap<String, String> = BTreeMap::new();
+
+    let rel_dir = state.config.inputs.world_data_dir.trim_end_matches('/');
+    let worlds_rel = format!("{rel_dir}/worlds.toml");
+    if state.data_catalogs.worlds.is_none() {
+        // A sector that began on the empty map has none, and without it nobody could open the
+        // project again.
+        let file = root.join(&worlds_rel);
+        let text = if fs::exists(&file) {
+            fs::read_to_string(&file)?
+        } else {
+            base_worlds()?
+        };
+        write_and_digest(
+            root,
+            Utf8Path::new(&worlds_rel),
+            text.as_bytes(),
+            &mut digests,
+        )?;
+        if let Err(e) = reload_catalog(state, &worlds_rel, &text) {
+            state.feedback.last_catalog_error = Some(e.to_string());
+        }
+    }
+
     // Refresh the in-sector economy / relations / chronicle first so
     // `sector.json` never persists a value an un-viewed edit left stale.
     state.refresh_for_save();
-    fs::create_dir_all(Path::new(root.as_str()))?;
-    let mut digests: BTreeMap<String, String> = BTreeMap::new();
 
     // An undo can take back a catalog that `[inputs]` already names. Without its
     // file the project would not open again. `state` keeps the path for a redo.
@@ -458,20 +481,8 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     save_as_read(root, "sectorforge.toml", &config, read, &mut digests)?;
 
     // Worlds catalog (mandatory).
-    let rel_dir = state.config.inputs.world_data_dir.trim_end_matches('/');
-    let rel = format!("{rel_dir}/worlds.toml");
     if let Some(worlds) = &state.data_catalogs.worlds {
-        save_worlds(root, &rel, worlds, &mut digests)?;
-    } else {
-        // A sector that began on the empty map has none, and without it nobody could open the
-        // project again.
-        let file = root.join(&rel);
-        let text = if fs::exists(&file) {
-            fs::read_to_string(&file)?
-        } else {
-            base_worlds()?
-        };
-        write_and_digest(root, Utf8Path::new(&rel), text.as_bytes(), &mut digests)?;
+        save_worlds(root, &worlds_rel, worlds, &mut digests)?;
     }
 
     // Optional referenced catalogs — only written when `[inputs]` actually
@@ -593,7 +604,7 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     s.manifest.route_count = s.routes.len();
 
     let sector_text = serde_json::to_string_pretty(&*state.sector)?;
-    atomic_write(&out_dir.join("sector.json"), sector_text.as_bytes())?;
+    write_if_changed(&out_dir.join("sector.json"), sector_text.as_bytes())?;
 
     if state.config.outputs.write_manifest {
         let manifest_text = serde_json::to_string_pretty(&state.sector.manifest)?;
@@ -607,12 +618,8 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
 
     // Refresh the mtime snapshot + restart the watcher so its baseline does
     // not immediately fire on our own writes.
-    let mtimes = collect_mtimes(root, digests.keys());
-    state.file_mtimes = mtimes.clone();
-    state.file_watcher = Some(super::file_watcher::FileWatcher::new(
-        root.to_path_buf(),
-        mtimes,
-    ));
+    state.file_mtimes = watched_mtimes(root, &state.config, digests.keys());
+    restart_watcher(state);
     push_recent_silent(root);
 
     Ok(())
@@ -633,20 +640,44 @@ pub(crate) fn refresh_open_texts(state: &mut BuilderState) {
     }
 }
 
-/// §PF5: re-snapshot the mtimes of every tracked file and restart the watcher.
+/// §PF5: re-snapshot the mtime of the file `rel` and restart the watcher.
 ///
 /// The §PF2 raw editor writes individual config files directly (not through
 /// `save_project`), so without this the watcher's stale baseline would fire a
 /// spurious [`super::ModalKind::ConflictResolver`] on the builder's own write.
-/// Mirrors the watcher refresh `save_project_as` performs after a full save.
-pub fn refresh_watcher_baseline(state: &mut BuilderState) {
-    let Some(root) = state.project_path.clone() else {
-        return;
+/// The other files keep their time: one may have changed just now.
+pub fn refresh_watcher_baseline(state: &mut BuilderState, rel: &str) {
+    if let Some(root) = &state.project_path {
+        let now = collect_mtimes(root, [&rel.to_string()]);
+        state.file_mtimes.extend(now);
+        restart_watcher(state);
+    }
+}
+
+fn restart_watcher(state: &mut BuilderState) {
+    if let Some(root) = state.project_path.clone() {
+        let known = state.file_mtimes.clone();
+        state.file_watcher = Some(super::file_watcher::FileWatcher::new(root, known));
+    }
+}
+
+/// What another window or program has saved is not overwritten before the user knows about it.
+/// The watcher looks only once a second, and its question may still be open. It tells the user
+/// after this error.
+fn refuse_unseen_changes(state: &mut BuilderState, root: &Utf8Path) -> Result<(), BuilderError> {
+    let changed = super::file_watcher::scan_once(root, &mut state.file_mtimes.clone());
+    let unseen = changed.into_iter().find(|file| {
+        let text = fs::read_to_string(root.join(&file.rel_path));
+        !text.is_ok_and(|text| reload_changes(state, &file.rel_path, &text) == Some(false))
+    });
+    let Some(file) = unseen else {
+        return Ok(());
     };
-    let keys: Vec<String> = state.file_mtimes.keys().cloned().collect();
-    let mtimes = collect_mtimes(&root, keys.iter());
-    state.file_mtimes = mtimes.clone();
-    state.file_watcher = Some(super::file_watcher::FileWatcher::new(root, mtimes));
+    restart_watcher(state);
+    Err(BuilderError::Refused(format!(
+        "{} was also changed in another tab or by another program. Nothing was overwritten",
+        file.rel_path
+    )))
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -710,21 +741,33 @@ pub(crate) fn load_base_catalogs_from(
     Some((catalogs, input.config.inputs))
 }
 
+/// The file of the sector, from the folder of the project.
+fn sector_file(config: &AppConfig) -> String {
+    match config.outputs.directory.trim_end_matches('/') {
+        "" => "sector.json".into(),
+        folder => format!("{folder}/sector.json"),
+    }
+}
+
 fn load_or_blank_sector(input: &ProjectInput) -> Result<GeneratedSector, BuilderError> {
-    let candidate = input
-        .root_dir
-        .join(input.config.outputs.directory.trim_end_matches('/'))
-        .join("sector.json");
-    let settings = &input.config.generation;
-    let mut sector = if fs::is_file(&candidate) {
-        let text = fs::read_to_string(Path::new(candidate.as_str()))?;
-        serde_json::from_str(&text).map_err(|e| BuilderError::ParseFailed {
-            file: candidate.to_string(),
-            message: e.to_string(),
-        })?
+    let candidate = input.root_dir.join(sector_file(&input.config));
+    let text = if fs::is_file(&candidate) {
+        Some(fs::read_to_string(&candidate)?)
     } else {
-        let project = &input.config.project;
-        GeneratedSector::empty(&project.id, &project.title, &settings.seed, 0, 0)
+        None
+    };
+    read_sector(&input.config, text.as_deref()).map_err(|e| BuilderError::ParseFailed {
+        file: candidate.to_string(),
+        message: e.to_string(),
+    })
+}
+
+/// The sector in `text`, or an empty one.
+fn read_sector(config: &AppConfig, text: Option<&str>) -> serde_json::Result<GeneratedSector> {
+    let (project, settings) = (&config.project, &config.generation);
+    let mut sector = match text {
+        Some(text) => serde_json::from_str(text)?,
+        None => GeneratedSector::empty(&project.id, &project.title, &settings.seed, 0, 0),
     };
     if sector.systems.is_empty() && sector.regions.is_empty() {
         let side = settings.sector_width.max(settings.sector_height);
@@ -830,15 +873,20 @@ fn write_and_digest(
     if let Some(parent) = target.parent() {
         fs::create_dir_all(Path::new(parent.as_str()))?;
     }
-    // A new file time would make other windows look at the file.
-    if fs::read(&target).ok().as_deref() != Some(bytes) {
-        atomic_write(&target, bytes)?;
-    }
+    write_if_changed(&target, bytes)?;
     digests.insert(
         rel.to_string(),
         format!("blake3:{}", sectorforge::rng::digest_bytes(bytes)),
     );
     Ok(())
+}
+
+/// A new file time would make other windows look at the file.
+fn write_if_changed(target: &Utf8Path, bytes: &[u8]) -> std::io::Result<()> {
+    if fs::read(target).ok().as_deref() == Some(bytes) {
+        return Ok(());
+    }
+    atomic_write(target, bytes)
 }
 
 /// Write `bytes` to `target` atomically (write to a sibling temp file, then
@@ -882,6 +930,19 @@ where
     out
 }
 
+/// The times of the files `rels` and of the sector, which may not be there yet.
+fn watched_mtimes<'a>(
+    root: &Utf8Path,
+    config: &AppConfig,
+    rels: impl IntoIterator<Item = &'a String>,
+) -> BTreeMap<String, std::time::SystemTime> {
+    let sector = sector_file(config);
+    let mut times = collect_mtimes(root, [&sector]);
+    times.entry(sector).or_insert(std::time::UNIX_EPOCH);
+    times.extend(collect_mtimes(root, rels));
+    times
+}
+
 /// §P6: best-effort MRU push. Failures are swallowed because preferences are
 /// non-critical — a missing home folder or unreadable file must not block a
 /// successful open/save.
@@ -894,39 +955,60 @@ fn push_recent_silent(root: &Utf8Path) {
 /// §P5: drain pending file changes from the active watcher and merge them
 /// into `state`. A file that says what `state` already holds is skipped.
 /// When the in-memory buffer is clean (`!state.dirty`) the
-/// affected catalog is silently reloaded; otherwise the first dirty
-/// collision raises [`ModalKind::ConflictResolver`] and remaining events
-/// stay queued until the user has answered it.
+/// affected catalog is silently reloaded, and the sector with a message;
+/// otherwise the first dirty collision raises [`ModalKind::ConflictResolver`]
+/// and remaining events stay queued until the user has answered it.
 ///
 /// The caller wires this into the GUI's per-frame update.
 pub fn drain_watcher_events(state: &mut BuilderState) {
+    // An export may be in the middle of writing the sector into the folder of the project.
+    state.export.pump();
+    if state.export.is_running() {
+        return;
+    }
     while state.feedback.modal.is_none() {
         let watcher = state.file_watcher.as_mut();
         let Some(ev) = watcher.and_then(super::file_watcher::FileWatcher::next_change) else {
             return;
         };
-        // Update the recorded mtime so the next tick doesn't refire.
-        state.file_mtimes.insert(ev.rel_path.clone(), ev.mtime);
+        let rel = ev.rel_path;
         refresh_open_texts(state);
         let root = state.project_path.as_ref();
-        let text = root.and_then(|root| fs::read_to_string(root.join(&ev.rel_path)).ok());
-        if let Some(text) = &text {
-            if reload_changes(state, &ev.rel_path, text) == Some(false) {
-                continue;
-            }
-        }
-        if state.dirty || state.dirty_files.contains(&ev.rel_path) {
+        let text = root.and_then(|root| fs::read_to_string(root.join(&rel)).ok());
+        let changes = text
+            .as_ref()
+            .and_then(|text| reload_changes(state, &rel, text));
+        if changes != Some(false) && (state.dirty || state.dirty_files.contains(&rel)) {
             // User has unsaved changes — defer to the resolver dialog.
-            state.feedback.modal = Some(super::ModalKind::ConflictResolver {
-                rel_path: ev.rel_path,
-            });
+            state.feedback.modal = Some(super::ModalKind::ConflictResolver { rel_path: rel });
             return;
+        }
+        // Not before the question is answered: until then no save may write this file.
+        state.file_mtimes.insert(rel.clone(), ev.mtime);
+        let is_sector = rel == sector_file(&state.config);
+        if changes == Some(false) {
+            if is_sector && state.export.exported.take().is_some() {
+                // That export lacks later edits, even if they were saved before it was written.
+                let text = text.as_deref().unwrap_or_default();
+                state.dirty |= reload_changes(state, &rel, text) == Some(true);
+            }
+            // An error about a file that was only half written.
+            let error = &mut state.feedback.last_catalog_error;
+            error.take_if(|error| error.contains(&rel));
+            continue;
         }
         // Clean buffer: silently re-read the catalog from disk.
         if let Some(text) = text {
-            match reload_catalog(state, &ev.rel_path, &text) {
+            match reload_catalog(state, &rel, &text) {
                 Ok(()) => {
                     state.feedback.last_catalog_error = None;
+                    if is_sector {
+                        state.feedback.modal = Some(ModalKind::Message(
+                            "The sector was changed in another tab or by another program. \
+                             The new version is open now, and undo starts again from here."
+                                .into(),
+                        ));
+                    }
                 }
                 Err(e) => {
                     state.feedback.last_catalog_error = Some(e.to_string());
@@ -939,6 +1021,16 @@ pub fn drain_watcher_events(state: &mut BuilderState) {
 /// Whether this text of a file says something else than the panels do. `None` if it
 /// cannot be read.
 pub(crate) fn reload_changes(state: &BuilderState, rel: &str, text: &str) -> Option<bool> {
+    if rel == sector_file(&state.config) {
+        let mut theirs = read_sector(&state.config, Some(text)).ok()?;
+        let mut same = |ours: &GeneratedSector| {
+            // Another window that saves only a list writes a new manifest.
+            theirs.manifest.clone_from(&ours.manifest);
+            serde_json::to_vec(&theirs).ok() == serde_json::to_vec(ours).ok()
+        };
+        let exported = state.export.exported.as_deref();
+        return Some(!same(&state.sector) && !exported.is_some_and(same));
+    }
     let mut after = BuilderState::new_blank("", "", "", 1, 1);
     after.project_path = state.project_path.clone();
     after.config = state.config.clone();
@@ -989,10 +1081,16 @@ pub fn reload_catalog(
     let old = state.data_catalogs.clone();
     read_catalog(state, rel, text)?;
     state.keep_reload(&old);
+    state.mark_validation_dirty();
     Ok(())
 }
 
 fn read_catalog(state: &mut BuilderState, rel: &str, text: &str) -> Result<(), CatalogReloadError> {
+    if rel == sector_file(&state.config) {
+        let sector = read_sector(&state.config, Some(text));
+        take_over(state, sector.map_err(|e| reload_err("the sector", rel, e))?);
+        return Ok(());
+    }
     if rel == "sectorforge.toml" {
         let config = read_config(text).map_err(|e| reload_err("AppConfig", rel, e))?;
         check_paths(&config).map_err(|e| reload_err("AppConfig", rel, e))?;
@@ -1125,6 +1223,27 @@ fn read_catalog(state: &mut BuilderState, rel: &str, text: &str) -> Result<(), C
         state.invalidate_all_derivations();
     }
     Ok(())
+}
+
+/// Puts a sector from a file in the place of the one in memory.
+fn take_over(state: &mut BuilderState, sector: GeneratedSector) {
+    state.sector = sector.into();
+    state.index = BuilderIndex::rebuild(&state.sector);
+    // The sector brings these along, with what the user has set by hand.
+    let ledger = &mut state.derivations;
+    for kind in [
+        DerivationKind::Economy,
+        DerivationKind::Relations,
+        DerivationKind::History,
+    ] {
+        ledger.fingerprints.remove(&kind);
+        ledger.stale.remove(&kind);
+    }
+    ledger.invalidate_all();
+    state.adopt_stored_derivations();
+    state.find_deleted_events();
+    // The undo steps belong to the old sector.
+    state.truncate_command_log(0);
 }
 
 /// The files that `[inputs]` names, by their keys.
@@ -1424,6 +1543,217 @@ mod tests {
         assert!(state.feedback.modal.is_none());
     }
 
+    /// A project with the systems Alpha and Beta, open in two windows.
+    fn two_windows(root: &Utf8Path) -> [BuilderState; 2] {
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        for (q, name) in [(0, "Alpha"), (2, "Beta")] {
+            let hex = sectorforge::sector_model::HexCoord { q, r: 0 };
+            state.sector.add_system(hex, name).unwrap();
+        }
+        save_project_as(&mut state, root).unwrap();
+        let windows = [(); 2].map(|()| open_project(root).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(50)); // for another file time
+        windows
+    }
+
+    fn rename(state: &mut BuilderState, system: usize, name: &str) {
+        let id = state.sector.systems[system].id.clone();
+        state.edit_system(id, |s| s.name = name.into()).unwrap();
+    }
+
+    fn names(state: &BuilderState) -> [&str; 2] {
+        [0, 1].map(|n| &*state.sector.systems[n].name)
+    }
+
+    fn look_at_the_disk(state: &mut BuilderState) {
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // one look a second
+        drain_watcher_events(state);
+    }
+
+    #[test]
+    fn a_sector_that_was_saved_elsewhere_is_taken_over() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let [mut here, mut there] = two_windows(root);
+        rename(&mut there, 0, "Theirs");
+        let added = crate::builder::BuilderCommand::AddSystem {
+            coord: sectorforge::sector_model::HexCoord { q: 1, r: 2 },
+            name: "New".into(),
+            result_id: None,
+        };
+        there.run(added).unwrap();
+        save_project(&mut there).unwrap();
+
+        look_at_the_disk(&mut here);
+        let said = here.feedback.modal.take();
+        assert!(matches!(said, Some(ModalKind::Message(_))), "{said:?}");
+        assert_eq!(names(&here), ["Theirs", "Beta"]);
+        assert_eq!(here.index.systems[&here.sector.systems[2].id], 2);
+        assert!(!here.has_unsaved_changes());
+
+        rename(&mut here, 1, "Mine");
+        save_project(&mut here).unwrap();
+        assert_eq!(names(&open_project(root).unwrap()), ["Theirs", "Mine"]);
+    }
+
+    #[test]
+    fn a_sector_that_was_saved_elsewhere_is_overwritten_only_after_an_answer() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let [mut here, mut there] = two_windows(root);
+        rename(&mut there, 0, "Theirs");
+        save_project(&mut there).unwrap();
+        rename(&mut here, 1, "Mine");
+
+        // Before the next look at the disk, and again while the question is open.
+        assert!(save_project(&mut here).is_err());
+        look_at_the_disk(&mut here);
+        let asked = &here.feedback.modal;
+        let Some(ModalKind::ConflictResolver { rel_path }) = asked else {
+            panic!("no question: {asked:?}");
+        };
+        assert_eq!(rel_path, "out/sector.json");
+        assert!(save_project(&mut here).is_err());
+        assert_eq!(names(&here), ["Alpha", "Mine"]);
+        assert_eq!(names(&open_project(root).unwrap()), ["Theirs", "Beta"]);
+
+        // Escape keeps what is here.
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let ctx = egui::Context::default();
+        for events in [vec![], vec![escape]] {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::Window::new("").show(ctx, |ui| {
+                    crate::builder::panels::conflict_resolver::show(ui, &mut here)
+                });
+            });
+        }
+        assert!(here.feedback.modal.is_none());
+        save_project(&mut here).unwrap();
+        assert_eq!(names(&open_project(root).unwrap()), ["Alpha", "Mine"]);
+
+        // "Reload from disk" in the other window.
+        rename(&mut there, 0, "Again");
+        let text = fs::read_to_string(root.join("out/sector.json")).unwrap();
+        reload_catalog(&mut there, "out/sector.json", &text).unwrap();
+        there.undo().unwrap();
+        assert_eq!(names(&there), ["Alpha", "Mine"]);
+    }
+
+    #[test]
+    fn an_own_save_or_export_is_no_change_from_outside() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let [mut state, _] = two_windows(root);
+        let export = |state: &mut BuilderState| {
+            let mut config = state.config.clone();
+            config.outputs.formats = vec![sectorforge::config::OutputFormat::Json];
+            let job = crate::builder::export_run::ExportJob {
+                sector: state.sector.share(),
+                config,
+                reports: None,
+                only: None,
+                dir: root.join("out"),
+            };
+            state.export.spawn_bundle(&egui::Context::default(), job);
+        };
+        let finish = |state: &mut BuilderState| {
+            while state.export.is_running() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                state.export.pump();
+            }
+        };
+
+        rename(&mut state, 0, "One");
+        save_project(&mut state).unwrap();
+        look_at_the_disk(&mut state);
+        assert!(state.feedback.modal.is_none());
+
+        // A save right after an export, and one before its end.
+        export(&mut state);
+        rename(&mut state, 0, "Two");
+        finish(&mut state);
+        save_project(&mut state).unwrap();
+        export(&mut state);
+        finish(&mut state);
+        rename(&mut state, 0, "Three");
+        state.dirty = false; // as if it had been saved before the export wrote its file
+        look_at_the_disk(&mut state);
+        assert!(state.feedback.modal.is_none(), "{:?}", state.feedback.modal);
+        assert!(state.has_unsaved_changes());
+        for name in ["Two", "One", "Alpha"] {
+            state.undo().unwrap();
+            assert_eq!(names(&state), [name, "Beta"]);
+        }
+    }
+
+    #[test]
+    fn a_sector_from_elsewhere_keeps_what_was_set_by_hand() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut there = crate::builder::smoke_test::generated();
+        save_project_as(&mut there, root).unwrap();
+        let mut here = open_project(root).unwrap();
+        here.recompute_economy();
+
+        let system = there.sector.systems[0].id.clone();
+        let falsified = sectorforge::economy::TitheStatus::Falsified;
+        (there.system_tithe_overrides).insert(system.clone(), falsified);
+        there.recompute_economy();
+        let deleted = crate::builder::BuilderCommand::EditEvent {
+            index: 0,
+            before: there.sector.chronicle.events.first().cloned().map(Box::new),
+            after: None,
+        };
+        there.run(deleted).unwrap();
+        save_project(&mut there).unwrap();
+        let text = fs::read_to_string(root.join("out/sector.json")).unwrap();
+        reload_catalog(&mut here, "out/sector.json", &text).unwrap();
+        let mut opened = open_project(root).unwrap();
+        let world = here.sector.systems[1].worlds[0].id.clone();
+        for state in [&mut here, &mut opened] {
+            state.remove_world(&world).unwrap();
+            state.refresh_for_save();
+        }
+        // The edit has reached all that it reaches in a project that was just opened.
+        let text = |state: &BuilderState| serde_json::to_string(&*state.sector).unwrap();
+        assert!(text(&here) == text(&opened));
+        let mut economy = here.sector.economy.systems.iter();
+        let status = economy
+            .find(|s| s.system_id == system)
+            .unwrap()
+            .tithe_status;
+        assert_eq!(status, falsified);
+    }
+
+    #[test]
+    fn a_broken_sector_file_leaves_the_map_alone() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let [mut state, _] = two_windows(root);
+        let file = root.join("out/sector.json");
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, &text[..text.len() / 2]).unwrap();
+        look_at_the_disk(&mut state);
+        assert_eq!(names(&state), ["Alpha", "Beta"]);
+        assert!(state.feedback.last_catalog_error.is_some());
+
+        // The other program was not done yet.
+        fs::write(&file, &text).unwrap();
+        look_at_the_disk(&mut state);
+        assert_eq!(state.feedback.last_catalog_error, None);
+        assert!(state.feedback.modal.is_none());
+    }
+
     #[test]
     fn a_save_leaves_files_alone_that_did_not_change() {
         let dir = td();
@@ -1606,8 +1936,18 @@ mod tests {
         let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
         let hex = sectorforge::sector_model::HexCoord { q: 0, r: 0 };
         state.sector.add_system(hex, "Alpha").unwrap();
+        state
+            .edit_catalogs(|lists| lists.catalogs.personae = Some(Default::default()))
+            .unwrap();
+        state.revalidate_now(); // it cannot, without a list
         save_project_as(&mut state, &root).unwrap();
         assert_eq!(open_project(&root).unwrap().sector.systems.len(), 1);
+
+        // It can generate worlds from now on.
+        assert!(state.data_catalogs.worlds.is_some() && !state.dirty);
+        assert!(state.feedback.validation_dirty_since.is_some());
+        state.undo().unwrap();
+        assert!(state.data_catalogs.worlds.is_some());
     }
 
     #[test]
