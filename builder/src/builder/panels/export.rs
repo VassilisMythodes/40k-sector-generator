@@ -304,7 +304,7 @@ fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
         labeled(
             ui,
             "Heatmap overlay",
-            "Colour systems by a chosen metric instead of faction; Off for a plain map (schema: heatmap).",
+            "Colour systems by a chosen metric instead of faction, in the PNG and in the SVG; Off for a plain map (schema: heatmap).",
             |ui| {
                 let prev = bm.heatmap;
                 ui_kit::combo("export_bitmap_heatmap", bm.heatmap.label()).show_ui(ui, |ui| {
