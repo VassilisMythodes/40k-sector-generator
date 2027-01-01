@@ -40,6 +40,8 @@ pub enum ModalKind {
         preset_id: String,
         dest: Utf8PathBuf,
         seed: String,
+        /// Why the last try created nothing.
+        error: Option<String>,
     },
     /// RANDOM.md §7.3: "Random sector" wizard. On confirm the host synthesises
     /// a fully-randomised project under a chosen folder, generates it, and
@@ -57,6 +59,8 @@ pub enum ModalKind {
         /// while the layout is fully rolled from the seed. `_full` (the
         /// default) means "every feature, balanced".
         baseline: String,
+        /// Why the last try created nothing.
+        error: Option<String>,
     },
     Message(String),
     /// §SR3: the sector of a found seed is being generated. It replaces the working sector, so
@@ -147,6 +151,12 @@ pub enum ConfirmAction {
     DeleteRelationDispositionRule(usize),
     /// Close the active workspace, which has unsaved changes.
     CloseWorkspace,
+    /// Open this project in the place of the open one, which has unsaved changes.
+    OpenProject(Utf8PathBuf),
+    /// ITERATIVE: drop the sector that the wizard is building.
+    DiscardIterative,
+    /// PROJECT → Generation: put the preview in the place of a sector with unsaved changes.
+    ApplyPreview,
 }
 
 impl ConfirmAction {
@@ -157,6 +167,9 @@ impl ConfirmAction {
         match self {
             Self::RevertToSnapshot(_) => "↩  Revert",
             Self::CloseWorkspace | Self::CloseSegmentum => "✖  Close",
+            Self::OpenProject(_) => "📂  Open",
+            Self::DiscardIterative => "✖  Discard",
+            Self::ApplyPreview => "Replace my sector",
             _ => "🗑  Delete",
         }
     }

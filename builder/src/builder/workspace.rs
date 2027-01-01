@@ -81,6 +81,12 @@ impl BuilderWorkspace {
         self.states.iter_mut()
     }
 
+    /// Whether closing the program now loses something in one of the tabs.
+    #[must_use]
+    pub fn has_unsaved_work(&self) -> bool {
+        self.states.iter().any(|s| s.unsaved_work().is_some())
+    }
+
     /// Push a new state onto the workspace and focus it. Returns the new
     /// active index. This is the §G6 "open in a new tab" entry point.
     pub fn push(&mut self, state: BuilderState) -> usize {

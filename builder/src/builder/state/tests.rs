@@ -2507,11 +2507,10 @@ mod iterative_gen_session {
             }
         };
 
-        // Nothing can be written below a file: the wizard stays, with its folder.
+        // Nothing can be written below a file: the wizard stays and asks for another folder.
         commit_to(&mut state, "file/project");
         assert!(state.feedback.last_command_error.is_some());
-        let session = state.iterative_gen.as_ref().unwrap();
-        assert_eq!(session.dest, Some(root.join("file/project")));
+        assert_eq!(state.iterative_gen.as_ref().unwrap().dest, None);
 
         commit_to(&mut state, "project");
         assert_eq!(state.project_path, Some(root.join("project")));

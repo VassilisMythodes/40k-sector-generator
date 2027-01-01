@@ -53,16 +53,23 @@ impl BuilderState {
         self.project_path.as_ref().map(ToString::to_string)
     }
 
-    /// What is lost when this project closes. "Save" leaves the segmentum alone,
-    /// because it has a file of its own.
+    /// What is lost when this project closes. "Save" leaves the segmentum and the wizard alone,
+    /// because they have files of their own.
     #[must_use]
     pub fn unsaved_work(&self) -> Option<&'static str> {
-        if self.has_unsaved_changes() {
-            Some("unsaved changes")
-        } else if self.segmentum.has_unsaved_changes() {
-            Some("unsaved changes in SEGMENTUM")
-        } else {
-            None
+        self.unsaved_work_and(self.wizard_under_way())
+    }
+
+    /// [`Self::unsaved_work`] when `wizard` says whether the wizard's sector is lost too: its
+    /// commit keeps it.
+    pub(crate) fn unsaved_work_and(&self, wizard: bool) -> Option<&'static str> {
+        let segmentum = self.segmentum.has_unsaved_changes();
+        match (self.has_unsaved_changes(), segmentum, wizard) {
+            (true, _, _) => Some("unsaved changes"),
+            (_, true, true) => Some("unsaved changes in SEGMENTUM and ITERATIVE"),
+            (_, true, _) => Some("unsaved changes in SEGMENTUM"),
+            (_, _, true) => Some("unsaved changes in ITERATIVE"),
+            _ => None,
         }
     }
 

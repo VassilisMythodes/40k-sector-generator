@@ -122,6 +122,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
                     custom_h: 16,
                     seed: String::new(),
                     baseline: "_full".to_string(),
+                    error: None,
                 });
             }
             // ITERATIVE_GENERATION.md Phase P — open the stage-by-stage wizard.
@@ -130,14 +131,17 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
             // and switches to the ITERATIVE tab. The session adopts the current
             // project's config as its baseline and rolls fresh generation knobs
             // from a freshly-minted seed at the default Medium (square) size.
-            if ui
+            let wizard = ui
                 .button("🗺  Iterative sector…")
                 .on_hover_text(
                     "Build a random sector one step at a time — tune and re-roll each stage \
                      (size, placement, regions, contents, factions, routes), then commit",
                 )
-                .clicked()
-            {
+                .clicked();
+            if wizard && state.wizard_under_way() {
+                // The user may have forgotten it: a new one starts after its Cancel.
+                state.set_active_tab(crate::builder::state::BuilderTab::IterativeGen);
+            } else if wizard {
                 let seed = sectorforge::random_sector::mint_seed();
                 let mut session = crate::builder::state::IterativeGenSession::new(
                     state.config.clone(),
