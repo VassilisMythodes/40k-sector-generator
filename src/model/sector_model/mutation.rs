@@ -21,6 +21,7 @@ use crate::sector_model::{
     GeneratedFaction, GeneratedRoute, GeneratedStar, GeneratedSystem, GeneratedWorld, HexCoord,
     RouteStability, RouteType, SystemKind,
 };
+use crate::worlds::StarColour;
 
 use super::GeneratedSector;
 
@@ -201,15 +202,30 @@ impl GeneratedSector {
             .position(|s| s.id == *id)
             .ok_or_else(|| MutationError::SystemNotFound(id.to_string()))?;
         let removed = self.systems.remove(pos);
-        let touches = |r: &mut GeneratedRoute| r.from_system_id == *id || r.to_system_id == *id;
+        Ok(self.unlink_systems(&[removed]))
+    }
+
+    /// [`Self::remove_system`] for many, which takes hardly longer than for one.
+    pub fn remove_systems(&mut self, ids: &BTreeSet<SystemId>) -> Links {
+        let removed = self.systems.extract_if(.., |s| ids.contains(&s.id));
+        let removed: Vec<_> = removed.collect();
+        self.unlink_systems(&removed)
+    }
+
+    fn unlink_systems(&mut self, removed: &[GeneratedSystem]) -> Links {
+        let ids: BTreeSet<&SystemId> = removed.iter().map(|s| &s.id).collect();
+        let touches = |r: &mut GeneratedRoute| {
+            ids.contains(&r.from_system_id) || ids.contains(&r.to_system_id)
+        };
         let routes: Vec<_> = self.routes.extract_if(.., touches).collect();
-        let worlds = removed.worlds.iter().map(|w| w.id.as_str());
-        let gone = worlds.chain(routes.iter().map(|r| r.id.as_str()));
-        let links = self.unlink(&gone.chain([id.as_str()]).collect());
+        let worlds = removed.iter().flat_map(|s| &s.worlds);
+        let gone = worlds.map(|w| w.id.as_str());
+        let gone = gone.chain(routes.iter().map(|r| r.id.as_str()));
+        let links = self.unlink(&gone.chain(ids.iter().map(|id| id.as_str())).collect());
         self.manifest.system_count = self.systems.len();
         self.manifest.world_count = self.systems.iter().map(|s| s.worlds.len()).sum();
         self.manifest.route_count = self.routes.len();
-        Ok(links)
+        links
     }
 
     /// `CoordOutOfBounds` unless `coord` lies on the sector grid.
@@ -339,8 +355,14 @@ impl GeneratedSector {
             .ok_or_else(|| MutationError::SystemNotFound(system_id_ref.to_string()))?;
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
         let wid = world_id(sys.index, next);
-        sys.worlds
-            .push(GeneratedWorld::new(wid.clone(), next, name));
+        let mut world = GeneratedWorld::new(wid.clone(), next, name);
+        // Two worlds on one orbit would cover each other in the picture.
+        let outermost = sys.worlds.iter().map(|w| w.orbit).max().unwrap_or(0);
+        world.orbit = outermost.saturating_add(1);
+        let star = sys.star.as_ref().and_then(|s| s.colour_code.parse().ok());
+        world.world.star_colour = star.unwrap_or(StarColour::White);
+        world.tags = crate::generation::tags_for_world(&world.world);
+        sys.worlds.push(world);
         self.manifest.world_count = self.systems.iter().map(|s| s.worlds.len()).sum();
         Ok(wid)
     }
@@ -916,6 +938,26 @@ mod tests {
             Some("W")
         );
         assert_eq!(&*sys.name, "Nova");
+    }
+
+    #[test]
+    fn a_new_world_has_the_colour_of_its_star_and_an_orbit_of_its_own() {
+        let mut s = empty();
+        let star = GeneratedStar {
+            colour_code: "K".into(),
+            colour_name: "orange dwarf".into(),
+            spectral_type: None,
+            source_row_index: None,
+        };
+        let coord = HexCoord { q: 1, r: 1 };
+        let sys = s.add_system_full(coord, "A", SystemKind::Star, Some(star));
+        let sys = sys.unwrap();
+        s.add_world_to_system(&sys, "A I").unwrap();
+        s.add_world_to_system(&sys, "A II").unwrap();
+        let worlds = &s.systems[0].worlds;
+        assert_eq!(worlds[0].world.star_colour, StarColour::OrangeDwarf);
+        assert!(worlds[0].tags.contains(&"star:orange_dwarf".into()));
+        assert_eq!((worlds[0].orbit, worlds[1].orbit), (1, 2));
     }
 
     /// `remove_system` is the single correct teardown: it drops the system, every

@@ -3,7 +3,6 @@
 use egui::{RichText, Ui};
 
 use sectorforge::ids::WorldId;
-use sectorforge::sector_model::empty_world;
 
 use crate::palette;
 
@@ -124,20 +123,10 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     }
 
     // Mutations after the borrow ends.
-    let sys_index = sys.index;
     let sys_id = sys.id.clone();
     if add_world {
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
-        let mut w = empty_world(sys_index, next, format!("World {next}"));
-        if let Some(star) = &sys.star {
-            w.world.star_colour = star
-                .colour_code
-                .parse()
-                .unwrap_or(sectorforge::worlds::StarColour::White);
-        } else {
-            w.world.star_colour = sectorforge::worlds::StarColour::White;
-        }
-        sys.worlds.push(w);
+        let _ = sector.add_world_to_system(&sys_id, &format!("World {next}")); // just found
         dirty = true;
         state.selection = Selection::World {
             system_id: sys_id.clone(),
