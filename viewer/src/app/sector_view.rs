@@ -4,7 +4,7 @@ use sectorforge::ids::SystemId;
 use sectorforge::sector_model::{GeneratedSector, GeneratedSystem};
 
 use super::{info_panel, palette, App, PendingExport, View, MAX_HEX_SIZE, MIN_HEX_SIZE};
-use crate::editor::state::SectorEditTool;
+use crate::editor::state::{SectorEditTool, Selection};
 use crate::sector_view::{SectorClick, SectorGeom, SectorView};
 
 use crate::system_view::SystemSelection;
@@ -530,22 +530,31 @@ impl App {
     pub(super) fn mark_live_sector_dirty(&mut self, status: String) {
         let stable_ids = self.editor.stable_ids_on_rename;
         if let Some(sector) = self.editor.sector.as_mut() {
-            let (sys_map, _world_map) = sector.reindex_ids(stable_ids);
+            let chosen = self.sector_selected_route.as_ref();
+            let route = sector.routes.iter().position(|r| Some(&r.id) == chosen);
+            let (sys_map, world_map) = sector.reindex_ids(stable_ids);
             Self::refresh_live_manifest_counts(sector);
 
-            // Follow the reindex through the current selection / open system view.
-            if let Some(sel) = self.sector_selected.as_ref() {
-                if let Some(new_id) = sys_map.get(sel.as_str()) {
-                    self.sector_selected = Some(SystemId::new(new_id.clone()));
+            // Follow the reindex through everything that is chosen.
+            self.sector_selected_route = route.map(|i| sector.routes[i].id.clone());
+            let follow = |id: &mut SystemId| {
+                if let Some(new_id) = sys_map.get(id.as_str()) {
+                    *id = SystemId::new(new_id.clone());
                 }
-            }
+            };
+            let planner = &mut self.planner;
+            let chosen = [
+                &mut self.sector_selected,
+                &mut planner.from,
+                &mut planner.to,
+            ];
+            chosen.into_iter().flatten().for_each(follow);
             if let View::System { system_id, .. } = &mut self.view {
-                if let Some(new_id) = sys_map.get(system_id.as_str()) {
-                    *system_id = SystemId::new(new_id.clone());
-                }
+                follow(system_id);
             }
-            // Route IDs are derived from endpoints and already rewritten in-place by
-            // reindex_ids; the route selection (if any) needs no separate fixup.
+            if !sys_map.is_empty() || !world_map.is_empty() {
+                self.editor.selection = Selection::None;
+            }
         }
         self.editor.mark_dirty();
         self.export_status = status;
@@ -798,6 +807,29 @@ mod tests {
         assert_eq!(sector.systems[0].id, system_id(1));
         assert_eq!(sector.systems[1].id, system_id(2));
         assert!(app.editor.dirty);
+    }
+
+    /// A deletion in EDIT-MAP leaves a gap in the numbers, which the next change here closes.
+    #[test]
+    fn what_is_chosen_follows_the_new_numbers() {
+        let mut app = app_with_two_systems();
+        app.editor.stable_ids_on_rename = false;
+        let sector = app.editor.sector.as_mut().unwrap();
+        let (second, far) = (system_id(2), HexCoord { q: 5, r: 0 });
+        let third = sector.add_system(far, "S3").unwrap();
+        app.planner.from = Some(second.clone());
+        app.planner.to = Some(third.clone());
+        app.editor.delete_system(&system_id(1));
+        app.editor.selection = Selection::System(third.clone());
+
+        app.add_route_between(second, third);
+
+        let (first, second) = (system_id(1), system_id(2));
+        let route = route_id(&first, &second);
+        assert_eq!(app.sector_selected_route, Some(route));
+        assert_eq!(app.planner.from, Some(first));
+        assert_eq!(app.planner.to, Some(second));
+        assert_eq!(app.editor.selection, Selection::None);
     }
 
     /// In the default stable mode with systems already at valid sequential ids,

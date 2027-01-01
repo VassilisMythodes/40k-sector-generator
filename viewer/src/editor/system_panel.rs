@@ -2,6 +2,7 @@
 
 use egui::{RichText, Ui};
 
+use sectorforge::generation::renew_tags;
 use sectorforge::ids::WorldId;
 use sectorforge::sector_model::empty_world;
 
@@ -129,6 +130,7 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
     if add_world {
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
         let mut w = empty_world(sys_index, next, format!("World {next}"));
+        let old = w.world.clone();
         if let Some(star) = &sys.star {
             w.world.star_colour = star
                 .colour_code
@@ -137,6 +139,7 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
         } else {
             w.world.star_colour = sectorforge::worlds::StarColour::White;
         }
+        renew_tags(&mut w, &old);
         sys.worlds.push(w);
         dirty = true;
         state.selection = Selection::World {
@@ -207,6 +210,28 @@ mod tests {
             assert_eq!(sector.routes[0].distance, distance, "{typed}");
             assert!(sectorforge::validate_sector(&sector).ok);
         }
+    }
+
+    #[test]
+    fn a_new_world_has_the_colour_of_its_star_also_as_a_tag() {
+        let mut sector = empty_sector("s", "S", "s", 8, 8);
+        let system = sector.add_system(HexCoord { q: 0, r: 0 }, "S").unwrap();
+        sector.systems[0].star = Some(sectorforge::sector_model::GeneratedStar {
+            colour_code: "M".into(),
+            colour_name: "red".into(),
+            spectral_type: None,
+            source_row_index: None,
+        });
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        state.selection = Selection::System(system);
+        // The name, two coordinates and two fields of the star come before "+ ADD WORLD".
+        press(6, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show_system_inspector(ui, &mut state));
+        });
+        let world = &state.sector.as_ref().unwrap().systems[0].worlds[0];
+        let tags = world.tags.iter().filter(|t| t.starts_with("star:"));
+        assert_eq!(tags.map(|t| &**t).collect::<Vec<_>>(), ["star:red_dwarf"]);
     }
 
     #[test]

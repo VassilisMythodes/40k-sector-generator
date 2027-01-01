@@ -116,11 +116,12 @@ impl App {
                     }
                     if self.map_edit_mode {
                         if ui.button(RichText::new("ADD PLANET")).clicked() {
-                            if let Some(world_index) = self.add_planet_to_system(&sys_id_owned) {
-                                self.view = View::System {
-                                    system_id: sys_id_owned.clone(),
-                                    selection: SystemSelection::World(world_index),
-                                };
+                            let added = self.add_planet_to_system(&sys_id_owned);
+                            // The system keeps the id it has now, which can be a new one.
+                            if let (Some(i), View::System { selection, .. }) =
+                                (added, &mut self.view)
+                            {
+                                *selection = SystemSelection::World(i);
                             }
                         }
                         let selected_world = match selection {
@@ -201,6 +202,7 @@ impl App {
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
         let mut world =
             sectorforge::sector_model::empty_world(sys.index, next, format!("Planet {next}"));
+        let old = world.world.clone();
         if let Some(star) = &sys.star {
             world.world.star_colour = star
                 .colour_code
@@ -209,9 +211,12 @@ impl App {
         } else {
             world.world.star_colour = sectorforge::worlds::StarColour::White;
         }
+        sectorforge::generation::renew_tags(&mut world, &old);
         sys.worlds.push(world);
+        let count = sys.worlds.len();
         self.mark_live_sector_dirty(format!("added planet {}:{}", system_id, next));
-        Some(next)
+        let stable_ids = self.editor.stable_ids_on_rename;
+        Some(if stable_ids { next } else { count })
     }
 
     pub(super) fn remove_planet_from_system(
@@ -429,6 +434,11 @@ mod tests {
             .find(|w| w.index == 1)
             .unwrap();
         assert_eq!(world.world.star_colour, StarColour::OrangeDwarf);
+        let tags = world.tags.iter().filter(|t| t.starts_with("star:"));
+        assert_eq!(
+            tags.map(|t| &**t).collect::<Vec<_>>(),
+            ["star:orange_dwarf"]
+        );
     }
 
     /// An unparseable star `colour_code` (e.g. `"W"`) falls back to `White` — the
@@ -461,6 +471,34 @@ mod tests {
             .find(|w| w.index == 1)
             .unwrap();
         assert_eq!(world.world.star_colour, StarColour::White);
+    }
+
+    /// Both the system and its planets can get other numbers.
+    #[test]
+    fn a_new_planet_is_shown_after_a_renumbering() {
+        let mut app = app_with_two_systems();
+        let sector = app.editor.sector.as_mut().unwrap();
+        sector.systems[1].worlds = vec![empty_world(2, 4, "W4".into())];
+        app.editor.stable_ids_on_rename = false;
+        app.editor.delete_system(&system_id(1));
+        app.sync_derived_sector();
+        app.map_edit_mode = true;
+        app.view = View::System {
+            system_id: system_id(2),
+            selection: SystemSelection::None,
+        };
+        // "BACK TO SECTOR", the edge of the panel and five controls come before "ADD PLANET".
+        crate::editor::press(8, |ctx| {
+            app.draw_system_layout(ctx, &system_id(2), SystemSelection::None);
+        });
+        let View::System {
+            system_id: id,
+            selection,
+        } = app.view
+        else {
+            panic!("another view");
+        };
+        assert_eq!((id, selection), (system_id(1), SystemSelection::World(2)));
     }
 
     /// Adding a planet to an unknown system id returns `None`, sets the
