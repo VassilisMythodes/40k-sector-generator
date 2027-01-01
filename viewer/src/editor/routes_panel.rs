@@ -32,7 +32,7 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
 
     let mut dirty = false;
     let mut new_ends = None;
-    let mut remove_idx: Option<usize> = None;
+    let mut remove = None;
     let mut new_pick: Option<Option<(usize, RouteEndpoint)>> = None;
 
     let far = MAX_CUSTOM_DIM as i32 - 1;
@@ -97,26 +97,11 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
             label(ui, "DIST");
             dirty |= number_field(ui, &mut route.distance, 0..=longest);
             if ui.small_button(RichText::new("x")).clicked() {
-                remove_idx = Some(i);
+                remove = Some(route.id.clone());
             }
         });
         ui.separator();
     });
-
-    if let Some(i) = remove_idx {
-        // `i` is a live row index, so the route exists; use the shared
-        // `remove_route` mutation helper (keeps `manifest.route_count` in sync)
-        // instead of a bare `Vec::remove`.
-        let id = sector.routes[i].id.clone();
-        let _ = sector.remove_route(&id);
-        dirty = true;
-        // Clear/reindex pick after deletion.
-        new_pick = Some(match current_pick {
-            Some((idx, _)) if idx == i => None,
-            Some((idx, ep)) if idx > i => Some((idx - 1, ep)),
-            other => other,
-        });
-    }
 
     let mut all_taken = false;
     if sector.systems.len() >= 2 && ui.button(RichText::new("+ ADD ROUTE")).clicked() {
@@ -139,6 +124,9 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
     }
     if let Some(moved) = moved {
         state.finish(moved);
+    }
+    if let Some(id) = remove {
+        state.delete_route(&id);
     }
     if let Some(p) = new_pick {
         state.route_pick = p;

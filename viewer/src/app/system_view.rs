@@ -145,6 +145,8 @@ impl App {
                     }
                 });
             });
+        // Else the picture covers the line above the controls.
+        ui.visuals_mut().clip_rect_margin = 0.0;
         ScrollArea::both().id_salt("system").show(ui, |ui| {
             let sys_clone = self.system_by_id(system_id.as_str()).cloned();
             let Some(sys) = sys_clone else {

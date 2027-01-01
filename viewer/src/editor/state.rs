@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use sectorforge::ids::{FactionId, SystemId, WorldId};
+use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::sector_model::{GeneratedRoute, GeneratedSector, HexCoord, SystemKind};
 use sectorforge::MutationError;
 use sectorforge_gui_core::dialogs;
@@ -239,12 +239,52 @@ impl EditorState {
         self.mark_dirty();
         true
     }
+
+    /// Deletes a route, unless the user wants to keep it.
+    pub(crate) fn delete_route(&mut self, id: &RouteId) -> bool {
+        let Some(sector) = self.sector.as_mut() else {
+            return false;
+        };
+        let Some(at) = sector.routes.iter().position(|r| r.id == *id) else {
+            return false;
+        };
+        let name = |id| sector.get_system(id).map_or("?", |s| &*s.name);
+        let route = &sector.routes[at];
+        let (from, to) = (name(&route.from_system_id), name(&route.to_system_id));
+        let what = format!("the route between {from} and {to}");
+        if !may_delete(self.confirm, &what) || sector.remove_route(id).is_err() {
+            return false;
+        }
+        self.route_pick = match self.route_pick {
+            Some((i, _)) if i == at => None,
+            Some((i, end)) if i > at => Some((i - 1, end)),
+            other => other,
+        };
+        self.mark_dirty();
+        true
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sectorforge::sector_model::empty_sector;
+    use sectorforge::sector_model::{empty_route, empty_sector};
+
+    #[test]
+    fn a_waiting_pick_stays_with_its_route() {
+        let mut sector = empty_sector("a", "A", "s", 8, 8);
+        sector.routes = vec![empty_route("a".into(), "b".into()); 3];
+        for (route, id) in sector.routes.iter_mut().zip(["r1", "r2", "r3"]) {
+            route.id = id.into();
+        }
+        let mut st = EditorState::default();
+        st.set_sector(sector, None);
+        st.route_pick = Some((2, RouteEndpoint::To));
+        assert!(st.delete_route(&"r1".into()));
+        assert!(matches!(st.route_pick, Some((1, RouteEndpoint::To))));
+        assert!(st.delete_route(&"r3".into()));
+        assert!(st.route_pick.is_none());
+    }
 
     // Gap 227: `set_sector` clears dirty, bumps revision (wrapping_add(1)), drops
     // the map cache, and resets transient editor state (selection/tab/dialog/

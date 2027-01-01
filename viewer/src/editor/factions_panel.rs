@@ -373,7 +373,7 @@ mod tests {
         };
         let is = |ids: [&str; 2], message| (ids.map(String::from).to_vec(), ids[0].into(), message);
         let (s, tab) = (Event::Text("s".into()), key(Key::Tab));
-        assert_eq!(after(&[s.clone()]), is(["ork", "or"], false));
+        assert_eq!(after(std::slice::from_ref(&s)), is(["ork", "or"], false));
         assert_eq!(after(&[s.clone(), tab.clone()]), is(["orks", "or"], false));
         let save = Event::Key {
             key: Key::S,

@@ -94,7 +94,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut PresetGalleryState) {
         let next = if cfg!(target_arch = "wasm32") {
             "Next: press FILES at the top of the page and choose \"Open in Builder\"."
         } else {
-            "Next: launch the GUI with `--project <dest>` or run \
+            "Next: make its sector, in the Builder or with \
              `cargo run --bin sectorforge -- generate --project <dest>`."
         };
         ui.label(RichText::new(next).color(palette::chrome_text_dim()));
