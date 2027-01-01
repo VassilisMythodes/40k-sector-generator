@@ -84,56 +84,44 @@ pub(super) fn show_add_claim_row(
         return;
     }
     let row_id = egui::Id::new(("w_add_claim", sys_idx, w_idx));
-    #[derive(Clone, Default)]
+    #[derive(Clone)]
     struct AddBuf {
-        faction: Option<sectorforge::ids::FactionId>,
-        claim_type: Option<ClaimType>,
+        faction: sectorforge::ids::FactionId,
+        claim_type: ClaimType,
         strength: u8,
     }
-    let mut buf: AddBuf = ui.data_mut(|d| d.get_temp::<AddBuf>(row_id).unwrap_or_default());
-    if buf.faction.is_none() {
-        buf.faction = Some(factions[0].0.clone());
-    }
-    if buf.claim_type.is_none() {
-        buf.claim_type = Some(ClaimType::LegalSovereignty);
-    }
-    if buf.strength == 0 {
-        buf.strength = 50;
-    }
+    let mut buf = ui
+        .data(|d| d.get_temp::<AddBuf>(row_id))
+        .filter(|b| factions.iter().any(|(id, _)| *id == b.faction))
+        .unwrap_or_else(|| AddBuf {
+            faction: factions[0].0.clone(),
+            claim_type: ClaimType::LegalSovereignty,
+            strength: 50,
+        });
 
     ui.horizontal_wrapped(|ui| {
         ui.label("Add claim:")
             .on_hover_text("Record a faction's claim over this world, with a type and strength.");
-        let selected_label = buf
-            .faction
-            .as_ref()
-            .and_then(|fid| {
-                factions
-                    .iter()
-                    .find(|(id, _)| id == fid)
-                    .map(|(_, n)| n.clone())
-            })
-            .unwrap_or_else(|| "(none)".into());
+        let selected_label = factions
+            .iter()
+            .find(|(id, _)| *id == buf.faction)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_default();
         let list = ui_kit::combo(("w_add_claim_fac", sys_idx, w_idx), selected_label);
         list.truncate().show_ui(ui, |ui| {
             for (fid, name) in &factions {
-                if ui
-                    .selectable_label(buf.faction.as_ref() == Some(fid), name)
-                    .clicked()
-                {
-                    buf.faction = Some(fid.clone());
-                }
+                ui.selectable_value(&mut buf.faction, fid.clone(), name);
             }
         });
         // A list does not go to the next line by itself.
         ui.end_row();
         ui_kit::combo(
             ("w_add_claim_kind", sys_idx, w_idx),
-            format!("{}", buf.claim_type.unwrap_or(ClaimType::LegalSovereignty)),
+            format!("{}", buf.claim_type),
         )
         .show_ui(ui, |ui| {
             for c in CLAIM_TYPES {
-                ui.selectable_value(&mut buf.claim_type, Some(*c), format!("{c}"));
+                ui.selectable_value(&mut buf.claim_type, *c, format!("{c}"));
             }
         });
         ui.add(egui::DragValue::new(&mut buf.strength).range(0..=100))
@@ -143,19 +131,16 @@ pub(super) fn show_add_claim_row(
             .on_hover_text("Add this claim to the world")
             .clicked()
         {
-            if let (Some(fid), Some(kind)) = (buf.faction.clone(), buf.claim_type) {
-                // §R4: add the claim via EditWorld on a world clone.
-                let wid = state.sector.systems[sys_idx].worlds[w_idx].id.clone();
-                if let Err(e) = state.edit_world(wid, |w| {
-                    w.claims.push(FactionClaim {
-                        faction_id: fid,
-                        claim_type: kind,
-                        strength: buf.strength,
-                    });
-                }) {
-                    state.feedback.modal =
-                        Some(ModalKind::Message(format!("World edit failed: {e}")));
-                }
+            // §R4: add the claim via EditWorld on a world clone.
+            let wid = state.sector.systems[sys_idx].worlds[w_idx].id.clone();
+            if let Err(e) = state.edit_world(wid, |w| {
+                w.claims.push(FactionClaim {
+                    faction_id: buf.faction.clone(),
+                    claim_type: buf.claim_type,
+                    strength: buf.strength,
+                });
+            }) {
+                state.feedback.modal = Some(ModalKind::Message(format!("World edit failed: {e}")));
             }
         }
     });

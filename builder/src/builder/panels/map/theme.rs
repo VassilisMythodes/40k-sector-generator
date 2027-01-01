@@ -136,9 +136,14 @@ fn show_theme_picker(ui: &mut Ui, state: &mut BuilderState) {
                         .clicked()
                     {
                         // Pick a clean builtin — drop any custom overrides.
-                        state.config.outputs.bitmap.theme = MapThemeConfig::named(*name);
+                        let new = MapThemeConfig::named(*name);
+                        let theme = &mut state.config.outputs.bitmap.theme;
+                        let look = |t: &MapThemeConfig| format!("{:?}", resolve_map_theme(t));
+                        if look(theme) != look(&new) {
+                            *theme = new;
+                            mark_theme_dirty(state);
+                        }
                         state.theme_panel.save_name = (*name).to_string();
-                        mark_theme_dirty(state);
                     }
                 }
             });
@@ -634,24 +639,15 @@ fn enum_combo<E: Copy + PartialEq>(
             .selected_text(text)
             .show_ui(ui, |ui| {
                 let default_label = format!("Default ({})", pretty_slug(slug(def)));
-                if ui
-                    .selectable_label(slot.is_none(), default_label)
+                changed |= ui
+                    .selectable_value(slot, None, default_label)
                     .on_hover_text("Inherit this value from the theme")
-                    .clicked()
-                    && slot.is_some()
-                {
-                    *slot = None;
-                    changed = true;
-                }
+                    .changed();
                 for v in variants {
-                    if ui
-                        .selectable_label(*slot == Some(*v), pretty_slug(slug(*v)))
+                    changed |= ui
+                        .selectable_value(slot, Some(*v), pretty_slug(slug(*v)))
                         .on_hover_text(format!("schema: {}", slug(*v)))
-                        .clicked()
-                    {
-                        *slot = Some(*v);
-                        changed = true;
-                    }
+                        .changed();
                 }
             });
     });

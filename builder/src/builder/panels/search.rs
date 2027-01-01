@@ -95,7 +95,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         ui.add_space(6.0);
         if ui
             .button("➕  Start a wish list")
-            .on_hover_text("Begins an empty wishes.toml you can add constraints to")
+            .on_hover_text(
+                "Begins an empty list you can add wishes to. It is not saved with the project.",
+            )
             .clicked()
         {
             state.search.wishes = Some(WishesFile {

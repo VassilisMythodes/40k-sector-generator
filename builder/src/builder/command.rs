@@ -1121,8 +1121,12 @@ impl BuilderCommand {
 
     /// Whether this command, once applied, left everything as it was. A text field runs
     /// its command each time the cursor leaves it.
-    pub(crate) fn changed_nothing(&self) -> bool {
+    pub(crate) fn changed_nothing(&self, sector: &GeneratedSector) -> bool {
         let (before, after) = match self {
+            Self::AutoAssignArchetypes { before, .. } => {
+                let mut old = before.iter().zip(&sector.systems);
+                return old.all(|((_, old), system)| *old == system.archetype);
+            }
             Self::SetStar { before, after, .. } => (digest_input(before), digest_input(after)),
             Self::EditWorld { before, after, .. } => (digest_input(before), digest_input(after)),
             Self::EditSystem { before, after, .. } => (digest_input(before), digest_input(after)),

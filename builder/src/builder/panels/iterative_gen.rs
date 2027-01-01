@@ -730,6 +730,7 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
     // the list stays navigable.
     let auto_open = file.factions.len() <= 4;
 
+    let ids: Vec<FactionId> = file.factions.iter().map(|f| f.id.clone()).collect();
     for (idx, fac) in file.factions.iter_mut().enumerate() {
         let header = if fac.name.trim().is_empty() {
             format!("#{}", idx + 1)
@@ -740,7 +741,7 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
             .id_salt(idx)
             .default_open(auto_open)
             .show(ui, |ui| {
-                changed |= faction_card(ui, idx, fac);
+                changed |= faction_card(ui, idx, fac, &ids);
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     if ui
@@ -815,7 +816,7 @@ const ITER_DISPOSITIONS: &[&str] = &[
 /// (`name` / `id` / `kind` / `default_disposition` / `weight`); returns whether
 /// any field changed this frame. `idx` salts the disposition combo so each card's
 /// dropdown has a distinct id.
-fn faction_card(ui: &mut Ui, idx: usize, fac: &mut FactionDef) -> bool {
+fn faction_card(ui: &mut Ui, idx: usize, fac: &mut FactionDef, ids: &[FactionId]) -> bool {
     let mut changed = false;
     labeled(ui, "Name", "Display name of the faction.", |ui| {
         changed |= ui
@@ -827,12 +828,9 @@ fn faction_card(ui: &mut Ui, idx: usize, fac: &mut FactionDef) -> bool {
         "ID",
         "Unique id — lowercase, no spaces. Used by presence, routes, and saved files.",
         |ui| {
-            let mut id_buf = fac.id.to_string();
-            if ui
-                .add(egui::TextEdit::singleline(&mut id_buf).hint_text("faction_id"))
-                .changed()
-            {
-                fac.id = FactionId::new(id_buf.trim());
+            let taken = |new: &str| ids.iter().any(|id| id == new);
+            if let Some(id) = super::roster::id_field(ui, fac.id.as_str(), taken) {
+                fac.id = id.into();
                 changed = true;
             }
         },

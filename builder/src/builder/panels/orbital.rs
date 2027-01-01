@@ -224,8 +224,9 @@ fn show_assets_editor(
                     );
                     // Leaves room for the number and the button.
                     let room = (ui.available_width() - 160.0).min(280.0);
-                    let hull = egui::TextEdit::singleline(&mut stock.hull_class);
-                    ui.add(hull.desired_width(room));
+                    super::edit_text(ui, &mut stock.hull_class, |t| {
+                        egui::TextEdit::singleline(t).desired_width(room)
+                    });
                     ui.label("Count")
                         .on_hover_text("How many of this hull class (schema: count).");
                     ui.add(egui::DragValue::new(&mut stock.count).range(0..=u16::MAX));

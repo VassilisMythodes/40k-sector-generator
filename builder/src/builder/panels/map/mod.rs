@@ -419,7 +419,7 @@ mod tests {
     use super::refresh_map_cache;
     use crate::builder::command::BuilderCommand;
     use crate::builder::state::{
-        BuilderTab, MapTool, PendingCollision, SectorContextMenu, SectorMenuTarget,
+        BuilderTab, ControlOverlay, MapTool, PendingCollision, SectorContextMenu, SectorMenuTarget,
     };
     use crate::builder::{BuilderState, ModalKind};
     use egui::Pos2;
@@ -1430,6 +1430,37 @@ mod tests {
             made.push(state.map_view.cache.as_ref().unwrap().subsectors.as_ptr());
         }
         assert!(made.iter().all(|first| *first == made[0]));
+    }
+
+    /// In a large sector its calculation takes longer than a picture may.
+    #[test]
+    fn a_tint_is_kept_until_the_sector_or_the_choice_changes() {
+        let mut state = crate::builder::smoke_test::generated();
+        state.active_tab = BuilderTab::Map;
+        let ctx = egui::Context::default();
+        let tinted = |state: &mut BuilderState| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    crate::builder::panels::nav::show_active_panel(ui, state);
+                });
+            });
+            let cache = state.map_view.cache.as_mut().unwrap();
+            cache
+                .tint
+                .1
+                .as_mut()
+                .map(|cells| (cells.len(), cells.clear()).0)
+        };
+        state.map_view.control_overlay = ControlOverlay::PowerProjection;
+        let systems = tinted(&mut state);
+        assert!(systems > Some(0));
+        assert_eq!(tinted(&mut state), Some(0), "calculated again");
+
+        let id = state.sector.systems[0].id.clone();
+        state.edit_system(id, |s| s.name = "New".into()).unwrap();
+        assert_eq!(tinted(&mut state), systems);
+        state.map_view.control_overlay = ControlOverlay::None;
+        assert_eq!(tinted(&mut state), None);
     }
 
     // ── §CTX1 Phase 7 polish tests ────────────────────────────────────────

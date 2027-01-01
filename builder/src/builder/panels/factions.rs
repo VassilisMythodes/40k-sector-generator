@@ -416,6 +416,10 @@ fn show_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
         let file = state.data_catalogs.factions.as_ref().expect("checked");
         existing_group_ids(file, &original.id)
     };
+    let ids: Vec<FactionId> = {
+        let file = state.data_catalogs.factions.as_ref().expect("checked");
+        file.factions.iter().map(|f| f.id.clone()).collect()
+    };
 
     egui::ScrollArea::vertical()
         .auto_shrink([false; 2])
@@ -441,7 +445,7 @@ fn show_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                     // Left: identity + hierarchy + preferences.
                     let left = &mut cols[0];
                     ui_kit::collapsing_section(left, "fac_identity", "Identity", true, |ui| {
-                        identity_grid(ui, &mut draft)
+                        identity_grid(ui, &mut draft, &ids)
                     });
                     left.add_space(4.0);
                     ui_kit::collapsing_section(left, "fac_hierarchy", "Grouping", true, |ui| {
@@ -530,15 +534,15 @@ fn show_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
     }
 }
 
-fn identity_grid(ui: &mut Ui, draft: &mut FactionDef) {
+fn identity_grid(ui: &mut Ui, draft: &mut FactionDef, ids: &[FactionId]) {
     labeled(
         ui,
         "ID",
         "Unique identifier (schema: id). Lowercase, no spaces — used by routes, presence, and saved files.",
         |ui| {
-            let mut id_buf = draft.id.to_string();
-            if ui.text_edit_singleline(&mut id_buf).changed() {
-                draft.id = FactionId::new(id_buf.trim());
+            let taken = |new: &str| ids.iter().any(|id| id == new);
+            if let Some(id) = super::roster::id_field(ui, draft.id.as_str(), taken) {
+                draft.id = id.into();
             }
         },
     );
@@ -547,7 +551,7 @@ fn identity_grid(ui: &mut Ui, draft: &mut FactionDef) {
         "Name",
         "Display name shown in lists and on the map legend (schema: name).",
         |ui| {
-            ui.text_edit_singleline(&mut draft.name);
+            super::edit_text(ui, &mut draft.name, |t| egui::TextEdit::singleline(t));
         },
     );
     labeled(
@@ -601,11 +605,7 @@ fn hierarchy_grid(ui: &mut Ui, draft: &mut FactionDef, top_ids: &[String], sub_i
         ui,
         "Parent name",
         "Display name for the parent group on the legend (schema: faction_name).",
-        |ui| {
-            optional_text(ui, "fac_top_name", &mut draft.faction_name, |s| {
-                s.to_string()
-            })
-        },
+        |ui| optional_text(ui, &mut draft.faction_name),
     );
     labeled(
         ui,
@@ -617,11 +617,7 @@ fn hierarchy_grid(ui: &mut Ui, draft: &mut FactionDef, top_ids: &[String], sub_i
         ui,
         "Sub-group name",
         "Display name for the sub-group on the legend (schema: subfaction_name).",
-        |ui| {
-            optional_text(ui, "fac_sub_name", &mut draft.subfaction_name, |s| {
-                s.to_string()
-            })
-        },
+        |ui| optional_text(ui, &mut draft.subfaction_name),
     );
     ui.add_space(4.0);
     ui.label(
@@ -635,25 +631,12 @@ fn hierarchy_grid(ui: &mut Ui, draft: &mut FactionDef, top_ids: &[String], sub_i
     );
 }
 
-fn optional_text<T, F>(ui: &mut Ui, salt: &str, slot: &mut Option<T>, ctor: F)
-where
-    T: ToString + Clone,
-    F: Fn(&str) -> T,
-{
-    let mut buf = slot.as_ref().map(|v| v.to_string()).unwrap_or_default();
-    let id = egui::Id::new(salt);
+fn optional_text(ui: &mut Ui, slot: &mut Option<String>) {
     ui.horizontal(|ui| {
         let width = (ui.available_width() - 42.0).min(280.0); // the × needs room too
-        let field = egui::TextEdit::singleline(&mut buf).id(id);
-        let resp = ui.add(field.desired_width(width));
-        if resp.changed() {
-            let trimmed = buf.trim();
-            *slot = if trimmed.is_empty() {
-                None
-            } else {
-                Some(ctor(trimmed))
-            };
-        }
+        super::edit_optional_text(ui, slot, |t| {
+            egui::TextEdit::singleline(t).desired_width(width)
+        });
         if slot.is_some() && ui.small_button("×").clicked() {
             *slot = None;
         }
@@ -690,11 +673,15 @@ fn editable_combo(ui: &mut Ui, salt: &str, value: &mut String, presets: &[&str])
                 .small()
                 .color(palette::chrome_text_dim()),
         );
-        ui.add(
-            egui::TextEdit::singleline(value)
+        let field = super::text_field(ui, value, |text| {
+            egui::TextEdit::singleline(text)
                 .hint_text("non-preset value")
-                .desired_width(160.0),
-        )
+                .desired_width(160.0)
+        });
+        if let Some(text) = field.inner {
+            *value = text.trim().to_owned();
+        }
+        field.response
     });
     super::keep_list_open(ui, list.inner);
 }
@@ -805,7 +792,7 @@ fn style_overrides(ui: &mut Ui, draft: &mut FactionDef) {
         ui,
         "Glyph",
         "Single character drawn for this faction (schema: style_glyph).",
-        |ui| glyph_override(ui, "fac_glyph_text", &mut draft.style_glyph, derived.glyph),
+        |ui| glyph_override(ui, &mut draft.style_glyph, derived.glyph),
     );
     labeled(
         ui,
@@ -868,22 +855,17 @@ fn color_override(ui: &mut Ui, slot: &mut Option<String>, derived: (u8, u8, u8))
     });
 }
 
-fn glyph_override(ui: &mut Ui, salt: &str, slot: &mut Option<String>, derived: char) {
+fn glyph_override(ui: &mut Ui, slot: &mut Option<String>, derived: char) {
     ui.horizontal(|ui| {
-        let mut buf = slot.clone().unwrap_or_else(|| derived.to_string());
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut buf)
-                .id_source(salt)
+        let glyph = slot.clone().unwrap_or_else(|| derived.to_string());
+        let field = super::text_field(ui, &glyph, |text| {
+            egui::TextEdit::singleline(text)
                 .desired_width(40.0)
-                .char_limit(1),
-        );
-        if resp.changed() {
-            let trimmed = buf.trim();
-            *slot = if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            };
+                .char_limit(1)
+        });
+        if let Some(text) = field.inner {
+            let text = text.trim();
+            *slot = (!text.is_empty()).then(|| text.to_owned());
         }
         if slot.is_some() && ui.small_button("×").clicked() {
             *slot = None;
@@ -1026,21 +1008,17 @@ fn id_combo(ui: &mut Ui, salt: &str, slot: &mut Option<FactionId>, options: &[St
                     .small()
                     .color(palette::chrome_text_dim()),
             );
-            let mut buf = current.clone().unwrap_or_default();
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut buf)
+            let id = current.as_deref().unwrap_or_default();
+            let field = super::text_field(ui, id, |text| {
+                egui::TextEdit::singleline(text)
                     .hint_text("new id")
-                    .desired_width(160.0),
-            );
-            if field.changed() {
-                let trimmed = buf.trim();
-                *slot = if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(FactionId::new(trimmed))
-                };
+                    .desired_width(160.0)
+            });
+            if let Some(text) = field.inner {
+                let id = text.trim();
+                *slot = (!id.is_empty()).then(|| FactionId::new(id));
             }
-            field
+            field.response
         });
         super::keep_list_open(ui, list.inner);
         if slot.is_some() && ui.small_button("×").on_hover_text("clear").clicked() {

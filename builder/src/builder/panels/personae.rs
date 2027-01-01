@@ -100,14 +100,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         .resizable(true)
         .default_width(300.0)
         .width_range(220.0..=520.0)
-        .show_inside(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false; 2])
-                .show(ui, |ui| {
-                    show_persona_roster(ui, state);
-                    ui_kit::follow_focus(ui);
-                });
-        });
+        .show_inside(ui, |ui| show_persona_roster(ui, state));
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
         egui::ScrollArea::vertical()
@@ -292,31 +285,30 @@ fn show_persona_roster(ui: &mut Ui, state: &mut BuilderState) {
         );
         return;
     }
-    let selected = state.selection.persona_id.clone();
-    for p in &report.personae {
-        ui_kit::list_entry(ui, "persona_row", |ui| {
-            let is_selected = selected.as_deref() == Some(p.id.as_str());
-            let name = if p.name.is_empty() {
-                p.faction_id.to_string()
-            } else {
-                p.name.clone()
-            };
-            let (resp, _) = card::selectable_plate(ui, ("persona_row", &p.id), is_selected, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(name).strong());
-                    ui.label(
-                        RichText::new(format!("{} · {}", p.faction_id, anchor_label(&p.anchor)))
-                            .color(palette::chrome_text_dim())
-                            .small(),
-                    );
-                });
+    let selected = &mut state.selection.persona_id;
+    super::roster::long_list(ui, report.personae.len(), |ui, i| {
+        let p = &report.personae[i];
+        let is_selected = selected.as_deref() == Some(p.id.as_str());
+        let name = if p.name.is_empty() {
+            p.faction_id.to_string()
+        } else {
+            p.name.clone()
+        };
+        let (resp, _) = card::selectable_plate(ui, ("persona_row", &p.id), is_selected, |ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new(name).strong());
+                ui.label(
+                    RichText::new(format!("{} · {}", p.faction_id, anchor_label(&p.anchor)))
+                        .color(palette::chrome_text_dim())
+                        .small(),
+                );
             });
-            if resp.clicked() {
-                state.selection.persona_id = Some(p.id.to_string());
-            }
-            ui.separator();
         });
-    }
+        if resp.clicked() {
+            *selected = Some(p.id.to_string());
+        }
+        ui.separator();
+    });
 }
 
 // ── §PER2 + §PER5 persona detail (right pane) ───────────────────────────────
@@ -333,8 +325,7 @@ fn show_persona_detail(ui: &mut Ui, state: &mut BuilderState) {
         );
         return;
     };
-    let found = report.personae.iter().find(|p| p.id.as_str() == sel);
-    let Some(p) = found.cloned() else {
+    let Some(p) = report.personae.iter().find(|p| p.id == *sel).cloned() else {
         ui_kit::placeholder(
             ui,
             "That persona is gone — click Regenerate to refresh the cast.",
@@ -390,7 +381,12 @@ fn show_persona_detail(ui: &mut Ui, state: &mut BuilderState) {
         .on_hover_text("Open this persona below as an editable manual entry")
         .clicked()
     {
-        state.personae_panel.edit_target = Some(p.id.to_string());
+        let manual = &mut (state.data_catalogs.personae.get_or_insert_default()).manual;
+        let id = free_manual_id(manual).into();
+        manual.push(Persona { id, ..p });
+        ui_kit::open_section(ui.ctx(), &[&manual_section(manual.len() - 1)]);
+        state.note_catalog_edit();
+        after_catalog_commit(state);
     }
 }
 
@@ -482,10 +478,6 @@ fn anchor_label(a: &PersonaAnchor) -> String {
 
 fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Hand-written personae").strong());
-    // PER-1: consume the one-shot "edit this persona" request the detail card's
-    // copy button stored in `personae_edit_target`. Read it before the
-    // `data_catalogs` borrow so the matching manual row can scroll into view.
-    let edit_target = state.personae_panel.edit_target.take();
     // Snapshot the existing faction ids before the mutable personae borrow so
     // the per-row faction picker can offer them as a dropdown (transform 6).
     let faction_ids = existing_faction_ids(state);
@@ -498,7 +490,8 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             .on_hover_text("Add a blank persona you fill in by hand")
             .clicked()
         {
-            cfg.manual.push(blank_manual_persona(cfg.manual.len()));
+            cfg.manual
+                .push(blank_manual_persona(free_manual_id(&cfg.manual)));
             changed = true;
         }
         ui.colored_label(
@@ -509,71 +502,34 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
     if cfg.manual.is_empty() {
         ui_kit::placeholder(ui, "None yet — click Add persona to write one in.");
     } else {
-        egui::Grid::new("per_manual_grid")
-            .num_columns(7)
-            .striped(true)
-            .show(ui, |ui| {
-                ui.label(RichText::new("ID").strong())
-                    .on_hover_text("Unique identifier (schema: id)");
-                ui.label(RichText::new("Faction").strong())
-                    .on_hover_text("Which faction this person belongs to (schema: faction_id)");
-                ui.label(RichText::new("Type").strong()).on_hover_text(
-                    "Faction archetype used to flavour name & title (schema: faction_kind)",
-                );
-                ui.label(RichText::new("Name").strong())
-                    .on_hover_text("Display name (schema: name)");
-                ui.label(RichText::new("Title").strong())
-                    .on_hover_text("Honorific or rank (schema: title)");
-                ui.label(RichText::new("Traits").strong())
-                    .on_hover_text("Comma-separated descriptors (schema: traits)");
-                ui.label(RichText::new("Agenda").strong())
-                    .on_hover_text("What they are trying to do (schema: agenda)");
-                ui.end_row();
-
-                for (idx, p) in cfg.manual.iter_mut().enumerate() {
-                    let mut id_buf = p.id.to_string();
-                    // PER-1: when this row is the one the user asked to edit,
-                    // scroll it into view so the jump from the detail card lands
-                    // on the right manual entry.
-                    let is_edit_target = edit_target.as_deref() == Some(id_buf.as_str());
-                    let id_resp = ui.text_edit_singleline(&mut id_buf);
-                    if is_edit_target {
-                        id_resp.scroll_to_me(Some(egui::Align::Center));
-                    }
-                    if id_resp.changed() {
-                        p.id = id_buf.into();
-                        changed = true;
-                    }
-                    if faction_id_combo(ui, idx, &mut p.faction_id, &faction_ids) {
-                        changed = true;
-                    }
-                    changed |= ui.text_edit_singleline(&mut p.faction_kind).changed();
-                    changed |= ui.text_edit_singleline(&mut p.name).changed();
-                    changed |= ui.text_edit_singleline(&mut p.title).changed();
-                    let mut traits_csv = p.traits.join(",");
-                    if ui.text_edit_singleline(&mut traits_csv).changed() {
-                        p.traits = traits_csv
-                            .split(',')
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                        changed = true;
-                    }
-                    // The last column takes the whole rest, so the button needs its room.
-                    let room = (ui.available_width() - 42.0).min(280.0);
-                    changed |= ui
-                        .add(egui::TextEdit::singleline(&mut p.agenda).desired_width(room))
-                        .changed();
-                    if ui
-                        .button("🗑")
-                        .on_hover_text("Delete this hand-written persona")
-                        .clicked()
-                    {
-                        remove_idx = Some(idx);
-                    }
-                    ui.end_row();
+        let last_idx = cfg.manual.len().saturating_sub(1);
+        let ids: Vec<_> = cfg.manual.iter().map(|p| p.id.clone()).collect();
+        for (idx, p) in cfg.manual.iter_mut().enumerate() {
+            let title = format!(
+                "[{idx}] {} — {}",
+                if p.name.is_empty() {
+                    "(unnamed)"
+                } else {
+                    p.name.as_str()
+                },
+                if p.faction_id.is_empty() {
+                    "(no faction)"
+                } else {
+                    p.faction_id.as_str()
+                },
+            );
+            ui_kit::collapsing_section(ui, manual_section(idx), &title, idx == last_idx, |ui| {
+                changed |= manual_persona_editor(ui, idx, p, &ids, &faction_ids);
+                super::roster::follow_id(&mut state.selection.persona_id, &ids[idx], &p.id);
+                if ui
+                    .button(RichText::new("🗑  Delete persona").color(palette::danger()))
+                    .on_hover_text("Delete this hand-written persona")
+                    .clicked()
+                {
+                    remove_idx = Some(idx);
                 }
             });
+        }
     }
     // §FRIENDLY_PANEL_PASS transform #7: a hand-written persona bypasses the undo
     // bus, so confirm the delete the row's 🗑 requested (label read while `cfg` is
@@ -599,6 +555,58 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
             action: ConfirmAction::DeleteManualPersona(idx),
         });
     }
+}
+
+fn manual_section(idx: usize) -> String {
+    format!("per_manual_{idx}")
+}
+
+fn manual_persona_editor(
+    ui: &mut Ui,
+    idx: usize,
+    p: &mut Persona,
+    ids: &[sectorforge::ids::PersonaId],
+    faction_ids: &[String],
+) -> bool {
+    let mut changed = false;
+    labeled(ui, "ID", "Unique identifier (schema: id)", |ui| {
+        let taken = |new: &str| ids.iter().any(|id| id == new);
+        if let Some(id) = super::roster::id_field(ui, p.id.as_str(), taken) {
+            p.id = id.into();
+            changed = true;
+        }
+    });
+    labeled(
+        ui,
+        "Faction",
+        "Which faction this person belongs to (schema: faction_id)",
+        |ui| changed |= faction_id_combo(ui, idx, &mut p.faction_id, faction_ids),
+    );
+    for (label, help, text) in [
+        (
+            "Type",
+            "Faction archetype used to flavour name & title (schema: faction_kind)",
+            &mut p.faction_kind,
+        ),
+        ("Name", "Display name (schema: name)", &mut p.name),
+        ("Title", "Honorific or rank (schema: title)", &mut p.title),
+        (
+            "Agenda",
+            "What they are trying to do (schema: agenda)",
+            &mut p.agenda,
+        ),
+    ] {
+        labeled(ui, label, help, |ui| {
+            changed |= super::edit_text(ui, text, |t| egui::TextEdit::singleline(t));
+        });
+    }
+    labeled(
+        ui,
+        "Traits",
+        "Comma-separated descriptors (schema: traits)",
+        |ui| changed |= super::roster::csv_field(ui, &mut p.traits, ",", ""),
+    );
+    changed
 }
 
 /// §FRIENDLY_PANEL_PASS transform #7: delete the manual persona at `idx`
@@ -639,7 +647,7 @@ fn faction_id_combo(
     slot: &mut sectorforge::ids::FactionId,
     options: &[String],
 ) -> bool {
-    let mut changed = false;
+    let before = slot.clone();
     let current = slot.to_string();
     let label = if current.is_empty() {
         "(none)".to_owned()
@@ -650,7 +658,6 @@ fn faction_id_combo(
         for opt in options {
             if ui.selectable_label(current == *opt, opt.as_str()).clicked() {
                 *slot = sectorforge::ids::FactionId::new(opt.as_str());
-                changed = true;
             }
         }
         ui.separator();
@@ -659,25 +666,27 @@ fn faction_id_combo(
                 .small()
                 .color(palette::chrome_text_dim()),
         );
-        let mut buf = current.clone();
-        let field = ui.add(
-            egui::TextEdit::singleline(&mut buf)
+        let field = super::text_field(ui, &current, |text| {
+            egui::TextEdit::singleline(text)
                 .hint_text("faction id")
-                .desired_width(160.0),
-        );
-        if field.changed() {
-            *slot = sectorforge::ids::FactionId::new(buf.trim());
-            changed = true;
+                .desired_width(160.0)
+        });
+        if let Some(text) = field.inner {
+            *slot = sectorforge::ids::FactionId::new(text.trim());
         }
-        field
+        field.response
     });
     super::keep_list_open(ui, list.inner);
-    changed
+    *slot != before
 }
 
-fn blank_manual_persona(seq: usize) -> Persona {
+fn free_manual_id(manual: &[Persona]) -> String {
+    super::roster::free_id("persona-manual-", |id| manual.iter().any(|p| p.id == id))
+}
+
+fn blank_manual_persona(id: String) -> Persona {
     Persona {
-        id: format!("persona-manual-{seq:04}").into(),
+        id: id.into(),
         faction_id: sectorforge::ids::FactionId::new(""),
         faction_kind: String::new(),
         anchor: PersonaAnchor::System {
@@ -734,14 +743,9 @@ fn show_kind_pools_section(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         ui.label("Add type:")
             .on_hover_text("Create pools for a faction type not listed above (schema: kinds key)");
-        let mut new_kind = String::new();
-        let resp =
-            ui.add(egui::TextEdit::singleline(&mut new_kind).hint_text("type id, then Enter"));
-        if resp.lost_focus()
-            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-            && !new_kind.trim().is_empty()
-        {
-            cfg.kinds.entry(new_kind.trim().to_string()).or_default();
+        let key = egui::Id::new("persona_new_kind");
+        if let Some(kind) = super::new_entry_field(ui, key, "type id, then Enter") {
+            cfg.kinds.entry(kind).or_default();
             changed = true;
         }
     });
@@ -799,16 +803,8 @@ fn pool_editor(ui: &mut Ui, kind: &str, pools: &mut KindPools) -> bool {
 
 fn csv_row(ui: &mut Ui, label: &str, help: &str, values: &mut Vec<String>) -> bool {
     ui.label(label).on_hover_text(help);
-    let mut csv = values.join(",");
-    let resp = ui.text_edit_multiline(&mut csv);
-    let changed = resp.changed();
-    if changed {
-        *values = csv
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-    }
+    let changed =
+        super::roster::list_field(ui, values, ",", |text| egui::TextEdit::multiline(text));
     ui.end_row();
     changed
 }

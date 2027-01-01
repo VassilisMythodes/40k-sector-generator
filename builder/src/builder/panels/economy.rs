@@ -928,15 +928,10 @@ fn show_world_type_rows(ui: &mut Ui, cfg: &mut EconomyConfig, changed: &mut bool
             ui.horizontal(|ui| {
                 let key = egui::Id::new("economy_world_type_new_buf");
                 ui.label("Add world type:");
-                let (buf, resp) = crate::builder::panels::persistent_singleline(ui, key, "");
-                if (resp.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && !buf.is_empty())
-                    && !cfg.by_world_type.contains_key(&buf)
-                {
-                    cfg.by_world_type.insert(buf, ResourceVector::default());
+                let new = crate::builder::panels::new_entry_field(ui, key, "type, then Enter");
+                if let Some(new) = new.filter(|new| !cfg.by_world_type.contains_key(new)) {
+                    cfg.by_world_type.insert(new, ResourceVector::default());
                     *changed = true;
-                    crate::builder::panels::persistent_text_clear(ui, key);
                 }
             });
         },

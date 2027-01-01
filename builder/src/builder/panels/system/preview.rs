@@ -148,17 +148,14 @@ pub(super) fn show_bitmap_preview_section(ui: &mut Ui, state: &mut BuilderState,
                     .unwrap_or_else(|_| sectorforge::map_theme::MapTheme::gm_dark());
             let theme_name = theme.name.clone();
 
-            let key = {
-                let sys = &state.sector.systems[sys_idx];
-                format!(
-                    "{}|ff{}|{}|w{}|s{}",
-                    sys.id,
-                    u8::from(faction_fill),
-                    theme_name,
-                    sys.worlds.len(),
-                    PREVIEW_SCALE
-                )
-            };
+            let key = format!(
+                "{}|ff{}|{:?}|s{}",
+                state.sector.systems[sys_idx].id,
+                u8::from(faction_fill),
+                state.config.outputs.bitmap.theme,
+                PREVIEW_SCALE
+            );
+            let sector = std::sync::Arc::downgrade(&state.sector.share());
 
             ui.horizontal(|ui| {
                 ui.label(
@@ -178,7 +175,7 @@ pub(super) fn show_bitmap_preview_section(ui: &mut Ui, state: &mut BuilderState,
             let stale = state
                 .system_bitmap_preview
                 .as_ref()
-                .is_none_or(|p| p.key != key);
+                .is_none_or(|p| p.key != key || !p.sector.ptr_eq(&sector));
             if stale {
                 let opts = SystemRenderOptions {
                     faction_fill,
@@ -195,7 +192,12 @@ pub(super) fn show_bitmap_preview_section(ui: &mut Ui, state: &mut BuilderState,
                     color,
                     egui::TextureOptions::LINEAR,
                 );
-                state.system_bitmap_preview = Some(SystemBitmapPreview { key, texture, size });
+                state.system_bitmap_preview = Some(SystemBitmapPreview {
+                    key,
+                    sector,
+                    texture,
+                    size,
+                });
             }
 
             if let Some(p) = &state.system_bitmap_preview {

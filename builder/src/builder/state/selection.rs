@@ -134,7 +134,13 @@ impl BuilderState {
     }
 
     fn apply_focus(&mut self, target: EntityRef) {
-        match &target {
+        self.select(&target);
+        self.set_active_tab(target.target_tab());
+    }
+
+    /// Selects an entity without opening its tab.
+    pub fn select(&mut self, target: &EntityRef) {
+        match target {
             EntityRef::System(id) => {
                 self.focus_system(id.clone());
             }
@@ -165,6 +171,5 @@ impl BuilderState {
             }
             EntityRef::Tab(_) => {}
         }
-        self.set_active_tab(target.target_tab());
     }
 }

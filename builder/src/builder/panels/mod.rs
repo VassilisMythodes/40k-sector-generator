@@ -18,7 +18,9 @@
 //! As Phase B / Phase C panels land they get added below.
 
 mod text_buf;
-pub use text_buf::{persistent_multiline, persistent_singleline, persistent_text_clear};
+pub use text_buf::{
+    after_picture, edit_optional_text, edit_text, is_writing, new_entry_field, text_field,
+};
 
 pub(crate) mod presence_widgets;
 

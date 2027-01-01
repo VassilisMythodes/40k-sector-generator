@@ -1,6 +1,6 @@
 use crate::builder::panels::{
-    conflict_resolver, generate_random, generation, iterative_gen, nav, new_project, open_project,
-    search, shortcuts, status,
+    self, conflict_resolver, generate_random, generation, iterative_gen, nav, new_project,
+    open_project, search, shortcuts, status,
 };
 use crate::builder::state::ConfirmAction;
 use crate::builder::{project_io, BuilderState, BuilderWorkspace, ModalKind};
@@ -18,12 +18,12 @@ pub struct BuilderApp {
     pub confirm: fn(&str) -> bool,
     theme: Theme,
     applied_theme: Option<Theme>,
-    /// Whether a field holds typed text that is not in its project yet.
-    typing: bool,
     /// What a key asked for, such as a save, and was not done yet.
     later: Option<shortcuts::Later>,
     /// Input for the next picture.
     waiting: Vec<egui::Event>,
+    /// Whether a field holds a text that the project does not have yet.
+    typing: bool,
 }
 
 impl BuilderApp {
@@ -49,9 +49,9 @@ impl BuilderApp {
             },
             theme: Theme::default(),
             applied_theme: None,
-            typing: false,
             later: None,
             waiting: Vec::new(),
+            typing: false,
         }
     }
 
@@ -123,7 +123,6 @@ impl BuilderApp {
             .filter(|&id| now.is_some() || closing || (window && is_behind_windows(ctx, id)));
         if let Some(field) = field {
             ctx.memory_mut(|m| m.surrender_focus(field));
-            self.typing = false;
         }
 
         // §UO6 P2: tier-1 app chrome. The tab strip and status bar sit on the
@@ -187,8 +186,11 @@ impl BuilderApp {
 
         if let Some(now) = now {
             self.later = None;
-            now(self.workspace.active_mut());
-            if let Some(field) = field {
+            let state = self.workspace.active_mut();
+            let place = state.current_focus();
+            now(state);
+            // At another place the field belongs to another entry.
+            if let Some(field) = field.filter(|_| state.current_focus() == place) {
                 ctx.memory_mut(|m| m.request_focus(field));
             }
         }
@@ -198,10 +200,7 @@ impl BuilderApp {
 
         self.show_modal(ctx);
         ui_kit::keyboard(ctx);
-        let field = ctx.memory(egui::Memory::focused);
-        let in_text = field.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
-        let typed = ctx.input(|i| i.events.iter().any(changes_text));
-        self.typing = in_text && (self.typing || typed);
+        self.typing = panels::after_picture(ctx);
         if closing {
             self.ask_before_closing(ctx);
         }
@@ -453,15 +452,6 @@ fn is_typing(event: &egui::Event) -> bool {
     )
 }
 
-fn changes_text(event: &egui::Event) -> bool {
-    use egui::{Event as E, Key};
-    match event {
-        E::Text(_) | E::Paste(_) | E::Cut | E::Ime(_) => true,
-        E::Key { key, .. } => [Key::Backspace, Key::Delete].contains(key),
-        _ => false,
-    }
-}
-
 /// Whether this widget belongs to the page and not to a window over it.
 fn is_behind_windows(ctx: &egui::Context, id: egui::Id) -> bool {
     ctx.read_response(id)
@@ -524,6 +514,8 @@ mod tests {
     use sectorforge::random_sector::SectorSize;
     use sectorforge::sector_model::{GeneratedSector, HexCoord};
     use sectorforge::validation::{Severity, ValidationIssue};
+
+    mod fields;
 
     /// The whole program on a screen that nobody sees.
     struct Screen {

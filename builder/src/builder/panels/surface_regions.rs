@@ -130,7 +130,7 @@ fn show_regions_editor(
                     "Name",
                     "Display name for this region (schema: name).",
                     |ui| {
-                        ui.text_edit_singleline(&mut region.name);
+                        super::edit_text(ui, &mut region.name, |t| egui::TextEdit::singleline(t));
                     },
                 );
                 labeled(
@@ -213,11 +213,11 @@ fn show_regions_editor(
                     "Notes",
                     "Free-form notes for your own reference (schema: notes).",
                     |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut region.notes)
+                        super::edit_text(ui, &mut region.notes, |t| {
+                            egui::TextEdit::multiline(t)
                                 .desired_rows(2)
-                                .desired_width(f32::INFINITY),
-                        );
+                                .desired_width(f32::INFINITY)
+                        });
                     },
                 );
 

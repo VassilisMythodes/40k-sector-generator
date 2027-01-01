@@ -1,49 +1,105 @@
-//! Persistent-buffer wrappers around `Ui::text_edit_singleline` /
-//! `text_edit_multiline`.
+//! Text fields for the document, and what a field needs from one picture to the next.
 //!
-//! Reason: egui 0.29's `TextEdit` mutates the `&mut String` in place from key
-//! events but stores no internal text. When a panel re-derives the buffer
-//! every frame from sector state (e.g. `let mut buf = sys.name.to_string()`),
-//! typed characters are lost between frames because the next frame overwrites
-//! the buffer before any commit fires. These helpers persist the in-flight
-//! buffer in `ui.data_mut` keyed by a caller-supplied [`egui::Id`] so typing
-//! survives until a `lost_focus()` / explicit-commit path consumes it.
-//!
-//! Pattern:
-//! ```ignore
-//! let key = egui::Id::new(("foo_name_buf", id.as_str()));
-//! let (mut buf, resp) = persistent_singleline(ui, key, &source);
-//! if resp.lost_focus() && buf != source {
-//!     // ...commit...
-//!     persistent_text_clear(ui, key);
-//! }
-//! ```
+//! egui keeps no text of its own: a field that is filled from the document in every picture
+//! forgets the typed letters, and one that writes every letter into the document renames,
+//! splits and trims half a word.
 
-use egui::{Id, Response, Ui};
+use egui::text_edit::TextEditState;
+use egui::{Context, Id, InnerResponse, Key, Memory, TextEdit, Ui};
 
-/// Single-line variant. Returns the live buffer (already written back to temp)
-/// and the widget [`Response`].
-pub fn persistent_singleline(ui: &mut Ui, key: Id, source: &str) -> (String, Response) {
-    let mut buf: String = ui
-        .data_mut(|d| d.get_temp::<String>(key))
-        .unwrap_or_else(|| source.to_string());
-    let resp = ui.text_edit_singleline(&mut buf);
-    ui.data_mut(|d| d.insert_temp(key, buf.clone()));
-    (buf, resp)
+/// A field for `source`, a text of the document. The typed text stays in the field until the
+/// cursor leaves it; then it comes back if it says something new.
+pub fn text_field(
+    ui: &mut Ui,
+    source: &str,
+    field: impl for<'t> FnOnce(&'t mut String) -> TextEdit<'t>,
+) -> InnerResponse<Option<String>> {
+    let id = ui.next_auto_id();
+    let key = id.with("typed");
+    // Escape and a save by key take the cursor away before the field is drawn.
+    let active = ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id));
+    let mut text = ui
+        .data_mut(|d| d.remove_temp::<(String, String)>(key))
+        .filter(|(from, _)| active && from == source)
+        .map_or_else(|| source.to_owned(), |(_, typed)| typed);
+    let response = ui.add(field(&mut text).id(id));
+    let mut new = (text != source).then_some(text);
+    if response.has_focus() {
+        if let Some(typed) = new.take() {
+            ui.data_mut(|d| d.insert_temp(key, (source.to_owned(), typed)));
+        }
+    }
+    InnerResponse::new(new, response)
 }
 
-/// Multi-line variant.
-pub fn persistent_multiline(ui: &mut Ui, key: Id, source: &str) -> (String, Response) {
-    let mut buf: String = ui
-        .data_mut(|d| d.get_temp::<String>(key))
-        .unwrap_or_else(|| source.to_string());
-    let resp = ui.text_edit_multiline(&mut buf);
-    ui.data_mut(|d| d.insert_temp(key, buf.clone()));
-    (buf, resp)
+/// A [`text_field`] that puts what was typed into `value`. Returns `true` when that changed.
+pub fn edit_text(
+    ui: &mut Ui,
+    value: &mut String,
+    field: impl for<'t> FnOnce(&'t mut String) -> TextEdit<'t>,
+) -> bool {
+    let new = text_field(ui, value, field).inner;
+    let changed = new.is_some();
+    if let Some(new) = new {
+        *value = new;
+    }
+    changed
 }
 
-/// Drop the stored buffer so the next frame reseeds from `source`. Call after
-/// committing the edit back to canonical state.
-pub fn persistent_text_clear(ui: &mut Ui, key: Id) {
-    ui.data_mut(|d| d.remove::<String>(key));
+/// As [`edit_text`], for a text that there may be none of: that is an empty field.
+pub fn edit_optional_text(
+    ui: &mut Ui,
+    value: &mut Option<String>,
+    field: impl for<'t> FnOnce(&'t mut String) -> TextEdit<'t>,
+) -> bool {
+    let new = text_field(ui, value.as_deref().unwrap_or_default(), field).inner;
+    let changed = new.is_some();
+    if let Some(new) = new {
+        *value = Some(new.trim().to_owned()).filter(|new| !new.is_empty());
+    }
+    changed
+}
+
+/// A field for the name of a new entry: the typed text stays in it until Enter.
+pub fn new_entry_field(ui: &mut Ui, key: Id, hint: &str) -> Option<String> {
+    let mut text = ui
+        .data_mut(|d| d.remove_temp::<String>(key))
+        .unwrap_or_default();
+    let field = ui.add(TextEdit::singleline(&mut text).hint_text(hint));
+    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !text.trim().is_empty() {
+        return Some(text.trim().to_owned());
+    }
+    ui.data_mut(|d| d.insert_temp(key, text));
+    None
+}
+
+/// Whether the cursor was in a text that can be edited when the last picture was finished.
+pub fn is_writing(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(Id::new("is writing")))
+        .unwrap_or(false)
+}
+
+/// Call this when everything is drawn. Returns whether the cursor is in a [`text_field`] with a
+/// new text, which the document does not have yet.
+pub fn after_picture(ctx: &Context) -> bool {
+    let writing = ctx.output(|o| o.ime.is_some());
+    ctx.data_mut(|d| d.insert_temp(Id::new("is writing"), writing));
+
+    let key = Id::new("field with the cursor");
+    let field = ctx.memory(Memory::focused);
+    let last = ctx
+        .data_mut(|d| d.remove_temp::<Option<Id>>(key))
+        .unwrap_or_default();
+    if last != field {
+        // The next entry that is shown here must not get back the texts of this one.
+        if let Some((last, mut state)) =
+            last.and_then(|id| Some((id, TextEditState::load(ctx, id)?)))
+        {
+            state.clear_undoer();
+            state.store(ctx, last);
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(key, field));
+    let typed = |id: Id| ctx.data(|d| d.get_temp::<(String, String)>(id.with("typed")));
+    field.and_then(typed).is_some()
 }

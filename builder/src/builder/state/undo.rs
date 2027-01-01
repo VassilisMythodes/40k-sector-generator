@@ -78,14 +78,19 @@ impl BuilderState {
             }
         }
         // All that one drag does to the same thing is one step.
+        let mut dragged = false;
         if self.drag_step == Some(self.command_cursor) {
             if let Some(last) = self.command_log.pop_if(|last| cmd.replaces(last)) {
                 last.revert(self.sector_mut())?;
                 self.command_cursor -= 1;
+                dragged = true;
             }
         }
         cmd.apply(self.sector_mut())?;
-        if cmd.changed_nothing() {
+        // Not a step, so what was taken back can still be redone. A drag back to where it
+        // began is none either, but what was derived on the way is old.
+        let nothing = cmd.changed_nothing(&self.sector);
+        if nothing && !dragged {
             return Ok(());
         }
         // Audit finding #8: `EditCatalog::apply` is a no-op on the sector; the
@@ -109,10 +114,17 @@ impl BuilderState {
         // LD2: stale exactly the overlays this mutation's inputs feed.
         self.derivations.invalidate(classes);
         self.truncate_command_log(self.command_cursor);
-        self.command_log.push(cmd);
+        if !nothing {
+            self.command_log.push(cmd);
+        }
         self.command_cursor = self.command_log.len();
         self.enforce_command_log_capacity();
-        self.drag_step = self.drag_step.map(|_| self.command_cursor);
+        let step = if nothing {
+            usize::MAX
+        } else {
+            self.command_cursor
+        };
+        self.drag_step = self.drag_step.map(|_| step);
         self.dirty = true;
         self.mark_validation_dirty();
         self.trigger_auto_save();

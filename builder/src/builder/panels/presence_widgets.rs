@@ -51,6 +51,9 @@ pub(crate) const DOMINANCE_STATES: &[DominanceState] = &[
     DominanceState::Stronghold,
 ];
 
+/// Shown in place of a faction picker. The FACTIONS tab alone does not fill it.
+pub(crate) const NO_FACTIONS: &str = "No factions in this sector yet. Those of the FACTIONS tab come in when you generate the sector (PROJECT tab) or a system (SYSTEM tab).";
+
 /// Faction-picker candidates for an "add presence" row: the sector factions that
 /// are not already present on `world`. Shared by the CONTROL and WORLD presence
 /// editors (§E5); the caller maps each variant to its own placeholder text.

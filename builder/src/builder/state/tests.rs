@@ -2009,9 +2009,20 @@ fn a_drag_on_a_world_is_one_step() {
     // Its system takes over the first change, but not the second.
     s.edit_world(world.clone(), |w| w.conflict.intensity = 99)
         .unwrap();
-    s.edit_world(world, |w| w.orbit += 1).unwrap();
+    s.edit_world(world.clone(), |w| w.orbit += 1).unwrap();
     s.undo().unwrap();
     assert_same(&s, &before, "undo of the drag");
+
+    // Back to where it began is no step, and neither does the next change belong to the one before.
+    s.edit_world(world.clone(), |w| w.orbit += 1).unwrap();
+    s.drag_step = Some(usize::MAX);
+    s.edit_world(world.clone(), |w| w.orbit += 2).unwrap();
+    s.recompute_hooks();
+    s.edit_world(world.clone(), |w| w.orbit -= 2).unwrap();
+    assert_eq!(s.command_log.len(), 1);
+    assert!(s.derivations.is_stale(DerivationKind::Hooks));
+    s.edit_world(world, |w| w.orbit += 3).unwrap();
+    assert_eq!(s.command_log.len(), 2);
 }
 
 #[test]

@@ -321,26 +321,24 @@ fn show_eras_editor(ui: &mut Ui, state: &mut BuilderState) {
         }
         let mut changed = false;
         let mut remove_idx: Option<usize> = None;
+        let ids: Vec<_> = cfg.eras.iter().map(|era| era.id.clone()).collect();
         for (idx, era) in cfg.eras.iter_mut().enumerate() {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("[{idx}]")).monospace());
                     hint_label(ui, "ID", "Unique identifier for this era (schema: id).");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut era.id)
-                                .desired_width(140.0)
-                                .hint_text("lowercase, no spaces"),
-                        )
-                        .changed();
+                    ui.spacing_mut().text_edit_width = 140.0;
+                    let taken = |new: &str| ids.iter().any(|id| id == new);
+                    if let Some(id) = super::roster::id_field(ui, &era.id, taken) {
+                        era.id = id;
+                        changed = true;
+                    }
                     hint_label(ui, "Name", "Display name for this era (schema: label).");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut era.label)
-                                .desired_width(220.0)
-                                .hint_text("e.g. Age of Discovery"),
-                        )
-                        .changed();
+                    changed |= super::edit_text(ui, &mut era.label, |t| {
+                        egui::TextEdit::singleline(t)
+                            .desired_width(220.0)
+                            .hint_text("e.g. Age of Discovery")
+                    });
                     if ui
                         .button(RichText::new("🗑  Remove").color(palette::danger()))
                         .on_hover_text("Remove this era")
@@ -415,7 +413,7 @@ fn show_eras_editor(ui: &mut Ui, state: &mut BuilderState) {
             .clicked()
         {
             cfg.eras.push(HistoryEra {
-                id: format!("era_{}", cfg.eras.len() + 1),
+                id: super::roster::free_id("era_", |id| cfg.eras.iter().any(|e| e.id == id)),
                 label: "New era".into(),
                 relative_start: 0,
                 relative_end: 0,
@@ -450,22 +448,11 @@ fn show_event_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("[{idx}]")).monospace());
                     hint_label(ui, "Name", "Optional label for this rule (schema: id).");
-                    let mut id_buf = rule.id.clone().unwrap_or_default();
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut id_buf)
-                                .hint_text("optional")
-                                .desired_width(140.0),
-                        )
-                        .changed()
-                    {
-                        rule.id = if id_buf.is_empty() {
-                            None
-                        } else {
-                            Some(id_buf)
-                        };
-                        changed = true;
-                    }
+                    changed |= super::edit_optional_text(ui, &mut rule.id, |t| {
+                        egui::TextEdit::singleline(t)
+                            .hint_text("optional")
+                            .desired_width(140.0)
+                    });
                     if ui
                         .button(RichText::new("🗑  Remove").color(palette::danger()))
                         .on_hover_text("Remove this rule")
@@ -687,7 +674,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Date",
             "When it happened (schema: date). Imperial dating, e.g. M40.500.",
             |ui| {
-                changed |= ui.text_edit_singleline(&mut ev.date).changed();
+                changed |= super::edit_text(ui, &mut ev.date, |t| egui::TextEdit::singleline(t));
             },
         );
         labeled(
@@ -714,7 +701,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Era name",
             "Name of the era this event falls in (schema: era_label).",
             |ui| {
-                changed |= ui.text_edit_singleline(&mut ev.era_label).changed();
+                changed |= super::edit_text(ui, &mut ev.era_label, |t| egui::TextEdit::singleline(t));
             },
         );
         labeled(
@@ -732,7 +719,7 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Summary",
             "One-line summary (schema: summary).",
             |ui| {
-                changed |= ui.text_edit_singleline(&mut ev.summary).changed();
+                changed |= super::edit_text(ui, &mut ev.summary, |t| egui::TextEdit::singleline(t));
             },
         );
         labeled(
@@ -740,9 +727,9 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
             "Narrative",
             "Full prose for this event (schema: narrative).",
             |ui| {
-                changed |= ui
-                    .add(egui::TextEdit::multiline(&mut ev.narrative).desired_rows(3))
-                    .changed();
+                changed |= super::edit_text(ui, &mut ev.narrative, |t| {
+                    egui::TextEdit::multiline(t).desired_rows(3)
+                });
             },
         );
 
@@ -811,9 +798,9 @@ fn show_selected_event_inspector(ui: &mut Ui, state: &mut BuilderState) {
         for (ci, c) in ev.consequences.iter_mut().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("[{ci}]")).monospace());
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut c.description).hint_text("what changed"))
-                    .changed();
+                changed |= super::edit_text(ui, &mut c.description, |t| {
+                    egui::TextEdit::singleline(t).hint_text("what changed")
+                });
                 hint_label(
                     ui,
                     "Severity",
