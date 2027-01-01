@@ -248,6 +248,7 @@ impl eframe::App for App {
         self.handle_export_job();
         self.handle_generate_job();
         self.handle_save_key(ctx);
+        self.ask_before_closing(ctx);
 
         layout::draw_top_bar(self, ctx);
         layout::draw_main_view(self, ctx);
@@ -337,6 +338,16 @@ impl App {
             self.save_sector_to_source();
         } else if let Err(e) = self.data_editor.save() {
             self.data_editor.status = format!("save failed: {e}");
+        }
+    }
+
+    /// Keeps the window open when the user wants to keep unsaved changes. A web page has no such
+    /// window: there the browser asks.
+    fn ask_before_closing(&self, ctx: &egui::Context) {
+        let question = "Close the Viewer? Your unsaved changes will be lost.";
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && self.has_unsaved_changes() && !(self.editor.confirm)(question) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
     }
 
@@ -590,6 +601,26 @@ mod tests {
             assert!(app.set_loaded_sector(sector("new"), other.clone()));
             assert!(app.history_snapshots.is_empty());
         }
+    }
+
+    #[test]
+    fn the_window_stays_open_when_the_user_keeps_unsaved_changes() {
+        let stays_open = |app: &App| {
+            let mut input = egui::RawInput::default();
+            let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            window.events.push(egui::ViewportEvent::Close);
+            let output = egui::Context::default().run(input, |ctx| app.ask_before_closing(ctx));
+            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+            commands.contains(&egui::ViewportCommand::CancelClose)
+        };
+        let mut app = App::new_empty();
+        app.editor.confirm = |_| panic!("nothing is unsaved");
+        assert!(!stays_open(&app));
+        app.data_editor.dirty = true;
+        app.editor.confirm = |_| false;
+        assert!(stays_open(&app));
+        app.editor.confirm = |_| true;
+        assert!(!stays_open(&app));
     }
 
     #[test]
