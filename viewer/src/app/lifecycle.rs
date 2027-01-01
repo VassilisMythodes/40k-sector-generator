@@ -12,6 +12,7 @@ use sectorforge_gui_core::dialogs;
 use super::{App, View};
 use crate::data_editor::DataEditor;
 use crate::editor::file_ops::{file_time, may_replace};
+use crate::editor::state::Dialog;
 use crate::jobs::{self, FromJobPanic, Job, JobContext};
 
 /// Makes the sector of a project that has none yet, and saves it there.
@@ -204,8 +205,8 @@ impl App {
         match sectorforge::load_sector_json(&path) {
             Ok(sector) => {
                 let opened = self.set_loaded_sector(sector, Some(path.into_string()));
-                // SEGMENTUM does not show it.
-                if opened && matches!(self.view, View::Segmentum) {
+                // SEGMENTUM does not show it, and SYSTEM shows a system of the one before.
+                if opened && matches!(self.view, View::Segmentum | View::System { .. }) {
                     self.view = View::Sector;
                 }
             }
@@ -236,7 +237,11 @@ impl App {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("it was stopped".into()),
         };
-        let waiting = job.revision == self.editor.revision && !self.has_unsaved_changes();
+        // An open window belongs to the sector in view.
+        let waiting = job.revision == self.editor.revision
+            && !self.has_unsaved_changes()
+            && matches!(self.editor.dialog, Dialog::None)
+            && self.pending_export.is_none();
         self.generate_job = None;
         match made {
             Ok(file) if waiting => self.open_sector(file),
@@ -320,6 +325,7 @@ fn panic_msg(payload: &(dyn std::any::Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::PendingExport;
     use sectorforge::sector_model::empty_sector;
     use std::time::Duration;
 
@@ -385,6 +391,18 @@ mod tests {
             app.set_loaded_sector(empty_sector("other", "Other", "s", 8, 8), None);
         };
         assert_eq!(shown_after(open_other), "other");
+
+        let window = |app: &mut App| app.editor.dialog = Dialog::Message("open".into());
+        assert_eq!(shown_after(window), "old");
+        let export = |app: &mut App| app.pending_export = Some(PendingExport::SectorPng);
+        assert_eq!(shown_after(export), "old");
+        let system = |app: &mut App| {
+            app.view = View::System {
+                system_id: "sys-0091".into(),
+                selection: crate::system_view::SystemSelection::None,
+            };
+        };
+        assert_eq!(shown_after(system), "new");
     }
 
     /// The Builder or another tab can save the same file.

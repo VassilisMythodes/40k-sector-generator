@@ -194,7 +194,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::state::{Selection, Tab};
+    use crate::editor::state::{Dialog, Selection, Tab};
     use crate::editor::ui_helpers::{feed, key};
     use crate::editor::{draw, find, press};
     use crate::system_view::SystemSelection;
@@ -301,6 +301,30 @@ mod tests {
         };
         assert_eq!(open(&[key(Key::Tab), key(Key::A)]), [true; 3]);
         assert_eq!(open(&[key(Key::Tab), key(Key::Escape)]), [false; 3]);
+    }
+
+    /// Enter presses CREATE.
+    #[test]
+    fn a_form_stays_when_the_user_keeps_the_open_sector() {
+        let mut app = app();
+        app.editor.mark_dirty();
+        app.editor.dialog = Dialog::NewSector {
+            name: "new".into(),
+            title: String::new(),
+            seed: String::new(),
+            width: 8,
+            height: 8,
+        };
+        for (answer, open) in [(false, "t"), (true, "new")] {
+            app.editor.confirm = if answer { |_| true } else { |_| false };
+            feed(&[egui::Event::PointerGone, key(Key::Enter)], |ctx| {
+                app.draw_edit_layout(ctx)
+            });
+            assert_eq!(&*app.editor.sector.as_ref().unwrap().id, open);
+            let form =
+                matches!(&app.editor.dialog, Dialog::NewSector { name, .. } if name == "new");
+            assert_eq!(form, !answer);
+        }
     }
 
     #[test]

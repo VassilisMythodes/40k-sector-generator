@@ -5,6 +5,7 @@ use egui::{Context, Key, Modifiers, RichText};
 
 use sectorforge::random_sector::MAX_CUSTOM_DIM;
 use sectorforge::sector_model::{GeneratedSector, SystemKind};
+use sectorforge_gui_core::modal::{self, Keys};
 
 use super::state::{Dialog, EditorState};
 use super::ui_helpers::{combo_str, label, number_field, section, text_field};
@@ -17,28 +18,23 @@ const SYSTEM_KINDS: &[SystemKind] = &[
     SystemKind::SpaceStation,
 ];
 
-/// Returns the sector that the user opened or created, and the file it came from.
+/// Returns the sector that the user opened or created, and the file it came from. Its window stays
+/// until that sector is in the editor, because the user can still decide to keep the one before.
 pub(crate) fn draw_dialog(
     ctx: &Context,
     state: &mut EditorState,
 ) -> Option<(GeneratedSector, Option<String>)> {
     let mut opened = None;
-    // An open list takes Escape for itself.
-    if !matches!(state.dialog, Dialog::None)
-        && !ctx.memory(|m| m.any_popup_open())
-        && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-    {
-        state.dialog = Dialog::None;
-    }
     // §BEAUTY §6.7: dim + inert the page behind any open dialog. Called every
     // frame so the scrim animates out on close.
-    let _ = sectorforge_gui_core::modal::scrim(ctx, !matches!(state.dialog, Dialog::None));
+    let open = !matches!(state.dialog, Dialog::None);
+    let _ = modal::scrim(ctx, open);
     let dialog = std::mem::replace(&mut state.dialog, Dialog::None);
     match dialog {
         Dialog::None => {}
         Dialog::Message(msg) => {
             let mut open = true;
-            let mut ok = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            let mut ok = false;
             egui::Window::new(RichText::new("INFO"))
                 // Foreground: sit above the Order::Middle scrim — see modal::scrim.
                 .order(egui::Order::Foreground)
@@ -46,8 +42,10 @@ pub(crate) fn draw_dialog(
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
+                    let keys = Keys::new(ui);
                     label(ui, &msg);
-                    ok |= ui.button(RichText::new("OK")).clicked();
+                    let button = ui.button(RichText::new("OK"));
+                    ok = keys.ok(&button) || keys.cancel(&button);
                 });
             if open && !ok {
                 state.dialog = Dialog::Message(msg);
@@ -57,7 +55,6 @@ pub(crate) fn draw_dialog(
             mut projects,
             mut selected,
         } => {
-            let mut keep = true;
             let mut load: Option<String> = None;
             let mut cancel = false;
             egui::Window::new(RichText::new("OPEN PROJECT"))
@@ -66,6 +63,7 @@ pub(crate) fn draw_dialog(
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
+                    let keys = Keys::new(ui);
                     if projects.is_empty() {
                         label(ui, "no projects with out/sector.json under examples/");
                     } else {
@@ -78,21 +76,16 @@ pub(crate) fn draw_dialog(
                         }
                     }
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
-                                selected.is_some(),
-                                egui::Button::new(RichText::new("LOAD")),
-                            )
-                            .clicked()
-                        {
+                        if keys.ok(&ui.add_enabled(
+                            selected.is_some(),
+                            egui::Button::new(RichText::new("LOAD")),
+                        )) {
                             load = selected.clone();
                         }
                         if ui.button(RichText::new("REFRESH")).clicked() {
                             projects = super::file_ops::list_projects();
                         }
-                        if ui.button(RichText::new("CANCEL")).clicked() {
-                            cancel = true;
-                        }
+                        cancel = keys.cancel(&ui.button(RichText::new("CANCEL")));
                     });
                 });
             if let Some(name) = load {
@@ -100,12 +93,8 @@ pub(crate) fn draw_dialog(
                     Ok((sec, path)) => opened = Some((sec, Some(path))),
                     Err(e) => state.dialog = Dialog::Message(e.to_string()),
                 }
-                keep = false;
             }
-            if cancel {
-                keep = false;
-            }
-            if keep && matches!(state.dialog, Dialog::None) {
+            if !cancel && matches!(state.dialog, Dialog::None) {
                 state.dialog = Dialog::OpenProject { projects, selected };
             }
         }
@@ -124,8 +113,9 @@ pub(crate) fn draw_dialog(
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
+                    let keys = Keys::new(ui);
                     section(ui, "ID (folder name)");
-                    text_field(ui, &mut name, "my-sector");
+                    keys.first_field(&text_field(ui, &mut name, "my-sector"));
                     section(ui, "TITLE");
                     text_field(ui, &mut title, "My Sector");
                     section(ui, "SEED");
@@ -150,25 +140,18 @@ pub(crate) fn draw_dialog(
                     });
 
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
-                                !name.trim().is_empty(),
-                                egui::Button::new(RichText::new("CREATE")),
-                            )
-                            .clicked()
-                        {
-                            create = true;
-                        }
-                        if ui.button(RichText::new("CANCEL")).clicked() {
-                            cancel = true;
-                        }
+                        create = keys.ok(&ui.add_enabled(
+                            !name.trim().is_empty(),
+                            egui::Button::new(RichText::new("CREATE")),
+                        ));
+                        cancel = keys.cancel(&ui.button(RichText::new("CANCEL")));
                     });
                 });
             if create {
                 let display_title = if title.trim().is_empty() {
-                    name.clone()
+                    &name
                 } else {
-                    title
+                    &title
                 };
                 let sector = sectorforge::sector_model::empty_sector(
                     name.trim(),
@@ -178,7 +161,8 @@ pub(crate) fn draw_dialog(
                     height,
                 );
                 opened = Some((sector, None));
-            } else if !cancel {
+            }
+            if !cancel {
                 state.dialog = Dialog::NewSector {
                     name,
                     title,
@@ -197,25 +181,19 @@ pub(crate) fn draw_dialog(
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
+                    let keys = Keys::new(ui);
                     section(ui, "PROJECT NAME");
-                    text_field(ui, &mut name, "my-sector");
+                    keys.first_field(&text_field(ui, &mut name, "my-sector"));
                     label(ui, "→ examples/<name>/out/sector.json");
                     if let Some(e) = error.as_ref() {
                         ui.colored_label(crate::palette::danger(), e);
                     }
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
-                                !name.trim().is_empty(),
-                                egui::Button::new(RichText::new("SAVE")),
-                            )
-                            .clicked()
-                        {
-                            save = true;
-                        }
-                        if ui.button(RichText::new("CANCEL")).clicked() {
-                            cancel = true;
-                        }
+                        save = keys.ok(&ui.add_enabled(
+                            !name.trim().is_empty(),
+                            egui::Button::new(RichText::new("SAVE")),
+                        ));
+                        cancel = keys.cancel(&ui.button(RichText::new("CANCEL")));
                     });
                 });
             if save {
@@ -259,9 +237,10 @@ pub(crate) fn draw_dialog(
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
+                    let keys = Keys::new(ui);
                     label(ui, &format!("AT Q{:+} R{:+}", coord.q, coord.r));
                     section(ui, "NAME");
-                    text_field(ui, &mut name, "system name");
+                    keys.first_field(&text_field(ui, &mut name, "system name"));
 
                     ui.add_space(6.0);
                     ui.checkbox(&mut has_star, "HAS STAR");
@@ -287,18 +266,11 @@ pub(crate) fn draw_dialog(
                     }
 
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
-                                !name.trim().is_empty(),
-                                egui::Button::new(RichText::new("CREATE")),
-                            )
-                            .clicked()
-                        {
-                            create = true;
-                        }
-                        if ui.button(RichText::new("CANCEL")).clicked() {
-                            cancel = true;
-                        }
+                        create = keys.ok(&ui.add_enabled(
+                            !name.trim().is_empty(),
+                            egui::Button::new(RichText::new("CREATE")),
+                        ));
+                        cancel = keys.cancel(&ui.button(RichText::new("CANCEL")));
                     });
                 });
             if create {
@@ -332,6 +304,13 @@ pub(crate) fn draw_dialog(
             }
         }
     }
+    if open {
+        // The windows of NEW and EXPORT PNG can be open below this one.
+        ctx.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, Key::Enter);
+            i.consume_key(Modifiers::NONE, Key::Escape);
+        });
+    }
     opened
 }
 
@@ -345,54 +324,73 @@ fn refresh_manifest_counts(sector: &mut sectorforge::sector_model::GeneratedSect
 
 #[cfg(test)]
 mod tests {
-    use super::super::ui_helpers::press;
+    use super::super::ui_helpers::{feed, key, press};
     use super::*;
     use sectorforge::ids::system_id;
     use sectorforge::sector_model::{
         empty_route, empty_sector, empty_system, empty_world, HexCoord, SystemKind,
     };
 
-    /// Whether `dialog` is still open after `key`. A list in it can be open.
-    fn stays_open(dialog: Dialog, key: Key, list: bool) -> bool {
-        let mut state = EditorState {
-            dialog,
-            ..Default::default()
-        };
-        let ctx = Context::default();
-        if list {
-            ctx.memory_mut(|m| m.open_popup("list".into()));
-        }
-        let event = egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        let input = egui::RawInput {
-            events: vec![event],
-            ..Default::default()
-        };
-        let _ = ctx.run(input, |ctx| {
-            draw_dialog(ctx, &mut state);
+    /// The editor after `pressed` in the window `dialog`, and whether that gave it a sector to
+    /// open. A list in the window can be open.
+    fn after(dialog: Dialog, pressed: Key, list: bool) -> (EditorState, bool) {
+        let mut state = EditorState::default();
+        state.set_sector(empty_sector("old", "Old", "s", 8, 8), None);
+        state.dialog = dialog;
+        let mut opened = false;
+        // A window takes no key in its first picture.
+        feed(&[egui::Event::PointerGone, key(pressed)], |ctx| {
+            if list {
+                ctx.memory_mut(|m| m.open_popup("list".into()));
+            }
+            opened |= draw_dialog(ctx, &mut state).is_some();
+            let left = ctx.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Escape));
+            assert!(!left, "a window below this one takes the key too");
         });
-        !matches!(state.dialog, Dialog::None)
+        (state, opened)
     }
 
     #[test]
-    fn keys_close_the_windows() {
-        let info = || Dialog::Message("saved".into());
-        assert!(!stays_open(info(), Key::Enter, false));
-        assert!(!stays_open(info(), Key::Escape, false));
-        assert!(stays_open(info(), Key::A, false));
-
-        let save_as = || Dialog::SaveAs {
+    fn every_window_takes_enter_and_escape() {
+        let info = Dialog::Message("saved".into());
+        let open = Dialog::OpenProject {
+            projects: vec!["gone".into()],
+            selected: Some("gone".into()),
+        };
+        let new = Dialog::NewSector {
             name: "x".into(),
+            title: String::new(),
+            seed: String::new(),
+            width: 8,
+            height: 8,
+        };
+        let save_as = Dialog::SaveAs {
+            name: "a/b".into(),
             error: None,
         };
-        assert!(!stays_open(save_as(), Key::Escape, false));
-        assert!(stays_open(save_as(), Key::Escape, true));
-        assert!(stays_open(save_as(), Key::Enter, false));
+        let place = Dialog::PlaceSystem {
+            coord: HexCoord { q: 0, r: 0 },
+            name: "x".into(),
+            kind: SystemKind::Star,
+            has_star: true,
+        };
+        for dialog in [&info, &open, &new, &save_as, &place] {
+            let closes = |pressed, list| {
+                let (state, _) = after(dialog.clone(), pressed, list);
+                matches!(state.dialog, Dialog::None)
+            };
+            assert!(closes(Key::Escape, false), "{dialog:?}");
+            assert!(!closes(Key::Escape, true), "{dialog:?}");
+            assert!(!closes(Key::A, false), "{dialog:?}");
+        }
+
+        let enter = |dialog| after(dialog, Key::Enter, false);
+        assert!(matches!(enter(info).0.dialog, Dialog::None));
+        assert!(matches!(enter(open).0.dialog, Dialog::Message(_))); // there is no such project
+        assert!(enter(new).1);
+        let refused = enter(save_as).0.dialog;
+        assert!(matches!(refused, Dialog::SaveAs { error: Some(_), .. }));
+        assert_eq!(enter(place).0.sector.unwrap().systems.len(), 1);
     }
 
     #[test]
