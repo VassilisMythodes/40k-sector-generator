@@ -196,10 +196,10 @@ Harness for all: load `examples/m42_project`, mutate via `Arc::make_mut` on the 
 | `run()` error path | unit | failing apply → `Err`, log/cursor/dirty unchanged, redo-tail NOT truncated, sector unchanged | **H** |
 | `selection.rs` §R4 transient-state | unit | `focus_system`/`toggle_select`/`set_active_tab`/`focus_entity`/`nav_back` leave `command_log.len()` & cursor untouched; undo still reverts prior AddSystem | **H** |
 | `ensure_fresh` stale-but-matching-fingerprint (l.167) | unit | flag stale w/o changing inputs → `ensure_fresh` clears via `mark_fresh` WITHOUT recompute (sentinel `report=None` stays None) | **H** |
-| `recompute_economy` feed_stability cascade | unit | EconomyCfg always stales Hooks; `feed_stability=true` re-stales SystemsWorlds (→Personae stale); `=false`→Personae fresh | **H** |
+| `recompute_economy` cascade | unit | EconomyCfg stales Hooks, Personae stays fresh; `feed_stability=true` → deriving again changes no world | **H** |
 | undo/redo derivation re-invalidation | unit | undo of SystemsWorlds command re-stales freshly-recomputed Hooks; redo too; precision: AddRoute undo stales Hooks not Personae | **H** |
 | `AddRoute` controls derivation | unit | endpoints w/ faction presence → `controls` non-empty refs F; revert removes; re-run byte-identical (BTreeMap determinism) | M |
-| `SetWorldConflict`/`SetSystemConflict`/`SetWorldStability` round-trip | unit | apply→after, revert→prior restored (compare serde_json); unknown id→matching NotFound error | M |
+| `SetSystemConflict`/`SetWorldStability` round-trip | unit | apply→after, revert→prior restored (compare serde_json); unknown id→matching NotFound error | M |
 | `run()` redo-tail truncation | unit | AddSystem×3, undo×2, new branch → `log.len()==2`, cursor==2, redo no-op, survivors are sys-0+branch | M |
 | `recompute_economy` per-system rollup | unit | 1 system, 2 worlds: ore 15+10=25→surplus; food -15+-10=-25→shortage; `sector_balance` matches | M |
 | `recompute_chronicle_undoable` | unit | log grows by 1; manual event preserved; undo restores chronicle; redo re-applies | M |
@@ -207,7 +207,7 @@ Harness for all: load `examples/m42_project`, mutate via `Arc::make_mut` on the 
 | `is_background_eligible`/`dispatch` Economy exclusion (removed) | unit | n/a: background dispatch was deleted with this gap-208 test in 4346867 (2026-10-22, PONYTAIL D2) | — |
 | `revalidate_now` D10 skip reason | unit | no worlds → `skip_reason==Some("no worlds catalog loaded")`; worlds present → cleared + report set | M |
 | `export_block_reason` refuse branch | unit | invariant violation → `Some("1 invariant violation(s)"+"Export refused")`; strict+warnings differs from non-strict | M |
-| `ReplaceSystem` before:None empty-hex | unit | drop on empty coord → `before` stays None; revert removes new system, resurrects nothing | L |
+| `ReplaceSystems` on a used and a free hex | unit | used hex → the id stays; free hex → never the number of another system; undo restores the prior sector | L |
 | `advance_conflict_ticks` zero-guard + change-only log | unit | ticks=0→no log entry; unchanged entities not in tick_log | L |
 | `recompute_*` Fresh + validation-armed contract | unit | each marks own kind Fresh + `validation_dirty_since.is_some()` + report present | L |
 

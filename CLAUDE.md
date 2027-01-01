@@ -37,7 +37,7 @@ The three programs are also compiled for a browser ([WEBPAGE.md](WEBPAGE.md)). W
 - **Files only through `sectorforge::fs`** (`crate::fs` inside `src/`), including `fs::exists`, `fs::is_dir` and `fs::is_file` instead of the `Path` methods. Never `std::fs`.
 - **An id from a file never goes into a path as it is.** Use `export::file_stem` for a file name and `export::sanitize_dir_name` for a folder: visitors open projects from strangers.
 - **Time only through `web_time`.** No `std::process::id`, `std::env::temp_dir` or `std::process::exit` outside desktop-only code.
-- **Long work is a `Job`** ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)): plain data in, plain data out, listed in `run_job` in [builder/src/page.rs](builder/src/page.rs). Never `std::thread`. Anything slower than about a second on the UI thread freezes the browser tab.
+- **Long work is a `Job`** ([gui-core/src/jobs.rs](gui-core/src/jobs.rs)): plain data in, plain data out, listed in `run_job` in [builder/src/page.rs](builder/src/page.rs) or, for a job of the Viewer, in [viewer/src/page.rs](viewer/src/page.rs). Never `std::thread`. Anything slower than about a second on the UI thread freezes the browser tab.
 - **File and folder questions only through [gui-core/src/dialogs.rs](gui-core/src/dialogs.rs)**, never `rfd`. `open_file` and `open_folder` answer in a later frame, so call them every frame.
 
 ## Sector geometry invariant (do not violate)

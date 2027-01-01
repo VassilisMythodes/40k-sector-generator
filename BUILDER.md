@@ -21,7 +21,7 @@ Throughout this document:
   noted. Related controls are grouped into these bordered boxes.
 - A **roster rail** is the scrollable list pinned to the left edge of the
   list-shaped tabs (World, System, Factions, Sites, Routes, Subsectors,
-  Personae, Hooks, Missions, Search, Validation, Invariants). You pick an entry
+  Personae, Hooks, Missions, Validation, Invariants). You pick an entry
   in the rail and edit it in the **inspector** that fills the rest of the tab.
   On every one of these rails each entry is a selectable
   *plate*: it lifts subtly as the pointer passes over it and, once picked, carries
@@ -56,17 +56,18 @@ Throughout this document:
   from a **dropdown of what already exists** rather than retyping an id. Empty
   panels show a short italic note telling you what is missing and what to do next.
   Most edits are undoable with `Cmd+Z` / `Ctrl+Z`. A handful of destructive edits
-  that are *not* on the undo stack pop a small **confirm** dialog first, since
-  there is no undo to fall back on: reverting to or deleting a snapshot,
-  "Clear all overrides" on Subsectors, removing a worlds.toml recipe row, removing
-  a Segmentum child or warp link, and deleting a hand-written hook / mission /
-  persona / site or a Relations rule. Each shows what will be removed and a
-  "This can't be undone." line — itself in the danger colour — above a quiet
-  ghost **Cancel** and a red danger **🗑 Delete** (**↩ Revert** for a snapshot
-  revert). Deleting a faction asks too, but that one can be undone. Whenever any
-  dialog — a confirm, the New project / Random sector wizard, a message — is open,
-  the page behind it **dims** and stops responding to clicks, so the dialog is
-  unmistakably the focus; the dim fades in and out as the dialog opens and closes.
+  pop a small **confirm** dialog first. Some are *not* on the undo stack, and
+  their dialog says "This can't be undone." in the danger colour: reverting to or
+  deleting a snapshot, "Clear all overrides" on Subsectors, and removing a
+  Segmentum child or warp link. The others can be undone: deleting a faction, a
+  worlds.toml recipe row, a hand-written hook / mission / persona / site or a
+  Relations rule. Each shows what will be removed above a quiet ghost **Cancel**
+  and a red danger **🗑 Delete** (**↩ Revert** for a snapshot revert). In every
+  dialog the cursor starts in the first field, **Enter** confirms and **Escape**
+  cancels, but **Enter** never deletes anything. Whenever any dialog — a confirm,
+  the New project / Random sector wizard, a message — is open, the page behind it
+  **dims** and stops responding to clicks, so the dialog is unmistakably the
+  focus; the dim fades in and out as the dialog opens and closes.
 
 If you are already comfortable with the broader pipeline, [GUIDE.md](GUIDE.md)
 is the canonical engineering reference. This file is the new-user procedural
@@ -138,7 +139,9 @@ The builder's window has four obvious regions:
 - A **slim top bar** above the workspace with a `☰` button that hides or shows
   the nav rail (hide it to give a tab's own roster the full width), the
   back/forward chevrons (§13.2), and a dim `CLUSTER / Tab` breadcrumb of where
-  you are. Above it are the theme menu and one tab for each open project.
+  you are. Above it are the theme menu and one tab for each open project. A tab
+  shows at most 32 characters of the title (hover it for the whole title), with a
+  `*` in front while the project has unsaved changes.
 - The **active tab's panel** fills the area to the right of the nav rail. On a
   fresh launch it shows the PROJECT tab.
 - A **status footer** that surfaces validation, invariants, and the health pip
@@ -176,9 +179,13 @@ from the tutorial example** at the top to fill them in, or type:
 | Height       | `8`              | Hexes down. Locked to Width — sectors must be square. |
 
 > **Sectors must be square.** The Width and Height fields are locked equal —
-> editing one mirrors the other. The same lock applies to the §G1 generation
-> panel's `sector_width` / `sector_height` and to the Random sector wizard, and
-> a non-square `sectorforge.toml` is rejected at validation.
+> editing one mirrors the other. The same lock applies to **Sector width** /
+> **Sector height** in **PROJECT → Generation** (§G1) and to the Random sector
+> wizard. A project whose `sectorforge.toml` asks for an impossible size (zero,
+> unequal, or larger than 1024) still opens: a message names the problem, and
+> **Generation** shows a red line until you correct the size. Until then an empty
+> map has the longer side, or is 8 × 8 if no sector can have that. It takes the
+> new size when you save the project and open it again.
 
 ### 1.2 Pick a destination on disk
 
@@ -186,7 +193,8 @@ Click **Choose folder & create…**. The OS file picker opens. Navigate to a
 folder you want the project to live next to (e.g. your `Documents` folder) and
 confirm. The builder will create a subfolder named after the project id
 (`tutorial-sector/`) inside that folder. In a browser the button is **Create**,
-and the project goes to `/Projects/tutorial-sector`.
+and the project goes to `/Projects/tutorial-sector`. The id cannot be empty; `/`,
+`\` and `:` in it become `_`, and dots at its start are dropped.
 
 If the create succeeds the modal closes, the tab at the very top of the window
 takes your project title, and the **Project tree** section in PROJECT lists every
@@ -200,23 +208,28 @@ file that was scaffolded:
 - `out/sector.json` — your sector itself; empty at this point.
 
 If you ever want to peek at one, click the file name in the tree — clicking a
-`.toml` file opens it in the **Files** editor (§PF2) just below (see §1.4).
+`.toml` file opens it in the **Files** editor (§PF2). Open that section just
+below to see it (see §1.4).
 
 ### 1.3 Save now
 
-The PROJECT tab has a **Save** button next to **New project…**. Click it.
-This writes the in-memory state out to the folder you chose. You will return
-to this button frequently — the builder does not save by itself, so a save
-after every major step is a habit worth forming.
+The PROJECT tab has a **Save** button in its **Actions** box. Click it. This
+writes the in-memory state out to the folder you chose. The builder does not save
+by itself, so a save after every major step is a habit worth forming.
 
-Next to it is **Save all** — the one-button "flush everything" (§PF5). It
+In the same box is **Save all** — the one-button "flush everything" (§PF5). It
 saves every open file editor *and* the whole project (catalogues + sector) in a
-single click. Use plain **Save** for the routine case and **Save all** when you
-have been hand-editing raw files (§1.4) and want it all on disk at once.
+single click. **Ctrl+S** (**Cmd+S** on macOS) does the same from every tab, and
+asks for a folder if the project has none yet. Plain **Save** leaves the raw
+files that you are hand-editing (§1.4) open, unsaved and marked.
+
+A save leaves a file alone that already says the same, so its comments stay. A
+list that the project did not have gets its usual file at your first edit (the
+hooks go to `data/hooks.toml`) and is saved with the project.
 
 > **Tip.** The status footer shows a `dirty` indicator whenever the in-memory
-> state has changes that have not been written to disk. After Save it should
-> clear.
+> state or an open raw file has changes that have not been written to disk. After
+> **Save all** it should clear.
 
 ### 1.4 Edit raw config files and world data (PROJECT tab)
 
@@ -230,17 +243,19 @@ domain-specific tabs:
   parses. The body is a syntax-highlighted editor (comments, `[section]`
   headers, `key =` names and strings are coloured), and a line under the
   toolbar reads **✔ valid TOML** or **✖ parse error** with the failing
-  `line:column` as you type. **Save** writes that one file (it refuses to
-  write text that does not parse, so you can never save a broken config), and
-  the matching tab — FACTIONS, REGIONS, etc. — picks up the change
-  immediately. **Revert** throws away the edits and restores the on-disk text.
-  Close a tab with its `×`.
+  `line:column` as you type. **Save** writes that one file, and the matching
+  tab — FACTIONS, REGIONS, etc. — picks up the change immediately. **Save**
+  refuses text that does not parse or that holds a value the builder does not
+  know, so you can never save a broken config. It also refuses a file that was
+  changed meanwhile in another tab or by another program; the message says what
+  to do. **Revert** throws away the edits and reads the text from the disk again.
+  Close a tab with its `×`, which works once its edits are saved or reverted.
 
 - **World data** (§PF3) — a typed editor over `worlds.toml`. Instead of raw
   text, each generation row is a set of dropdowns (star colour, world type,
   atmosphere, …) plus a numeric **weight**. Use the per-row **➕** to insert a
-  row above, **✖** to delete one (deleting a recipe row asks you to confirm —
-  it is not undoable), or **➕ Add row** at the bottom to append.
+  row above, **✖** to delete one (it asks you to confirm), or **➕ Add row** at
+  the bottom to append. `Ctrl+Z` takes back every edit here, a deleted row too.
   A **✔ valid world data** / **✖** line validates the whole catalogue, and
   **Save worlds.toml** (enabled only while there are unsaved, valid changes)
   writes just that file.
@@ -249,9 +264,9 @@ Both editors write atomically (§PF6) — a half-written file can never be
 observed on disk even if the machine dies mid-save.
 
 > **Tip.** Edits made in these two editors and edits made in the
-> domain-specific tabs are the same underlying data. Editing `factions.toml`
-> in **Files** and editing a faction row in the **FACTIONS** tab both move the
-> same in-memory catalogue; whichever you touch last wins.
+> domain-specific tabs are the same underlying data. Save `factions.toml` in
+> **Files** before you edit a faction row in the **FACTIONS** tab, and the other
+> way round: a text is not saved once the tab has changed the same data.
 
 ### 1.5 Shortcut — generate a complete random sector
 
@@ -288,10 +303,12 @@ this guide.
 
 > **Heads-up.** Creating a random sector replaces the active project and clears
 > the undo history — like opening a different project it is a session boundary,
-> not an undoable edit. With the default theme the data is drawn from the hidden
-> `_full` preset, the one bundle that wires *and enables* every overlay
-> (including its `hooks.toml` / `missions.toml` / `prose.toml` layers), so it is
-> the quickest way to see a "kitchen-sink" sector.
+> not an undoable edit. If the open project has unsaved changes, the window warns
+> you above the button; to keep them, click **Cancel** and save first. With the
+> default theme the data is drawn from the hidden `_full` preset, the one bundle
+> that wires *and enables* every overlay (including its `hooks.toml` /
+> `missions.toml` / `prose.toml` layers), so it is the quickest way to see a
+> "kitchen-sink" sector.
 
 ### 1.6 Build it step-by-step (ITERATIVE tab)
 
@@ -302,36 +319,38 @@ Launch it from the PROJECT tab's **🗺 Iterative sector…** button, next to
 **Random sector…**.
 
 The tab is a 7-step rail; each step exposes the knobs for one slice of the
-pipeline plus a live preview of everything generated so far:
+pipeline and, beside them, a live preview of everything generated so far. Each
+side scrolls by itself:
 
 | Step | What you set |
 |------|--------------|
 | **Size & seed** | Grid side length and the root seed (nothing is generated yet). |
-| **System placement** | System count, placement mode, cluster bias, minimum spacing. |
+| **System placement** | System count, cluster bias, minimum distance. |
 | **Warp regions** | Whether regions are on, how many, mean size, whether they affect routes, and the per-condition phenomenon pool. |
-| **System contents** | Min/max worlds per system, features per world, world-selection mode and star-colour bias. |
+| **System contents** | Min/max worlds per system, features per world, star-colour bias, and whether to avoid duplicate world types. |
 | **Factions** | Build the roster one faction at a time — pick from the catalogue or author custom ones, each with a spawn weight. |
-| **Routes** | Whether routes are on, density, max jump distance, and whether to force a connected graph. |
+| **Routes** | Whether routes are on, density, max jump distance, whether to force a connected graph, and the mix of stabilities. |
 | **Finalize & overlays** | Minimum world presence; switches on relations, economy and the chronicle. |
 
 The preview renders **off-thread** behind a progress bar, so the UI stays
 responsive while a stage recomputes. The action bar carries **🎲 New seed** (on
 the Size step) / **🎲 Re-roll this step** (elsewhere), **◀ Back**, **▶ Next**,
 **✔ Commit…**, and **✖ Cancel**. Re-rolling redraws that stage and the ones
-after it; earlier stages stay put.
+after it; earlier stages stay put. **🎲 New seed** also draws new settings for
+every step.
 
-**✔ Commit…** asks for a parent folder (in a browser the project goes to
-`/Projects`) and runs the full pipeline behind the same progress bar, while the
-knobs are locked. Stay on the tab: only there does the builder pick up the
-finished sector, write the project to `iterative-<seed>/` in that folder, and
-re-open it, exactly as §1.5 does. For the same size + seed + knobs the output is
-byte-identical to the one-shot path; the iterative flow just lets you watch and
-tune on the way.
+If the open project has unsaved changes, **✔ Commit…** first asks whether they
+may go: **Replace my sector** or **Cancel**. Then it asks for a parent folder (in
+a browser the project goes to `/Projects`) and runs the full pipeline, while a
+window shows the progress; its **Cancel** stops the commit and keeps the wizard.
+At the end the builder writes the project to `iterative-<seed>/` in that folder
+and re-opens it, exactly as §1.5 does. For the same size + seed + knobs the
+output is byte-identical to the one-shot path; the iterative flow just lets you
+watch and tune on the way.
 
 > **Heads-up.** Like **Random sector…**, committing is a **session boundary**: it
 > replaces the active project and clears the undo history (it is not an undoable
-> edit). **✖ Cancel** discards the wizard without touching your current project,
-> also during a commit.
+> edit). **✖ Cancel** discards the wizard without touching your current project.
 
 ---
 
@@ -350,7 +369,9 @@ Click **MAP**. The panel now shows:
   appearance controls of §2.3, so the map canvas keeps the whole width.
 - A grid of **empty hexes** filling the rest of the panel. With width 8 and
   height 8 you get 64 hexes. Coordinates are not labelled, but the top-left hex
-  is `(0, 0)`, q increases to the right, r increases downward.
+  is `(0, 0)`, q increases to the right, r increases downward. As long as the map
+  has no systems, a line above it says what to do next, with a button **Go to
+  PROJECT**.
 - The canvas is framed like a cartographic instrument: a hairline brass border
   with corner brackets, a faint **star field** in the void behind the chart, and a
   soft **vignette** toward the edges. These are purely visual — they follow the
@@ -474,12 +495,12 @@ populate the system for you. We will do both, so you have seen both flows.
 ### 4.1 Generate a few worlds first
 
 In the SYSTEM tab scroll down to the **Generate one system here**
-collapsing header near the bottom and click **Regenerate here**.
+collapsing header near the bottom, open it, and click **Regenerate here**.
 
 The builder runs the standalone single-system generator using the project's
-seed plus the system's id. After a moment the **Worlds** link section
-updates: `Velikan` now has, typically, 2–4 worlds attached. The worlds are
-named, classified, and faction-tagged.
+seed plus the system's **Sequence number**. After a moment the **Worlds** link
+section updates: `Velikan` keeps its name and its hex and now has, typically, 2–4
+worlds attached. The worlds are named, classified, and faction-tagged.
 
 ### 4.2 Inspect a generated world
 
@@ -490,18 +511,18 @@ right, flowed across two columns when the window is wide.
 
 Each world has the following sections, each a collapsing header:
 
-- **Identity** — id, name, parent system.
-- **Classification** — `WorldType`, e.g. `HiveWorld`, `AgriWorld`, …
+- **Identity** — id, name, orbit, and **Pinned** (*keep on re-roll*).
+- **Classification** — star colour and world type, e.g. `Hive World`.
 - **Environment** — atmosphere, temperature, biosphere (each its own
   dropdown bound to a canonical enum).
 - **Society** — population scale, tech level, government.
 - **Notable features** — multi-select of `NotableFeature` tags
-  (`TradeHub`, `AdministrativeHub`, `PsykerCult`, etc.).
+  (`Trade Hub`, `Administrative Hub`, `Psyker Cult`, etc.).
 - **Coupling warnings** — derived sanity checks across the world's
-  fields.
+  fields; shown only when there are any.
 - **Tags + Notes** — free-form strings.
 - **Faction presence** — per-faction influence + dominance rows
-  (this is where **+ Add presence** lives — see §6.2).
+  (this is where **➕ Add presence** lives — see §6.2).
 - **Claims** — `FactionClaim` rows.
 - **Who holds power (read-only)** — derived control roll-up.
 - **Map overlays (summary)** — derived overlay summary.
@@ -511,9 +532,9 @@ Each world has the following sections, each a collapsing header:
 - **Re-roll this world** — one-shot regenerate of just
   this world.
 
-Try this: open **Classification**, change the WorldType to `HiveWorld`. Open
-**Society**, set `Population` to one of the high tiers and `Government` to
-`MilitaryGovernor`. The status footer's validation pip may flicker; the
+Try this: open **Classification**, change **World type** to `Hive World`. Open
+**Society**, set **Population** to one of the high tiers and **Government** to
+`Military Governor`. The status footer's validation pip may flicker; the
 builder is debouncing a re-validation pass.
 
 ### 4.3 Hand-author a world
@@ -528,7 +549,7 @@ link to jump straight into the WORLD tab with the new world selected. Rename it
 from the **Identity** section, then set its classification, environment and
 society fields the same way you edited the generated one.
 
-Save the project (PROJECT tab → **Save**) so you do not lose what you have.
+Save the project (**Ctrl+S**, see §1.3) so you do not lose what you have.
 
 ### 4.4 Preview the system as a bitmap (§T5)
 
@@ -544,7 +565,7 @@ Two things drive how it looks, and both update the preview:
 - The **map theme** you picked in §2.3 (e.g. switch to `print_mono` and the
   preview turns into clean black-on-white line art).
 - The **Shade faction areas** toggle (`faction_fill`) on the EXPORT tab, under
-  **Image (PNG) settings (§EX3)** (halo each planet with its dominant faction's
+  **Image (PNG) settings** (§EX3) (halo each planet with its dominant faction's
   colour).
 
 The image is cached, so it only re-renders when the system, theme, or
@@ -567,10 +588,10 @@ to its name and id. Selecting a row opens an inspector on the right whose fields
 use plain labels — **hover any label to see the underlying `factions.toml`
 field name and a short explanation**. The fields are:
 
-- **Name** and **ID** (e.g. `imperium`, `chaos`, …).
-- **Type** (a dropdown over the known faction kinds — Imperium, Chaos,
-  Mechanicus, Cult, Genestealer Cult, Tau, Aeldari, Drukhari, Ork, Tyranid,
-  Necron, etc.). Sets the default colour, glyph and behaviour.
+- **Name** and **ID** (e.g. `mechanicus`, `word_bearers`, …).
+- **Type** (a dropdown over the known faction kinds — `imperial`, `mechanicus`,
+  `chaos_space_marine`, `cult`, `genestealer_cult`, `tau`, `aeldari`, `ork`,
+  `tyranid`, `necron`, etc.). Sets the default colour, glyph and behaviour.
 - **Disposition** (lawful, insular, secretive, opportunistic, hostile, zealous).
 - **Spawn weight** — drives how aggressively the generator places it.
 - preference lists under **Spawn preferences** — preferred world types,
@@ -594,8 +615,8 @@ a confirmation prompt before removing the row. Keep at least:
 The roster is a three-level hierarchy: **top faction → subfaction → row**.
 Clicking **➕ Add faction** at the top of the panel appends a new *subfaction
 row* — by default it inherits its top faction from its **Type** (a row with
-type `imperial` lands underneath the `imperium` top group, a row with type
-`chaos` under `chaos`, and so on). There is no separate "add top-level faction"
+type `imperial` lands underneath the `Imperium` top group, a row with type
+`cult` under `Chaos`, and so on). There is no separate "add top-level faction"
 button: a brand-new top faction is created by adding a row and then choosing or
 typing its own top id in the **Grouping** section below.
 
@@ -612,8 +633,8 @@ appended and auto-selected. In the right-hand inspector fill in:
 | Grouping              | Parent faction                      | `house-velikan` — pick from the dropdown of existing groups, or use the *custom…* row to mint a new top group |
 |                       | Parent name                         | `House Velikan`                                    |
 |                       | Sub-group                           | leave `(none)` (defaults to Type)                  |
-| Spawn preferences     | Preferred world types               | `Hive World`, `Agri World`                         |
-|                       | Preferred notable features          | `Trade Hub`, `Administrative Capital`              |
+| Spawn preferences     | Preferred world types               | `Hive World`, `Agri-World`                         |
+|                       | Preferred notable features          | `Trade Hub`, `Administrative Hub`                  |
 | Appearance            | Fill / Accent                       | pick a distinctive colour                          |
 
 The **Shows in the roster as:** line at the bottom of Grouping confirms how the
@@ -645,35 +666,34 @@ We will do the auto-assign and then tweak by hand.
 ### 6.2 Seed the sector roster from the catalogue
 
 **Important:** the **FACTIONS** tab edits `data/factions/factions.toml` —
-the *catalogue* of factions that *could* exist. The WORLD tab's **+ Add
+the *catalogue* of factions that *could* exist. The WORLD tab's **➕ Add
 presence** dropdown does not read from the catalogue: it reads from the
 sector's own roster (`sector.factions`), which is the list of factions
 that have actually been instantiated into this sector. Until that roster
 is seeded, the WORLD presence editor will say *"No factions in the sector
 roster yet — add some on the Factions tab first."* — confusingly, even when
-FACTIONS is full. There is no "+ Add to sector roster" button; the roster
-is only populated by a full regeneration pass.
+FACTIONS is full. There is no "+ Add to sector roster" button: the generator
+fills the roster. Whenever it makes a system (§4.1), it adds the factions of the
+catalogue that the roster lacks. `House Velikan` is newer, so it is missing.
 
-To seed it, go to **PROJECT → Generation → Live preview** (§G3) and
-click **Regenerate preview**. When the green `PREVIEW READY` chip
-appears, click the brass **Apply preview** button (§G4). The full
-generator runs end-to-end: every faction the catalogue defines is now
-materialised in `sector.factions`, with first-pass presence rows attached
-to worlds whose `WorldType` / `Government` / `NotableFeature` mix matches
-each faction's preferences.
+To add it, go to **SYSTEM**, pick `Velikan`, and click **Regenerate here**
+(§4.1) again. Every faction the catalogue defines is now materialised in
+`sector.factions`, and `Velikan` has new worlds, with first-pass presence rows
+where the `WorldType` / `Government` / `NotableFeature` mix matches a faction's
+preferences. Your own changes to its worlds (§4.2, §4.3) went with the old ones;
+`Ctrl+Z` takes the whole step back.
 
 Open **WORLD** again, pick `Velikan I`, expand the **Faction presence** section.
 You should now see one to three factions listed, each with their
 **influence tier** (Dominant / Significant / Minor / Hidden) and
 **dominance state** (Rumored, Presence, Influence, Contested, Controlled,
-Stronghold). The **+ Add presence** row at the bottom of the Faction presence
+Stronghold). The **Add presence** row at the bottom of the Faction presence
 section is now populated with every roster faction that does not yet have
 a row on this world.
 
-> **Note.** Per-system **Regenerate here** (§4.1) does *not*
-> re-aggregate the sector roster — only a full regenerate via Generation
-> §G4 does. If you add a new faction to the catalogue later, repeat the
-> §G3 → §G4 cycle to get it into the roster.
+> **Note.** If you add a new faction to the catalogue later, any **Regenerate
+> here** gets it into the roster. A faction you delete from the catalogue stays
+> in the roster until you generate the whole sector anew (§7).
 
 ### 6.3 Add a hidden Genestealer cult
 
@@ -706,11 +726,19 @@ For each: arm **ADD SYSTEM** in the MAP toolbox, click the hex, type the
 name, hit **Place**, then **SELECT** to disarm.
 
 Once they exist, run **Regenerate here** (in **Generate one
-system here**) on each from the SYSTEM tab, or use the **PROJECT →
-Generation** collapsing header. The Generation section also exposes
-the seed-locked re-roll (§G2), the §G3/§G4 live preview, and per-rectangle
-partial regeneration (§G5) if you want the whole sector populated at once
-instead.
+system here**) on each from the SYSTEM tab. For all systems in a box of hexes at
+once, open **PROJECT → Generation → Rebuild part of the map** (§G5), enter the
+edges of the box, and click **Rebuild these hexes**. A message says how many
+systems were rebuilt, and one `Ctrl+Z` takes it all back. Pinned systems and
+systems with a pinned world stay as they are (**Pinned** is under **Identity**).
+
+The Generation section can also make a whole new sector. Set **Star systems** (a
+new project starts with 0) and the other settings (**Min worlds / system** and
+**Max worlds / system** follow each other), then click **Regenerate preview**
+under **Live preview** (§G3). When the green `PREVIEW READY` line appears, click
+the brass **Apply preview** button (§G4). The preview takes the place of your
+sector: only pinned systems stay, and the undo history and the snapshots are
+gone. **Seed control** (§G2) re-rolls or locks the seed.
 
 ### 7.1 Move a system you placed in the wrong spot
 
@@ -722,8 +750,7 @@ If a system landed on the wrong hex:
    dialog appears with **Swap** and **Cancel**. **Swap** exchanges the two
    systems' coordinates as a single undoable command.
 
-If the destination is outside the sector bounds (e.g. q ≥ width), the move
-is rejected and you get a *Coord (q, r) is outside …* message.
+If you let go outside the grid, the system stays where it was.
 
 ### 7.2 Rename without re-placing
 
@@ -763,7 +790,7 @@ The ROUTES tab shows:
 - A **How routes are generated** section lower in the panel that edits the
   generator's modifiers (by notable feature, world type, government or lane
   type) — these are applied globally rather than per individual route from the
-  inspector.
+  inspector. `Ctrl+Z` takes these edits back too.
 - A **Hidden lanes** section that builds bulk hidden-route topologies
   (webway / black ship / smuggling lane) from selected endpoints — the
   per-route inspector itself does not expose an individual `hidden` flag.
@@ -797,23 +824,22 @@ The default clustering target is small enough that five systems normally
 fall into 1 or 2 subsectors. The controls are:
 
 - **Recluster** (§SUB2) — change *Target systems per group* via the
-  DragValue and click **Recluster**. (The clustering re-runs
-  on the next MAP-tab tick, not on click — the button only resets the
-  cache.)
+  DragValue, or click **Recluster**. Both group the systems again at once.
 - **Move systems (§SUB3)** — for each system in the picked
   cluster, pick a destination cluster from the *Move to subsector* dropdown.
   This is a dropdown, not a drag-and-drop; the override survives reclustering
   and is flagged `yes` in the *Moved* column.
 - **Capital (§SUB4)** — pick a manual capital per subsector
   from the dropdown.
-- **Colour (§SUB5)** — open the colour picker to give a subsector a
-  colour of its own in this tab. The MAP does not show it.
+- **Colour (§SUB5)** — open the **Subsector colour** picker to give a
+  subsector a colour of its own in this tab. The MAP and the exports do not
+  show it.
 
-A **🗑 Clear all overrides** button sits in the recluster bar. Because it drops
-every manual move, capital, and colour override at once and is not undoable, it
-asks you to confirm first.
+After such a change a **🗑 Clear all overrides** button appears in the recluster
+bar. Because it drops every manual move, capital, and colour override at once and
+is not undoable, it asks you to confirm first.
 
-Pick one cluster and:
+Pick the cluster that holds `Velikan` and:
 
 1. Pick **Velikan** as the capital from the §SUB4 dropdown.
 2. Open the §SUB5 colour picker and pick a noticeable colour.
@@ -823,8 +849,8 @@ Pick one cluster and:
 
 > **Note.** Subsector *labels* and *names* are derived from the
 > clustering pass — the builder does not expose a per-subsector label
-> override field. To rename, edit the clustering inputs (system count /
-> manual reassignment) rather than the label directly.
+> override field. A subsector is named after its capital: to rename it, pick
+> another capital, or rename that system.
 
 ---
 
@@ -853,8 +879,7 @@ Click **➕ New region**. The new region is selected at once. Fill in:
 
 Switch back to **MAP** and click **REGION PAINT** in the toolbox.
 
-- The label at the top will now mention which region your brush is bound to
-  (the region currently selected on REGIONS).
+- The brush paints the region currently selected on REGIONS.
 - **Left-click** any hex to paint it into the region.
 - **Right-click** any hex to erase it from the region.
 - Click and hold to brush continuously.
@@ -929,8 +954,7 @@ viewer (§REL1..§REL9):
   stored as overrides, not written onto `sector.relations` directly.
 - **Rule editors** that drive the matrix: **Stance by faction type** (§REL3),
   **Stance nudge by disposition** (§REL4), and **Pinned pairs** (§REL5).
-  Deleting a hand-authored rule asks you to confirm (it is the non-undoable
-  "Relations rule" delete from the intro).
+  Deleting a hand-authored rule asks you to confirm; `Ctrl+Z` brings it back.
 - **Stance drives conflict** (§REL7) — toggle whether the conflict tick reads the
   matrix.
 - **Matrix scope** (§REL8) — the `[generation.relations].min_world_presence`
@@ -992,13 +1016,15 @@ two hive worlds."*
 4. If a constraint names a faction that is not in the roster, a red
    **Unknown faction id(s)** line appears (§SR5) and **Run search** is disabled
    until you fix it.
-5. Click **▶ Run search**. The search runs off-thread; a progress bar shows
-   `tried / budget · passed · best near-miss`. **■ Cancel** gives up on a long
-   run.
+5. Click **▶ Run search**, to the right of your wishes. The search runs
+   off-thread; a progress bar shows `tried / budget · passed · best near-miss`.
+   **■ Cancel** gives up on a long run.
 6. **Results** (§SR3): the winning seed (if any) and the near misses found
-   before it are listed on the left. Pick one to see which constraints it meets,
-   then click **✅ Apply seed** or **👁 View on map**. A window shows the progress
-   while the sector of that seed is generated; its **Cancel** button keeps the
+   before it are listed below the search. Pick one: below it appear the buttons
+   **✅ Apply seed** and **👁 View on map**, and which constraints it meets. Both
+   open the window *Found seed*. If you have unsaved changes, it first asks
+   whether they may go: **Replace my sector** or **Cancel**. Then it shows the
+   progress while the sector of that seed is generated. **Cancel** keeps the
    sector you have.
 
 When the sector is ready, it replaces the one you are editing and MAP opens. The
@@ -1049,6 +1075,7 @@ The **ANALYTICS** tab is wired (§A1..§A4). It is the in-app face of
      low-confidence warning for tiny sectors.
    - **Faction balance** — the Gini coefficient plus a top-20 table of each
      faction's share of total projection, world presence, and system presence.
+     Hover a name to see the faction's id.
    - **World & claim stats** — contested-world ratio, average claims per
      world, and claim-kind / dominance / system-state buckets.
    - **Distributions** — world types, star colours, populations, route types,
@@ -1097,37 +1124,44 @@ several independently-generated child sector projects into one super-grid
 joined by inter-sector warp links.
 
 1. Click **SEGMENTUM**, then **New segmentum…** (seeds a blank 2×1 grid named
-   after your project), or **Open segmentum.toml…** to open an existing one.
-2. **Segmentum setup (§SG1)**: set `columns` × `rows`, `stitch_seed`, and
-   `faction_mode` (`shared` treats matching faction ids across children as the
-   same entity; `independent` namespaces them).
-   **Stitching rules (§SG1)** controls `max_links_per_pair`, `border_depth`, and
-   the `default_route_type` / `default_stability` stamped on each link. **Child
-   sectors** has one block per child:
-   `{ id, project, column, row, seed override, title override }` — use
-   **Pick…** to choose the child's project folder (in a browser, from the page's
-   list); a child's **🗑 Remove** asks you to confirm. The **Super-grid layout
-   (§SG1)** shows slot occupancy and flags duplicate slots in red. **Save
+   after your project), or **Open segmentum.toml…** to open an existing one. If
+   the open one has unsaved changes, in the document or in its links, a dialog
+   asks first; after **✖ Close**, click the button again.
+2. **Segmentum setup** (§SG1): set **Columns** × **Rows**, **Stitch seed**, and
+   **Faction handling** (*Shared roster* treats matching faction ids across
+   children as the same entity; *Independent rosters* namespaces them).
+   **Stitching rules** (§SG1) controls **Max links per pair**, **Border depth**,
+   and the **Default route type** / **Default stability** stamped on each link.
+   **Child sectors** has one block per child (id, project, column, row, seed
+   override, title override). **➕ Add child** appends one with the first free
+   name and place; use **Pick…** to choose its project folder (in a browser, from
+   the page's list). A child's **🗑 Remove** asks you to confirm. The **Super-grid
+   layout** (§SG1) shows slot occupancy and flags duplicate slots in red. **Save
    segmentum.toml** writes the document back to disk.
-3. **Compose (§SG2)**: click **Choose output folder…**, then **▶ Compose**.
-   Composition runs off-thread — a progress bar tracks each child through
-   `load → validate → generate → invariant → export`, then the final
-   `stitch` pass. **■ Cancel** gives up on a long run. In a browser there is no
-   folder to choose: the result goes to `/Projects/<segmentum id>`, and
-   **Files** → **Open in Viewer** shows it.
-4. **Composed summary (§SG3)**: once compose finishes (or you **Open composed
-   segmentum.json…**), the result opens *in this same tab* — generator
-   version, stitch-seed / settings digests, aggregate system / world / route /
-   link counts, and a per-child table.
+3. **Compose** (§SG2), above the setup: click **Choose output folder…**, then
+   **▶ Compose**, which needs a project for every child. Composition runs
+   off-thread — below a progress bar you read what it does, for example *Sector 1
+   of 2, child-1: drawing its system maps… 448 of 2524*. **■ Cancel** gives up on
+   a long run; until the end, the buttons at the top are locked. In a browser
+   there is no folder to choose: the result goes to `/Projects/<segmentum id>`.
+   Composing makes the links new, so export first (step 6) to keep your changes
+   to them.
+4. **Composed summary** (§SG3): once compose finishes (or you **Open composed
+   segmentum.json…**), a green line at the top says so (a red one, what went
+   wrong), and the tab scrolls to the result — generator version, stitch-seed /
+   settings digests, aggregate system / world / route / link counts, and a
+   per-child table.
 5. **Inter-sector warp links** (§SG4): edit each warp link's endpoints
-   (`from`/`to` system ids), `distance_units`, route type and stability, with
-   per-row **🗑** (which asks you to confirm); **➕ Add link** appends a manual
+   (**From system** / **To system** ids), **Distance**, route type and stability,
+   with per-row **🗑** (which asks you to confirm); **➕ Add link** appends a manual
    link (pick the two child sectors, type the two system ids), inferring its
    border orientation.
-6. **Export composed segmentum (§SG5)**: **Export segmentum.json + .md**
-   writes the (possibly hand-edited) result — `segmentum.json`,
-   `segmentum.md`, and `super_manifest.json` — into the output folder, the
-   same artefacts the `sectorforge compose` CLI emits.
+6. **Export segmentum.json + .md** (§SG5), directly below the summary, writes
+   the (possibly hand-edited) result — `segmentum.json`, `segmentum.md`, and
+   `super_manifest.json`, the same artefacts the `sectorforge compose` CLI emits
+   — into the folder of the compose run, or of the `segmentum.json` you opened.
+   No `segmentum.toml` has to be open for it. Only after this step can the Viewer
+   open the segmentum (in a browser with **Files** → **Open in Viewer**).
 
 > **Note.** Each child `project` must be a real sector project on disk (the
 > kind §1 creates). Composition generates every child from scratch using its
@@ -1150,19 +1184,21 @@ into a folder you choose.
    These edit the project's own output config, so they round-trip to
    `sectorforge.toml` on the next save. **Export bundle** (§EX1) writes the
    enabled formats (and the manifest) for the live sector. It runs in the
-   background, with a progress bar and a **■ Cancel** button.
-3. **Image (PNG) settings (§EX3)**: **Sector map zoom** / **System map zoom**
-   (1–8; system maps stop growing at 5), **Draw systems** (one PNG per system,
-   see §4.4), **Shade faction areas**, and a **Heatmap overlay** picker — applied
+   background, with a progress bar, a line that says what it is writing, and a
+   **■ Cancel** button. Then a green line below the buttons tells the result, or a
+   red one what went wrong; it stays until the next export.
+3. **Image (PNG) settings** (§EX3): **Sector map zoom** (1–8) and **System map
+   zoom** (1–5), **Draw systems** (one PNG per system, see §4.4), **Shade
+   faction areas**, and a **Heatmap overlay** picker — applied
    to the PNG / per-system maps the bundle emits. The **map theme** these PNGs
    use (gm_dark, print_mono, …) is the one you pick on the MAP tab (§2.3); it is
    the same `outputs.bitmap.theme` field, so the live map and the exported image
    always agree.
-4. **HTML page settings (§EX4)**: **Colour theme** (dark | parchment |
+4. **HTML page settings** (§EX4): **Colour theme** (dark | parchment |
    hololithic), **Player viewpoint** (restrict the inlined sector to one
    faction's view, or *None (full edition)* for the full GM edition), **Min.
    knowledge level**, **Large-page warning**, and **Compact embedded data**.
-5. **Lore & report exports (§EX7)**: one button each for `history`, `personae`,
+5. **Lore & report exports** (§EX7): one button each for `history`, `personae`,
    `hooks`, `prose`, `relations`, `regions`, `economy`, `interestingness`,
    `briefing`, `missions`, `sites`, and `analyze`. Each derives over the live
    sector and writes `<name>.md` + `<name>.json` (the same files the matching
@@ -1170,15 +1206,17 @@ into a folder you choose.
    `gazetteer` (prose), `briefing-gm_full_truth` and `analysis`. `relations`,
    `regions` and `economy` export the sector's own edited data, so painted warp
    regions and edited economy survive.
-6. **Single-system export (§EX5)**: mirrors `generate-system`. Give a
+6. **Single-system export** (§EX5): mirrors `generate-system`. Give a
    coord, an optional seed (blank = project seed), and a 1-based index, then
    **Generate + write system** writes `<sys-id>.json` (+ optional `<sys-id>.md`).
    This reads the **saved** project, so open / save the project first.
-7. **Markdown preview (§EX6)**: **Refresh preview** shows a live
-   `render-markdown` of the in-memory sector in a scrollable pane.
+7. **Markdown preview** (§EX6): **Refresh preview** shows a live
+   `render-markdown` of the in-memory sector in a scrollable pane. `Ctrl+A` does
+   not select all of it; for the whole text, export `markdown`.
 8. **Export everything** (§EX8): runs the §EX1 bundle and every §EX7 overlay
-   into the chosen folder in one click, then reports how many artefact groups
-   were written (and the first failure, if any).
+   into the chosen folder in one click. The result line then reads *Exported to
+   …: json, …, 12 reports*, or *N of 12 reports failed: …* with the name of each
+   failed report and the reason.
 
 > **Note.** Exports use the live, possibly-unsaved in-memory sector — except
 > the §EX5 single-system export, which (like the CLI) regenerates one
@@ -1229,12 +1267,14 @@ brass brand accent, so a clean status line can never be mistaken for a warning.)
 
 The footer is read-only, but the **VALIDATION** and **INVARIANTS** tabs are
 not — they list the actual issues. VALIDATION groups errors and warnings by
-file (each is a clickable jump to the offending `.toml`), with a
-**Re-validate** button. INVARIANTS groups violations by entity stratum
-(each jumps to the offending system / world / route / faction / region), and
-carries a read-only **Invariant catalogue** — the full list of every code the
-checker can raise, with a one-line description each, so you can audit what is
-enforced even on a clean sector. You can also re-run
+file and shows every message in full. Click one for its details; the button
+**▸ Open …** there leads to the text of the offending `.toml` in **PROJECT →
+Files**. **Re-validate** at the top runs the checks whenever you like. INVARIANTS
+groups violations by entity stratum (click one, then **▸ Jump to entity** for the
+offending system / world / route / faction / region), and carries a read-only
+**Invariant catalogue** — the full list of every code the checker can raise, with
+a one-line description each, so you can audit what is enforced even on a clean
+sector. You can also re-run
 `cargo run --bin sectorforge -- validate --project <path>` from a terminal.
 
 > **Strict mode.** The VALIDATION tab header has a **Strict** checkbox. Turn it
@@ -1248,6 +1288,7 @@ Every structural edit goes through the command bus (R4) and is undoable.
 
 - `Cmd+Z` (macOS) / `Ctrl+Z` (Win/Linux) — undo.
 - `Cmd+Shift+Z` / `Ctrl+Shift+Z` (or `Cmd+Y` / `Ctrl+Y`) — redo.
+- `Cmd+S` / `Ctrl+S` — save everything (§1.3).
 
 The undo ring holds 200 commands by default. There is no undo limit warning
 when commands get evicted off the end, so for big-bang edits use snapshots
@@ -1321,7 +1362,8 @@ filter, **↑ / ↓** to move the highlight, **Enter** to run the highlighted
 entry, **Esc** (or a click on the dimmed page) to close. Selecting a tab jumps
 there; selecting an argument-free command (auto-assign archetypes §AR2, derive
 baseline intel §I3) runs it straight through the undoable command bus; **Undo /
-Redo / Save / Take snapshot** are in there too.
+Redo / Save project / Take snapshot** are in there too. **Save project** does the
+same as `Ctrl+S` (§1.3). If an action fails, a message says why.
 
 ---
 
@@ -1329,14 +1371,15 @@ Redo / Save / Take snapshot** are in there too.
 
 ### 14.1 Save
 
-Make sure you are on **PROJECT** and click **Save**. The status footer
-should clear its `dirty` indicator.
+Press **Ctrl+S** (**Cmd+S** on macOS), or click **Save all** on **PROJECT**
+(§1.3). The status footer should clear its `dirty` indicator.
 
 ### 14.2 Close the builder
 
 Just close the window. The desktop builder does not ask about unsaved changes,
-so look for `clean` in the footer first. A browser asks before it closes the
-page with unsaved changes.
+so look for `clean` in the footer first (it does not count SEGMENTUM). A browser
+asks before it closes the page with unsaved changes, also with those in
+SEGMENTUM.
 
 ### 14.3 Reopen
 
@@ -1399,10 +1442,11 @@ Now that you have built a small sector end-to-end:
   apply it straight onto the current project, then keep editing from there.
 - In **PROJECT → Generation → Start a new sector from a preset**, click **Open
   preset launcher**. Type the name of a curated preset (`m42-classic`,
-  `embattled-frontier`, `mercantile-crossroads`, `dead-sector`), a folder and a
+  `embattled-frontier`, `mercantile-crossroads`, `dead-sector`), a new folder
+  (it cannot be left empty; in a browser it is always inside `/Projects`) and a
   seed, then click **Create and open**. The new project opens in a tab of its
   own at the top of the window, next to the one you have. It has no systems yet;
-  fill it with **Regenerate preview** and **Apply preview** (§6.2).
+  fill it with **Regenerate preview** and **Apply preview** (§7).
 - Compose multiple sector projects into a super-manifest from the
   **SEGMENTUM** tab (§11.10), or with the `sectorforge compose` CLI.
 - Read [GUIDE.md](GUIDE.md) for the engineering-level details on every module the

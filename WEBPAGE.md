@@ -31,6 +31,8 @@ Viewer, and download or delete it.
   it closes, and Safari deletes them after
   [seven days](https://webkit.org/tracking-prevention/) without a visit. Important work should be
   downloaded.
+- Ctrl+S (Cmd+S on a Mac) saves in the Builder and in the Viewer. A project or a sector that was
+  never saved asks for a name first.
 - An export leaves as a download: one file as it is, a folder as a `.zip`.
 - All open pages share the files. If one page changes a project that is open in another, the
   Builder reloads it or asks which version to keep, as it does on the desktop.
@@ -45,6 +47,9 @@ Viewer, and download or delete it.
   runs out of memory, the page says so, and the saved files stay.
 - **Folders.** The Builder and the Viewer never ask for a folder. Projects go to `/Projects`, and
   exports leave as a download.
+- **Paths.** A project whose `world_data_dir` or output `directory` points outside its own folder
+  works fully only on the desktop. On the page the Generator and the Builder refuse it with
+  `path escapes project root`, and the Viewer shows its sector but leaves DATA-RAW empty.
 - **Window.** The Builder and the Viewer need WebGL and a window about 1100 pixels wide. A phone
   shows them very small. A screen reader can read the Generator page and its reports, but not the
   Builder and the Viewer, which are drawn as a picture.

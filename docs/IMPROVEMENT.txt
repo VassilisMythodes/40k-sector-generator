@@ -121,8 +121,8 @@ Validation:
 
 Status:
   Fixed. digest_input now returns Option<String> (None on serialize failure);
-  the three digest-keyed caches — §39 DerivationLedger, MapViewCache,
-  feature_weights — gated to neither-read-nor-write on None (recompute fresh,
+  the two digest-keyed caches — §39 DerivationLedger and feature_weights —
+  gated to neither-read-nor-write on None (recompute fresh,
   un-memoized). Happy-path digest bytes unchanged. Verified: cargo clippy
   --workspace --all-targets -D warnings clean, 423 builder tests pass, golden
   suite clean (no output drift).
@@ -526,7 +526,7 @@ Status:
   from SeqCst to Release/Acquire (a standalone cancel signal needs no
   stronger ordering). request_repaint is throttled in set_progress, but as a
   VALUE-based throttle (repaint only when the rounded whole-percent advances,
-  via one AtomicU32 swap) rather than the finding's literal ~30 Hz timer:
+  via one AtomicU32 fetch_max) rather than the finding's literal ~30 Hz timer:
   JobContext is shared by &reference across threads in parallel search
   (builder/src/builder/search_run.rs), so the throttle state must be Sync — a
   value-based throttle is lock-free + Sync-safe + needs no clock, caps to

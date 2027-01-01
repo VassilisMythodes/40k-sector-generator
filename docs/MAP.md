@@ -45,7 +45,7 @@ so downstream crates and existing `crate::foo::Item` paths see no change.
 |---|---|
 | [src/worlds.rs](../src/worlds.rs) | Canonical world enums, declared via the module-private `world_enum!` macro (one `Variant => "Label"` line drives the enum, `VARIANTS` order and `display_name`; `StarColour`'s labels are its spectral codes); re-exports the worlds-data loader from `worlds_toml` |
 | [src/worlds_toml.rs](../src/worlds_toml.rs) | §45 native typed `worlds.toml` config (sole world-data format) + its loader (`WorldError`/`WorldsLoad`/`load_worlds_data`, C6) |
-| [src/lib.rs](../src/lib.rs) | Public API surface (doc-tests + `# Errors`); re-aliases moved modules back to root; pure-forwarding facades (`generate_sector`, `validate_sector`, `analyze_sector`, `derive_*_with`, …) are `pub use module::fn as name;` re-exports, adapting ones stay `pub fn` |
+| [src/lib.rs](../src/lib.rs) | Public API surface (doc-tests + `# Errors`); re-aliases moved modules back to root; pure-forwarding facades (`generate_sector`, `validate_sector`, `analyze_sector`, `derive_*_with`, …) are `pub use module::fn as name;` re-exports, adapting ones stay `pub fn`. `generate_systems_standalone` makes several systems at once, each as `generate_system_standalone` would |
 | [src/macros.rs](../src/macros.rs) | Crate-internal `macro_rules!` (`#[macro_use]`): `enum_slug!` — `as_slug` for a fieldless enum from verbatim variant→slug pairs (B-S3); `const` form for const-fn slugs, and a trailing `, display` option that emits `Display` = `as_slug()` |
 | [src/main.rs](../src/main.rs) | `sectorforge` binary entry: parses `cli::Cli`, starts the log, dispatches to `cli::run`, maps errors to exit codes (`cli::exit_code`). A web page calls `page::run` instead of `main` |
 | [src/page.rs](../src/page.rs) | The CLI on a web page (browser only): `run` takes the arguments and returns the exit code; `print!` / `println!` / `eprintln!` and the log (`Stderr`) send their text to the page. Called by `web/site/worker.js` |
@@ -57,7 +57,7 @@ so downstream crates and existing `crate::foo::Item` paths see no change.
 |---|---|
 | [src/model/sector_model/mod.rs](../src/model/sector_model/mod.rs) | Output DTOs with Serialize/Deserialize |
 | [src/model/sector_model/routes_view.rs](../src/model/sector_model/routes_view.rs) | Route render vocabulary split out of the DTO file (§A1): `RoutePattern`/`strides`, `RouteViewMode`, `stable_pattern_hash`, render impl-methods of `RouteType`/`RouteKind`/`GeneratedRoute` (re-exported at the `sector_model` root) |
-| [src/model/sector_model/mutation.rs](../src/model/sector_model/mutation.rs) | `swap_systems` + in-place mutators used by the builder command bus; `recompute_route_distances` (F7) — shared route-distance refresh the viewer's map-edit paths call |
+| [src/model/sector_model/mutation.rs](../src/model/sector_model/mutation.rs) | `swap_systems` + in-place mutators used by the builder command bus; `remove_faction`, with which the viewer deletes a faction and everything that names it; `recompute_route_distances` (F7) — shared route-distance refresh the viewer's map-edit paths call |
 | [src/model/sector_model/scaffold.rs](../src/model/sector_model/scaffold.rs) | Blank-DTO constructors (F-S1) — `empty_sector`/`empty_system`/`empty_world`/`empty_route`/`empty_faction`, re-exported at `sector_model::`; used by the viewer's in-place editor |
 | [src/model/ids.rs](../src/model/ids.rs) | Typed `SystemId` / `WorldId` / `RouteId` / `FactionId` |
 | [src/model/errors.rs](../src/model/errors.rs) | Top-level `SectorError` (thiserror) |
@@ -68,7 +68,7 @@ so downstream crates and existing `crate::foo::Item` paths see no change.
 
 | File | Purpose |
 |---|---|
-| [src/loading/input.rs](../src/loading/input.rs) | `ProjectInput`, `load_project` |
+| [src/loading/input.rs](../src/loading/input.rs) | `ProjectInput`, `load_project`; `check_inside` refuses a path that leaves the folder of its project |
 | [src/loading/config.rs](../src/loading/config.rs) | `sectorforge.toml` schema |
 | [src/loading/presets.rs](../src/loading/presets.rs) | Preset library resolution |
 
@@ -76,12 +76,12 @@ so downstream crates and existing `crate::foo::Item` paths see no change.
 
 | File | Purpose |
 |---|---|
-| [src/gen/generation/mod.rs](../src/gen/generation/mod.rs) | Sector generation facade: `SectorProgress`, `generate*` orchestrator, manifest build |
+| [src/gen/generation/mod.rs](../src/gen/generation/mod.rs) | Sector generation facade: `SectorProgress`, `generate*` orchestrator, manifest build; `derive_system_state` (surface regions, orbital assets, blockade, conflict and intel of one system), which the builder uses too |
 | [src/gen/random_sector.rs](../src/gen/random_sector.rs) | Size-only → fully-complete sector: `SectorSize`, `mint_seed`, `build_random_config`, `generate_random_sector_from[_with_progress]`, `RandomReport` |
 | [src/gen/generation/placement.rs](../src/gen/generation/placement.rs) | Hex grid placement with min-distance relaxation |
 | [src/gen/generation/systems.rs](../src/gen/generation/systems.rs) | Per-system build: `build_system*`, star colour, system naming |
 | [src/gen/generation/world_placement.rs](../src/gen/generation/world_placement.rs) | Per-world build: candidate pick, features, naming, tags, `regenerate_world_payload` |
-| [src/gen/generation/factions.rs](../src/gen/generation/factions.rs) | Faction assignment + `aggregate_factions` + `assign_factions_for_systems` |
+| [src/gen/generation/factions.rs](../src/gen/generation/factions.rs) | Faction assignment + `aggregate_factions`, which the builder uses too, + `assign_factions_for_systems` |
 | [src/gen/generation/routes.rs](../src/gen/generation/routes.rs) | Public route graph + `classify_route` + union-find connector |
 | [src/gen/generation/reroll.rs](../src/gen/generation/reroll.rs) | Iterative-generation prefix-run seam: `Stage` (18 variants; declaration order = pipeline order, `Stage::LAST`) + `RerollNonces` (`bump`/`suffix`) folding a `":r{n}"` suffix into each stage's RNG discriminator — empty at nonce 0, so one-shot output stays byte-identical |
 | [src/gen/world_pool.rs](../src/gen/world_pool.rs) | GenerationRow → weighted candidate pool (+ authored-feature overlay) |
@@ -239,10 +239,10 @@ flatten it ahead of their own flags.
 | File | Purpose |
 |---|---|
 | [gui-core/src/lib.rs](../gui-core/src/lib.rs) | Shared egui widgets/utilities used by GUI + builder |
-| [gui-core/src/jobs.rs](../gui-core/src/jobs.rs) | Background jobs. A `Job` is plain serde data in and out; `start_job` runs it on a thread on the desktop (`spawn_job`) and in a web worker on a page, where `run_received_job` is the worker's side. `JobHandle` / `JobContext` carry progress, status line and cancel; `FromJobPanic` turns a crashed job into a failed result, except in a desktop release build, where a panic ends the program |
-| [gui-core/src/dialogs.rs](../gui-core/src/dialogs.rs) | Every question about files and folders: `open_file` / `open_folder`, `save_file` / `save_folder`, `export_file` / `export_folder`, `new_project_parent`, `export_folder_button`. On the desktop these are `rfd` windows. On a web page exports go to `/Downloads` (`export_folder_button`: to the folder that its caller names), new projects to `/Projects`, `save_*` ask for a name, and `open_*` answer in a later frame, so they are called in every frame |
+| [gui-core/src/jobs.rs](../gui-core/src/jobs.rs) | Background jobs. A `Job` is plain serde data in and out; `start_job` runs it on a thread on the desktop (`spawn_job`) and in a web worker on a page, where `run_received_job` is the worker's side. `JobHandle` / `JobContext` carry progress (it never goes back), status line and cancel; `FromJobPanic` turns a crashed job into a failed result, with the text from `stopped`, except in a desktop release build, where a panic ends the program |
+| [gui-core/src/dialogs.rs](../gui-core/src/dialogs.rs) | Every question about files and folders: `open_file` / `open_folder`, `save_file` / `save_folder`, `export_file` / `export_folder`, `new_project_parent`, `export_folder_button`, and `confirm` for a yes or no. On the desktop these are `rfd` windows. On a web page exports go to `/Downloads` (`export_folder_button`: to the folder that its caller names), new projects to `/Projects`, `save_*` ask for a name, and `open_*` answer in a later frame, so they are called in every frame |
 | [gui-core/src/web.rs](../gui-core/src/web.rs) | Browser only: `start` shows an egui app in the page's canvas, `Status` tells the page after every frame what is open and whether edits are unsaved, `run_in_worker` / `stop` start and end the jobs of `jobs.rs`. The other half is `web/site/app.js` |
-| [gui-core/src/palette.rs](../gui-core/src/palette.rs) | Color palette / faction glyph rendering |
+| [gui-core/src/palette.rs](../gui-core/src/palette.rs) | Color palette / faction glyph rendering; `readable_on` / `ink_on` give a text colour that can be read on its background |
 | [gui-core/src/sector_view/](../gui-core/src/sector_view/mod.rs) | Read-only hex map render. Split (F3, verbatim) into `view.rs` (the `SectorView` widget + `show()`), `render.rs` (`SectorGeom`, hex math, paint helpers, geometry tests), and `cache.rs` (`SectorMapCache`); `mod.rs` re-exports the public surface so `sector_view::*` paths are unchanged. `SectorView::new(sector)` (F-S3) seeds the 27-field widget with neutral defaults so call sites use `..SectorView::new(sector)` struct-update. `SectorGeom::hit_route` and `SectorMapCache::region_for_hex` back the right-click route + region-hex schemas in `builder::panels::map::context_menu::resolve_sector_context`. **§BEAUTY** live-only void flourishes (`paint_star_dust` / `paint_vignette` / `paint_chart_frame`, gated by `is_dark` + canvas size, in `render.rs`) paint on the egui path only — the golden PNG/SVG exporters are untouched; the gui-core `map_snapshots` goldens cover them. `paint_star_dust` memoizes its shapes per rect on `SectorMapCache.star_dust` (F10, byte-identical) instead of re-running the hash loop each frame. |
 | [gui-core/src/system_view.rs](../gui-core/src/system_view.rs) | System detail panel widget — also embedded under the SYSTEM tab by `panels/system/preview.rs::show_system_map_section` (§CTX0). §CTX1 Phase 6 exports `SystemPick` and `pick_world` (backed by the private `SystemGeom`) so `builder::panels::system_map::arm_system_context_menu` can hit-test star / planet / orbit-ring / background. |
 | [gui-core/src/info_panel/](../gui-core/src/info_panel/mod.rs) | Right-side info panel. Split (F8, verbatim) by entity section into `overview.rs` (+ `SectorOverviewCache`), `system.rs`, `route.rs`, `world.rs`, `subsector.rs`, `history.rs`; `mod.rs` keeps the shared text primitives (`title`/`section`/`body`/`dim`/`short`, plus an imported `ui_kit::kv`), the `list_block`/`opt_kv_block` sections, legend rows, and `stability_block` as parent-private helpers, and re-exports the public render fns so `info_panel::*` paths are unchanged. |
@@ -252,11 +252,11 @@ flatten it ahead of their own flags.
 | [gui-core/src/app_icon.rs](../gui-core/src/app_icon.rs) | Shared window icon for the GUI binaries |
 | [gui-core/src/nav.rs](../gui-core/src/nav.rs) | §LINK4 `entity_link` cross-tab link widget |
 | [gui-core/src/theme.rs](../gui-core/src/theme.rs) | Global chrome theming — 8 `Theme` presets → `Visuals` (routes through `design` tokens); `Heading` requests `design::display_family()` |
-| [gui-core/src/ui_kit.rs](../gui-core/src/ui_kit.rs) | §UO shared chrome widgets — `section`/`collapsing_section`/`labeled`/`combo`/`kv` (kv is the §BEAUTY aligned ledger), text helpers, responsive columns |
+| [gui-core/src/ui_kit.rs](../gui-core/src/ui_kit.rs) | §UO shared chrome widgets — `section`/`collapsing_section`/`labeled`/`combo`/`kv` (kv is the §BEAUTY aligned ledger), `open_section` (opens a collapsed section from elsewhere), text helpers, responsive columns |
 | [gui-core/src/design.rs](../gui-core/src/design.rs) | §DESIGN form tokens — spacing/radius/elevation/motion/type scale, accent ramp, `FONT_DISPLAY`/`display_family` |
 | [gui-core/src/card.rs](../gui-core/src/card.rs) | §BEAUTY `selectable_plate` — hand-painted hover/selection-animated roster + nav row |
 | [gui-core/src/widgets.rs](../gui-core/src/widgets.rs) | §BEAUTY bespoke painted controls — `primary_button` (brass) / `danger_button` / `ghost_button` + `toggle` (sliding); shared `enum_combo` (F2) — generic `Option<T>` enum dropdown over `ui_kit::combo` with per-caller hover policy (called from the builder's conflict / surface-regions / orbital / worlds-editor panels and the viewer's data editor, world panel + editor dialogs) |
-| [gui-core/src/modal.rs](../gui-core/src/modal.rs) | §BEAUTY `scrim(ctx, open)` — fading modal backdrop (dims + inerts page) returning the eased entrance factor |
+| [gui-core/src/modal.rs](../gui-core/src/modal.rs) | §BEAUTY `scrim(ctx, open)` — fading modal backdrop (dims + inerts page) returning the eased entrance factor; `Keys`, the keyboard of every window: cursor in the first field, Enter confirms, Escape cancels |
 | [gui-core/src/diagnostics.rs](../gui-core/src/diagnostics.rs) | Process-level crash diagnostics: panic hook for GUI binaries that writes timestamped crash notes to the temporary folder before abort; on a web page it shows the message instead |
 | [gui-core/src/fonts.rs](../gui-core/src/fonts.rs) | §BEAUTY §5.5 custom-font registration (`install`); always-bundled `FontData::from_static` from `assets/fonts/`; egui's `Hack` is the last fallback of the body family, for arrows and other symbols. The **body** face alone carries a `FontTweak { y_offset_factor: 0.15 }` to optically re-centre its 250/1000 hhea line-gap (egui pads that below the baseline, floating labels ~3 px high); display + mono measure dead-centre and are untweaked |
 | [gui-core/tests/map_snapshots.rs](../gui-core/tests/map_snapshots.rs) | Snapshot tests for shared map rendering |
@@ -269,7 +269,7 @@ per-view modules; `viewer/src/editor/` is the in-place sector/world editor.
 | File | Purpose |
 |---|---|
 | [viewer/src/main.rs](../viewer/src/main.rs) | Viewer/editor binary entry (`sectorforge-viewer`): arguments (`Cli`), `resolve_sector_path`, `open` (loads what they name; `page.rs` calls it too) |
-| [viewer/src/page.rs](../viewer/src/page.rs) | The viewer on a web page (browser only): `start` shows it in a canvas, `run_job` runs its `ExportJob` in a worker |
+| [viewer/src/page.rs](../viewer/src/page.rs) | The viewer on a web page (browser only): `start` shows it in a canvas, `run_job` runs an `ExportJob` or a `GenerateJob` in a worker. A new `Job` needs a line there |
 | [viewer/src/lib.rs](../viewer/src/lib.rs) | Viewer crate root: module declarations, modular-by-entity layout |
 | [viewer/src/dashboard.rs](../viewer/src/dashboard.rs) | §8 sector analytics dashboard (lazy `SectorAnalysis`) |
 | [viewer/src/factions_overview.rs](../viewer/src/factions_overview.rs) | High-level faction overview |
@@ -282,9 +282,9 @@ per-view modules; `viewer/src/editor/` is the in-place sector/world editor.
 
 | File | Purpose |
 |---|---|
-| [viewer/src/app/mod.rs](../viewer/src/app/mod.rs) | Top-level viewer/editor eframe app + navigation; shared `page` frame helper for feature pages and `update_map_navigation` (cursor-anchored zoom, 5–250 hex-size clamp, drag pan) used by the sector and planner maps; `open_file` / `has_unsaved_changes`, which `page.rs` asks after every frame |
-| [viewer/src/app/export_ui.rs](../viewer/src/app/export_ui.rs) | PNG/SVG/HTML/JSON export UI + `ExportJob`, the viewer's one background job (sector map, system maps, bundle) |
-| [viewer/src/app/lifecycle.rs](../viewer/src/app/lifecycle.rs) | Load / save wiring: `set_loaded_sector`, `load_project_path`, `save_sector_to_source` (into the file of the open sector), `save_sector_as`; also `build_display_subsectors`, `zoom_to_fit` |
+| [viewer/src/app/mod.rs](../viewer/src/app/mod.rs) | Top-level viewer/editor eframe app + navigation; shared `page` frame helper for feature pages and `update_map_navigation` (cursor-anchored zoom, 5–250 hex-size clamp, drag pan) used by the sector and planner maps; `handle_save_key` (Ctrl+S), `ask_before_closing`; `open_file` / `has_unsaved_changes`, which `page.rs` asks after every frame |
+| [viewer/src/app/export_ui.rs](../viewer/src/app/export_ui.rs) | PNG/SVG/HTML/JSON export UI + `ExportJob`, which writes the sector map, the system maps or the bundle in the background |
+| [viewer/src/app/lifecycle.rs](../viewer/src/app/lifecycle.rs) | Load / save wiring: `set_loaded_sector`, `open_sector`, `load_project_path` + `GenerateJob`, which makes the sector of a project that has none in the background, `save_sector_to_source` (into the file of the open sector), `save_sector_as`; also `build_display_subsectors`, `zoom_to_fit` |
 | [viewer/src/app/layout.rs](../viewer/src/app/layout.rs) | App panel layout scaffolding |
 | [viewer/src/app/types.rs](../viewer/src/app/types.rs) | App-level types (tab/state enums) |
 | [viewer/src/app/sector_view.rs](../viewer/src/app/sector_view.rs) | Sector hex-map view |
@@ -308,8 +308,8 @@ per-view modules; `viewer/src/editor/` is the in-place sector/world editor.
 | [viewer/src/editor/dialogs.rs](../viewer/src/editor/dialogs.rs) | Modal dialogs; read/mutate state in place |
 | [viewer/src/editor/file_ops.rs](../viewer/src/editor/file_ops.rs) | Disk ops: list/load/save projects under `examples/` |
 | [viewer/src/editor/toolbar.rs](../viewer/src/editor/toolbar.rs) | Top toolbar: file ops + tab switcher |
-| [viewer/src/editor/ui_helpers.rs](../viewer/src/editor/ui_helpers.rs) | Small egui helpers shared across editor panels |
-| [viewer/src/editor/map_panel.rs](../viewer/src/editor/map_panel.rs) | Editable hex-grid map panel |
+| [viewer/src/editor/ui_helpers.rs](../viewer/src/editor/ui_helpers.rs) | Small egui helpers shared across editor panels; `rows_in_view` lays out only the rows of a long list that are in view, `follow_focus` scrolls to the field that the keyboard moved to (`app/analytics_views.rs` uses both too) |
+| [viewer/src/editor/map_panel.rs](../viewer/src/editor/map_panel.rs) | Editable hex-grid map panel; `show_tools` draws its tools (SELECT / DRAG, ADD SYSTEM, ADD ROUTE, DELETE) in the bar below the map |
 | [viewer/src/editor/system_panel.rs](../viewer/src/editor/system_panel.rs) | Selected-system inspector (name/coord/star/worlds) |
 | [viewer/src/editor/world_panel.rs](../viewer/src/editor/world_panel.rs) | World inspector; all fields editable via dropdown except name/orbit |
 | [viewer/src/editor/factions_panel.rs](../viewer/src/editor/factions_panel.rs) | Factions list editor (id/name/kind/disposition + system assignment) |
@@ -326,17 +326,17 @@ and panels. `builder/src/builder/mod.rs` is the Phase-A foundation facade.
 | [builder/src/main.rs](../builder/src/main.rs) | Builder binary entry (`sectorforge-builder`): arguments (`Cli`), `open` (opens what they name; `page.rs` calls it too), `ScreenshotApp` for `--screenshot` (desktop only) |
 | [builder/src/page.rs](../builder/src/page.rs) | The builder on a web page (browser only): `start` shows it in a canvas, `run_job` runs the job with the given name in a worker. A new `Job` needs a line there |
 | [builder/src/lib.rs](../builder/src/lib.rs) | Builder crate root |
-| [builder/src/app.rs](../builder/src/app.rs) | Thin builder eframe app host: workspace tabs, bars, and the popup windows (`ModalKind`) |
+| [builder/src/app.rs](../builder/src/app.rs) | Thin builder eframe app host: workspace tabs, bars, and the popup windows (`ModalKind`); `raw_input_hook` and `draw` let a field store its text before a save or another tab. Its tests drive the whole program without a window |
 
 ### Builder core (builder/src/builder/)
 
 | File | Purpose |
 |---|---|
 | [builder/src/builder/mod.rs](../builder/src/builder/mod.rs) | GUI builder foundation facade (Phase A of docs/BUILDER_REQS.txt) |
-| [builder/src/builder/command.rs](../builder/src/builder/command.rs) | §U1 command bus: every structural mutation flows through `BuilderCommand` (undo/redo). Includes the coarse §R4 detail-editor commands `EditWorld` / `EditSystem` / `EditChronicle` / `BulkEditWorlds` / `DeriveBaselineIntel` (snapshot-replace; `apply` captures `before`) used by the WORLD/SYSTEM/CONTROL/INTEL/HISTORY inspectors |
+| [builder/src/builder/command.rs](../builder/src/builder/command.rs) | §U1 command bus: every structural mutation flows through `BuilderCommand` (undo/redo). Includes the coarse §R4 detail-editor commands `EditWorld` / `EditSystem` / `EditChronicle` / `BulkEditWorlds` / `DeriveBaselineIntel` (snapshot-replace; `apply` captures `before`) used by the WORLD/SYSTEM/CONTROL/INTEL/HISTORY inspectors; `EditEvent` adds, changes or removes one event of the chronicle, and `ReplaceSystems` puts generated systems in place |
 | [builder/src/builder/session.rs](../builder/src/builder/session.rs) | §D6 `SessionFile` envelope, in memory only (`from_state`/`into_state`; no `.sgforge` save/load) |
 | [builder/src/builder/snapshot.rs](../builder/src/builder/snapshot.rs) | §U3/§U4 named save points (freeze sector + cursor position) |
-| [builder/src/builder/project_io.rs](../builder/src/builder/project_io.rs) | §P1–§P3 project file I/O for the GUI builder; §P5 `drain_watcher_events` reloads a file that changed outside the builder, or asks about it if there are unsaved edits |
+| [builder/src/builder/project_io.rs](../builder/src/builder/project_io.rs) | §P1–§P3 project file I/O for the GUI builder (`write_unless_same` leaves a file alone that already says the same); §P5 `drain_watcher_events` reloads a file that changed outside the builder, or asks about it if there are unsaved edits |
 | [builder/src/builder/preview.rs](../builder/src/builder/preview.rs) | §G3 live preview pipeline: `PreviewState` (debounce, revision) + `PreviewJob`, which also generates the sector of a found seed (§SR3) |
 | [builder/src/builder/index.rs](../builder/src/builder/index.rs) | Deterministic lookup index over a `GeneratedSector`, rebuilt after mutations |
 | [builder/src/builder/derivation_cache.rs](../builder/src/builder/derivation_cache.rs) | §LD1..§LD4 `DerivationLedger`: which overlays (`DerivationKind`) are out of date after an edit (`DepClass`); §R5 `digest_input`, the BLAKE3 fingerprint of an overlay's inputs |
@@ -347,12 +347,12 @@ and panels. `builder/src/builder/mod.rs` is the Phase-A foundation facade.
 | [builder/src/builder/errors.rs](../builder/src/builder/errors.rs) | Builder-local error types |
 | [builder/src/builder/analytics_run.rs](../builder/src/builder/analytics_run.rs) | §A1..§A4 ANALYTICS runtime: editable `AnalyzeConfig` + strict mode |
 | [builder/src/builder/diff_run.rs](../builder/src/builder/diff_run.rs) | §DF1..§DF5 DIFF runtime: two scratch sector slots + diff/tick |
-| [builder/src/builder/search_run.rs](../builder/src/builder/search_run.rs) | §SR1..§SR5 SEARCH runtime: editable wishes doc + `SearchJob` + latest outcome; `applying` is the job that generates the sector of a found seed |
-| [builder/src/builder/segmentum_run.rs](../builder/src/builder/segmentum_run.rs) | §SG1..§SG5 SEGMENTUM runtime: editable `segmentum.toml` + background `ComposeJob` + composed result |
-| [builder/src/builder/export_run.rs](../builder/src/builder/export_run.rs) | §EX1..§EX8 EXPORT runtime: output folder, standalone-system form, cached markdown preview, last error, `write_overlay` (one report, §EX7), and `ExportJob`, which writes the bundle (§EX8: with all reports) in the background |
+| [builder/src/builder/search_run.rs](../builder/src/builder/search_run.rs) | §SR1..§SR5 SEARCH runtime: editable wishes doc + `SearchJob` + latest outcome; `applying` is the job that generates the sector of a found seed, `may_replace` the user's consent to put it in place of unsaved work |
+| [builder/src/builder/segmentum_run.rs](../builder/src/builder/segmentum_run.rs) | §SG1..§SG5 SEGMENTUM runtime: editable `segmentum.toml` + background `ComposeJob` (`progress_of`: how far it is, in words) + composed result and its folder (`composed_dir`); `has_unsaved_changes` covers the document and the links |
+| [builder/src/builder/export_run.rs](../builder/src/builder/export_run.rs) | §EX1..§EX8 EXPORT runtime: output folder, standalone-system form, cached markdown preview, last result, `write_overlay` (one report, §EX7), and `ExportJob`, which writes the bundle (§EX8: with all reports) in the background |
 | [builder/src/builder/random_run.rs](../builder/src/builder/random_run.rs) | §7.4 random-sector generation runtime: `RandomJob`, which synthesises, generates, derives and writes a sector in the background with live progress |
-| [builder/src/builder/smoke_test.rs](../builder/src/builder/smoke_test.rs) | Headless GUI smoke test (T6 / §40): off-screen egui frame per core tab, crash-only verification |
-| [builder/src/builder/job_test.rs](../builder/src/builder/job_test.rs) | Sends every builder job through JSON, as a web worker gets it: the preview, wizard and search jobs must give the same result as on a thread, the export and compose jobs must write their files |
+| [builder/src/builder/smoke_test.rs](../builder/src/builder/smoke_test.rs) | Headless GUI smoke test (T6 / §40): off-screen egui frames of the tabs, which may neither crash nor change the document, and some edits with their undo |
+| [builder/src/builder/job_test.rs](../builder/src/builder/job_test.rs) | Sends every builder job through JSON, as a web worker gets it: the preview, wizard and search jobs must give the same result as on a thread, the export and compose jobs must write their files, and a preview of impossible settings must fail without a crash |
 
 ### Builder state (builder/src/builder/state/)
 
@@ -363,26 +363,26 @@ and panels. `builder/src/builder/mod.rs` is the Phase-A foundation facade.
 | [builder/src/builder/state/types.rs](../builder/src/builder/state/types.rs) | UI/dialog types: `BuilderTab`, `MapTool`, `ControlOverlay`, `ModalKind`, `HealthLevel`, `PartialRegenRect`, `Pending*`, `MapViewCache`, `HistoryWizardState`, `HistoryAnchorKind`, `TickLogEntry`, `TickLogScope`, `SectorContextMenu` + `SectorMenuTarget`, `SystemContextMenu` + `SystemMenuTarget`, `DEFAULT_*` |
 | [builder/src/builder/state/selection.rs](../builder/src/builder/state/selection.rs) | §S1/§S4 selection helpers: `focus_system`, `toggle_system_selection` + §LINK2 `focus_entity` / `nav_back` / `nav_forward` |
 | [builder/src/builder/state/nav.rs](../builder/src/builder/state/nav.rs) | §LINK1 cross-tab navigation: `EntityRef` enum + `target_tab` |
-| [builder/src/builder/state/undo.rs](../builder/src/builder/state/undo.rs) | R4 command bus: `run`, `undo`, `redo`, ring-buffer trim, `snapshot`, `trigger_auto_save` |
-| [builder/src/builder/state/derivations.rs](../builder/src/builder/state/derivations.rs) | Economy / relations / chronicle re-derive, debounced validation pump, `synthesize_project_input`, `health_level`, §CF4/§CF5 `advance_conflict_ticks` driver + tick-log capture; `open_folder` / `has_unsaved_changes`, which `page.rs` asks after every frame |
+| [builder/src/builder/state/undo.rs](../builder/src/builder/state/undo.rs) | R4 command bus: `run`, `undo`, `redo`, ring-buffer trim, `snapshot`, `trigger_auto_save`; `refresh_for_save` brings economy, relations and chronicle up to date after an undo and before a save or an export |
+| [builder/src/builder/state/derivations.rs](../builder/src/builder/state/derivations.rs) | Economy / relations / chronicle re-derive, debounced validation pump, `synthesize_project_input`, `health_level`, §CF4/§CF5 `advance_conflict_ticks` driver + tick-log capture; `open_folder` / `unsaved_work` (what closing the project would lose), which `page.rs` asks after every frame |
 | [builder/src/builder/state/regions_ops.rs](../builder/src/builder/state/regions_ops.rs) | §REG1..§REG3 warp-region helpers: add/remove/paint/erase/update/next id |
-| [builder/src/builder/state/generation_ops.rs](../builder/src/builder/state/generation_ops.rs) | §G2..§G5 + §S5 + §W4 + §SR3: `generate_system_here`, `regenerate_world`, `apply_preview`, `regenerate_partial`, `reroll_seed`, `find_world_indices`, `start_search_seed` / `pump_search_seed` (the sector of a found seed, generated in the background behind a popup) |
+| [builder/src/builder/state/generation_ops.rs](../builder/src/builder/state/generation_ops.rs) | §G2..§G5 + §S5 + §W4 + §SR3: `generate_system_here`, `edit_world` (the conflict and the leading factions of its system follow, unless they were set by hand), `edit_system`, `regenerate_world`, `apply_preview`, `regenerate_partial`, `reroll_seed`, `find_world_indices`, `start_search_seed` / `pump_search_seed` (the sector of a found seed, generated in the background behind a popup) |
 | [builder/src/builder/state/catalog_session.rs](../builder/src/builder/state/catalog_session.rs) | Audit #8 catalog-edit undo/redo via command bus: session-coalesced edits to `data_catalogs` mirrors |
-| [builder/src/builder/state/iterative_gen.rs](../builder/src/builder/state/iterative_gen.rs) | Iterative-generation session state: `GenStep` (7 steps, `stage`/`preview_through`), transient `IterativeGenSession` + `PrefixJob` + `IterativeJobResult`, off-thread `spawn_prefix`/`pump_prefix`/`cancel_prefix`, DAG invalidation via `reroll_step`/`note_config_edit`, moves via `step_next`/`step_back`, `precheck_generatable` guard, `commit_new_project` (runs all stages in one `PrefixJob`; `pump_prefix` then writes and opens the project) |
+| [builder/src/builder/state/iterative_gen.rs](../builder/src/builder/state/iterative_gen.rs) | Iterative-generation session state: `GenStep` (7 steps, `stage`/`preview_through`), transient `IterativeGenSession` + `PrefixJob` + `IterativeJobResult`, off-thread `spawn_prefix`/`pump_prefix`/`cancel_prefix`, DAG invalidation via `reroll_step`/`note_config_edit`, moves via `step_next`/`step_back`, `precheck_generatable` guard, `commit_new_project` (runs all stages in one `PrefixJob`; `pump_prefix` then writes and opens the project), `preview_progress_fraction` (the progress of `PrefixJob`, `PreviewJob` and `ComposeJob`) |
 | [builder/src/builder/state/tests.rs](../builder/src/builder/state/tests.rs) | Unit tests for builder state + command bus |
 
 ### Builder panels — MAP tab (split per REFACTOR.txt Task 1)
 
 | File | Purpose |
 |---|---|
-| [builder/src/builder/panels/map/mod.rs](../builder/src/builder/panels/map/mod.rs) | §S1 + §R2 MAP tab facade. `pub fn show`, `pub fn show_toolbox`, child-module declarations, full unit-test suite. Re-exports `menu_anchor_pivot` and `prompt_window` at `pub(super)` so `panels/system_map.rs` can share the viewport-pivot helper and the dialog window. |
+| [builder/src/builder/panels/map/mod.rs](../builder/src/builder/panels/map/mod.rs) | §S1 + §R2 MAP tab facade. `pub fn show`, `pub fn show_toolbox`, child-module declarations, full unit-test suite. Re-exports `menu_anchor_pivot` and `prompt_window` at `pub(super)` so `panels/system_map.rs` can share the viewport-pivot helper and the dialog window, `refresh_map_cache` for `panels/subsectors.rs`, and `prompt_is_open` for `panels/shortcuts.rs`. |
 | [builder/src/builder/panels/map/interactions.rs](../builder/src/builder/panels/map/interactions.rs) | Hex render dispatcher + tool routing: `show_hex_map`, `handle_click`, `handle_drag_drop`, `apply_rect_select`, `apply_partial_regen_anchor_click`, `paint_region_at`, `add_route_between`. |
 | [builder/src/builder/panels/map/context_menu/mod.rs](../builder/src/builder/panels/map/context_menu/mod.rs) | §CTX1 right-click surface — **dir module** (split E11, verbatim). `mod.rs` holds the module doc, the submodule `mod`/re-export glue (preserves the `context_menu::` surface for `interactions.rs` + the `map/mod.rs` tests), and `show_sector_context_menu` (the gate → `render::*` builder → `menu_anchor_pivot` entry). |
 | [builder/src/builder/panels/map/context_menu/resolve.rs](../builder/src/builder/panels/map/context_menu/resolve.rs) | §CTX1 pure half (netted by the `map/mod.rs` test module): `resolve_sector_context` (right-click hit-test), `sector_menu_target_is_stale`, `menu_anchor_pivot` (`pub(in …::panels)` — also reused by `system_map.rs`). |
 | [builder/src/builder/panels/map/context_menu/action.rs](../builder/src/builder/panels/map/context_menu/action.rs) | §CTX1 action model + dispatch (the netted core): `SectorMenuAction` + `OpenInTarget` enums, `sector_menu_action_label`, `apply_sector_menu_action` (document edits route through the command bus / `edit_*` wrappers). |
 | [builder/src/builder/panels/map/context_menu/render.rs](../builder/src/builder/panels/map/context_menu/render.rs) | §CTX1 interactive schema builders (un-netted): `render_empty_hex_menu` / `render_system_menu` / `render_multi_selection_menu` / `render_route_menu` / `render_region_hex_menu`. Route stability now labels via `RouteStability::as_slug()` directly (no local helper). Only transient UI state is touched directly; every document edit forwards to `action::apply_sector_menu_action`. |
-| [builder/src/builder/panels/map/dialogs.rs](../builder/src/builder/panels/map/dialogs.rs) | Transient modal dialogs surfaced from the MAP panel: `show_place_dialog`, `show_rename_dialog`, `show_bulk_rename_dialog`, `show_region_rename_dialog`, `show_collision_dialog`, all drawn through the shared `prompt_window` (OK/Cancel window, also used by `system_map.rs`'s world rename). |
-| [builder/src/builder/panels/map/cache.rs](../builder/src/builder/panels/map/cache.rs) | `refresh_map_cache` + `sector_view_digest` — rebuilds `MapViewCache` (subsector clustering + hex→system lookup + region tints) when the sector slice digest changes. |
+| [builder/src/builder/panels/map/dialogs.rs](../builder/src/builder/panels/map/dialogs.rs) | Transient modal dialogs surfaced from the MAP panel: `show_place_dialog`, `show_rename_dialog`, `show_bulk_rename_dialog`, `show_region_rename_dialog`, `show_collision_dialog`, all drawn through the shared `prompt_window` (OK/Cancel window, also used by `system_map.rs`'s world rename). While `prompt_is_open`, the shortcuts do nothing. |
+| [builder/src/builder/panels/map/cache.rs](../builder/src/builder/panels/map/cache.rs) | `refresh_map_cache`, shared by the MAP and SUBSECTORS tabs — rebuilds `MapViewCache` (subsector clustering + hex→system lookup + region tints) when the sector is not the one it was made from. |
 | [builder/src/builder/panels/map/theme.rs](../builder/src/builder/panels/map/theme.rs) | MAP tab — §T1..§T4 THEMES + HEATMAPS controls: built-in/custom theme picker, heatmap selector, legend painter |
 
 ### Builder panels — other tabs
@@ -397,16 +397,16 @@ top-level tab router.
 | [builder/src/builder/panels/text_buf.rs](../builder/src/builder/panels/text_buf.rs) | Persistent-buffer wrappers around `text_edit_singleline`/multiline |
 | [builder/src/builder/panels/presence_widgets.rs](../builder/src/builder/panels/presence_widgets.rs) | Shared claim/presence chip widgets (§E14 `claim_chip_colours`; §E5 `presence_candidates`) |
 | [builder/src/builder/panels/roster.rs](../builder/src/builder/panels/roster.rs) | Shared catalog-roster helpers (§E-S2 `detail_target` + `id_edit_field`; missions/hooks) |
-| [builder/src/builder/panels/shortcuts.rs](../builder/src/builder/panels/shortcuts.rs) | Global keyboard shortcuts (§U2 + §LINK3) |
+| [builder/src/builder/panels/shortcuts.rs](../builder/src/builder/panels/shortcuts.rs) | Global keyboard shortcuts (§U2 + §LINK3): undo, redo, palette, save, back, forward. `handle` returns the last three, which `app.rs` runs once the fields have stored their text |
 | [builder/src/builder/panels/command_palette.rs](../builder/src/builder/panels/command_palette.rs) | §41 (N5) Ctrl-K command palette: centered modal fuzzy-search over actions, tabs, and commands |
-| [builder/src/builder/panels/files.rs](../builder/src/builder/panels/files.rs) | §PF2 / §PF4 / §PF5 raw-TOML editor surface: editable tabs per `.toml` file under project root |
+| [builder/src/builder/panels/files.rs](../builder/src/builder/panels/files.rs) | §PF2 / §PF4 / §PF5 raw-TOML editor surface: editable tabs per `.toml` file under project root; `save_one` refuses a text that cannot be read or whose file was changed elsewhere, `save_all` then still saves the rest |
 | [builder/src/builder/panels/project.rs](../builder/src/builder/panels/project.rs) | PROJECT tab (§N1/§N2): composes Phase-A project I/O surfaces |
 | [builder/src/builder/panels/project_tree.rs](../builder/src/builder/panels/project_tree.rs) | §P4 PROJECT tree panel |
 | [builder/src/builder/panels/new_project.rs](../builder/src/builder/panels/new_project.rs) | New-project wizard (§P1) |
 | [builder/src/builder/panels/generate_random.rs](../builder/src/builder/panels/generate_random.rs) | Random-sector wizard — `ModalKind::GenerateRandom` → `RandomJob` → `open_project` |
-| [builder/src/builder/panels/iterative_gen.rs](../builder/src/builder/panels/iterative_gen.rs) | Iterative-generation wizard (`show`): 7-step rail with per-step knob forms, a live `SectorView` preview of the current prefix run, and the reroll/back/next/commit/cancel action bar. While a commit runs in the background, the forms are locked. Grid size is edited only through `BuilderState::set_grid_dim` so width and height can never diverge (square-sector invariant) |
+| [builder/src/builder/panels/iterative_gen.rs](../builder/src/builder/panels/iterative_gen.rs) | Iterative-generation wizard (`show`): 7-step rail with per-step knob forms, a live `SectorView` preview of the current prefix run, and the reroll/back/next/commit/cancel action bar. `show_committing` is the popup that asks before unsaved work is replaced and then shows the progress. While a commit runs in the background, the forms are locked. Grid size is edited only through `BuilderState::set_grid_dim` so width and height can never diverge (square-sector invariant) |
 | [builder/src/builder/panels/open_project.rs](../builder/src/builder/panels/open_project.rs) | Open-project picker (§P2) |
-| [builder/src/builder/panels/save_project.rs](../builder/src/builder/panels/save_project.rs) | Save-project actions (§P3) |
+| [builder/src/builder/panels/save_project.rs](../builder/src/builder/panels/save_project.rs) | Save-project actions (§P3); `save_everything` for Ctrl+S and the palette |
 | [builder/src/builder/panels/preferences.rs](../builder/src/builder/panels/preferences.rs) | §P6 preferences panel: recent-projects MRU |
 | [builder/src/builder/panels/conflict_resolver.rs](../builder/src/builder/panels/conflict_resolver.rs) | §P5 dialog when the file watcher detects an external change |
 | [builder/src/builder/panels/generation.rs](../builder/src/builder/panels/generation.rs) | §6 generation panel (G1..G6); `show_preset_launcher` is the content of the §G6 window, which `app.rs` shows |
@@ -426,11 +426,12 @@ top-level tab router.
 | [builder/src/builder/panels/sites.rs](../builder/src/builder/panels/sites.rs) | SITES tab — Phase D §ST1..§ST4 |
 | [builder/src/builder/panels/intel.rs](../builder/src/builder/panels/intel.rs) | §I1..§I5 (BUILDER_REQS §29) intel / fog-of-war editor |
 | [builder/src/builder/panels/surface_regions.rs](../builder/src/builder/panels/surface_regions.rs) | §SU1/§SU2 (BUILDER_REQS §32) per-world surface-region editor |
-| [builder/src/builder/panels/search.rs](../builder/src/builder/panels/search.rs) | SEARCH tab — constraint-directed seed search; `show_applying` is the popup with progress and Cancel while the sector of a found seed is generated |
+| [builder/src/builder/panels/search.rs](../builder/src/builder/panels/search.rs) | SEARCH tab — constraint-directed seed search; `show_applying` is the popup that asks before unsaved work is replaced, then shows progress and Cancel while the sector of a found seed is generated |
 | [builder/src/builder/panels/diff.rs](../builder/src/builder/panels/diff.rs) | DIFF tab — Phase E §DF1..§DF5 two-sector + tick diff editor |
 | [builder/src/builder/panels/analytics.rs](../builder/src/builder/panels/analytics.rs) | ANALYTICS tab — Phase E §A1..§A4 read-only analytics |
-| [builder/src/builder/panels/segmentum.rs](../builder/src/builder/panels/segmentum.rs) | SEGMENTUM tab — Phase E §SG1..§SG5 compose editor |
-| [builder/src/builder/panels/export.rs](../builder/src/builder/panels/export.rs) | EXPORT tab — Phase E §EX1..§EX8 export-bundle editor |
+| [builder/src/builder/panels/segmentum.rs](../builder/src/builder/panels/segmentum.rs) | SEGMENTUM tab — Phase E §SG1..§SG5 compose editor; `may_close` asks before unsaved changes are lost |
+| [builder/src/builder/panels/export.rs](../builder/src/builder/panels/export.rs) | EXPORT tab — Phase E §EX1..§EX8 export-bundle editor; `show_result` shows how the last export went, and the last compose run in SEGMENTUM |
+| [builder/src/builder/panels/low_window_test.rs](../builder/src/builder/panels/low_window_test.rs) | Tests what a low window shows of SEARCH, ITERATIVE, SEGMENTUM and EXPORT, and the questions before unsaved work is replaced |
 | [builder/src/builder/panels/validation.rs](../builder/src/builder/panels/validation.rs) | Validation panel (§V1): pre-generation report |
 | [builder/src/builder/panels/invariants.rs](../builder/src/builder/panels/invariants.rs) | Invariants panel (§V2): post-generation report |
 | [builder/src/builder/panels/conflict.rs](../builder/src/builder/panels/conflict.rs) | §CF1..§CF6 conflict + stability editor: per-world / per-system `ConflictState` + `StabilityState`, advance-ticks button, tick log, conflict heatmap toggle |
