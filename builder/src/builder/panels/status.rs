@@ -102,7 +102,10 @@ fn render_derivations(ui: &mut egui::Ui, state: &BuilderState) {
     if stale > 0 {
         let names: Vec<&str> = led.stale.iter().map(|k| k.key()).collect();
         ui.label(mono(format!("stale {stale}")).color(palette::warning()))
-            .on_hover_text(format!("Out of date until viewed: {}", names.join(", ")));
+            .on_hover_text(format!(
+                "Out of date until viewed or re-derived: {}",
+                names.join(", ")
+            ));
     }
 }
 

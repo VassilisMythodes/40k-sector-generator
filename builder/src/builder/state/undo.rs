@@ -162,8 +162,8 @@ impl BuilderState {
         // Always owe a write after a mutation; the question is only *when*.
         self.auto_save_pending = true;
         // Audit finding #22: while a re-establishment burst is in progress
-        // (undo/redo recomputing in-sector derived state) never write — defer
-        // so only the final, fully-consistent sector reaches disk.
+        // (`refresh_for_save` recomputing in-sector derived state) never write —
+        // defer so only the final, fully-consistent sector reaches disk.
         if self.suspend_auto_save_writes {
             return;
         }
@@ -280,13 +280,6 @@ impl BuilderState {
         self.derivations.invalidate(classes);
         self.dirty = true;
         self.mark_validation_dirty();
-        // Audit finding #22: re-establish the derived state that lives *inside*
-        // the sector (and is therefore serialized into `sector.json`) so an
-        // auto-save flush can never persist a sector whose `economy` /
-        // `relations` / `chronicle` describe the pre-undo graph. Must run before
-        // `trigger_auto_save` so the (possibly immediate) write sees the
-        // recomputed, self-consistent pair.
-        self.refresh_for_save();
         self.trigger_auto_save();
         Ok(())
     }
@@ -316,26 +309,21 @@ impl BuilderState {
         self.derivations.invalidate(classes);
         self.dirty = true;
         self.mark_validation_dirty();
-        // Audit finding #22: same as `undo` — recompute the in-sector derived
-        // state before any auto-save flush so the serialized artifact is
-        // self-consistent with the redone graph.
-        self.refresh_for_save();
         self.trigger_auto_save();
         Ok(())
     }
 
-    /// Audit finding #22: after an `undo` / `redo`, and before a save or an
-    /// export, re-establish the derived state that is stored *inside* the
+    /// Audit finding #22: before a save or an export, re-establish the derived
+    /// state that is stored *inside* the
     /// `GeneratedSector` and thus serialized into `sector.json` — `economy`
     /// (`sector.economy`), `relations` (`sector.relations`), and `chronicle`
     /// (`sector.chronicle`). Each is recomputed via [`Self::ensure_fresh`],
     /// which is a no-op unless the command's `dep_classes` invalidation
-    /// actually staled that overlay *and* it was previously derived (a cold
-    /// overlay's in-sector value was already restored verbatim by
-    /// `revert`/`apply`). The other tracked overlays (`personae` / `hooks` / …)
-    /// live on `BuilderState` fields, not in the sector, so they do not affect
-    /// the persisted artifact and are refreshed lazily by the normal LD3/LD4
-    /// pump.
+    /// actually staled that overlay. Not after each `run` / `undo` / `redo` or a
+    /// revert: in the largest sector it takes about half a second. The other tracked
+    /// overlays (`personae` / `hooks` / …) live on `BuilderState` fields, not in
+    /// the sector, so they do not affect the persisted artifact and are
+    /// refreshed lazily by the normal LD3/LD4 pump.
     pub(crate) fn refresh_for_save(&mut self) {
         use crate::builder::derivation_cache::DerivationKind;
         // Suspend immediate auto-save writes so the internal `recompute_*`
@@ -397,7 +385,6 @@ impl BuilderState {
         self.derivations.invalidate_all();
         self.dirty = true;
         self.mark_validation_dirty();
-        self.refresh_for_save();
         self.trigger_auto_save();
         true
     }

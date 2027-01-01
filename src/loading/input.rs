@@ -70,11 +70,7 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
     let mut config: AppConfig = toml::from_str(&config_text)
         .map_err(|e| SectorError::config_parse(config_path.as_str(), e.to_string()))?;
 
-    // On a web page all projects lie side by side, and some come from strangers.
-    if cfg!(target_arch = "wasm32") {
-        check_inside("sectorforge.toml", &config.inputs.world_data_dir)?;
-        check_inside("sectorforge.toml", &config.outputs.directory)?;
-    }
+    check_paths(&config)?;
 
     let mut digests: BTreeMap<String, String> = BTreeMap::new();
     digests.insert("sectorforge.toml".to_string(), blake3_of(&config_text));
@@ -243,6 +239,23 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
         }),
         input_digests: digests,
     })
+}
+
+/// Refuses settings with a path that leaves the folder of the project.
+pub fn check_paths(config: &AppConfig) -> Result<(), SectorError> {
+    let inputs = toml::Table::try_from(&config.inputs)
+        .map_err(|e| SectorError::config_parse("sectorforge.toml", e.to_string()))?;
+    let files = inputs.iter().filter(|(key, _)| *key != "world_data_dir");
+    let files = files.filter_map(|(_, path)| path.as_str());
+    for rel in files.chain(config.outputs.bitmap.theme_file.as_deref()) {
+        check_inside("sectorforge.toml", rel)?;
+    }
+    // On a web page all projects lie side by side, and some come from strangers.
+    if cfg!(target_arch = "wasm32") {
+        check_inside("sectorforge.toml", &config.inputs.world_data_dir)?;
+        check_inside("sectorforge.toml", &config.outputs.directory)?;
+    }
+    Ok(())
 }
 
 /// Refuses a path in `file` that leaves the folder of its project.

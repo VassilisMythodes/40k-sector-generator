@@ -4,6 +4,7 @@
 use std::sync::mpsc::TryRecvError;
 
 use sectorforge::conflict::derive_system_conflict;
+use sectorforge::control::{derive_system_control, derive_world_control};
 use sectorforge::ids::{system_id, FactionId, SystemId, WorldId};
 use sectorforge::invariants::check_sector;
 use sectorforge::sector_model::{GeneratedSector, GeneratedSystem, GeneratedWorld};
@@ -33,7 +34,7 @@ fn take_number(system: &mut GeneratedSystem, index: usize, id: SystemId) {
 
 /// §C5: the three factions that hold most of a system.
 pub(crate) fn leading_factions(sys: &GeneratedSystem) -> Vec<FactionId> {
-    let ranked = sectorforge::control::derive_system_control(sys).top_factions;
+    let ranked = derive_system_control(sys).top_factions;
     ranked.into_iter().take(3).map(|f| f.faction_id).collect()
 }
 
@@ -128,10 +129,59 @@ impl BuilderState {
         self.index.worlds.get(id).copied()
     }
 
+    /// Brings up to date what `system` sums up from its worlds, which were those of `old`.
+    /// What the user has set by hand does not follow, nor who won a simulated conflict.
+    pub fn follow_worlds(&self, old: &GeneratedSystem, system: &mut GeneratedSystem) {
+        let (was, mut control) = (derive_system_control(old), derive_system_control(system));
+        if control != was {
+            let (state, dominant) = (old.control.state, &old.control.dominant);
+            if state.is_some() && state != was.state {
+                control.state = state;
+            }
+            if dominant.is_some() && *dominant != was.dominant {
+                control.dominant.clone_from(dominant);
+            }
+            system.control = control;
+        }
+        if old.conflict == derive_system_conflict(old)
+            && !self.system_conflict_override.contains(&old.id)
+        {
+            system.conflict = derive_system_conflict(system);
+        }
+        let leading = leading_factions(system);
+        if leading != leading_factions(old) && !self.primary_factions_locked.contains(&old.id) {
+            system.primary_factions = leading;
+        }
+    }
+
+    /// Takes the world `id` out of its system, which follows, as one undo step.
+    pub fn remove_world(&mut self, id: &WorldId) -> Result<(), BuilderError> {
+        let holds = |s: &&GeneratedSystem| s.worlds.iter().any(|w| w.id == *id);
+        let old = self.sector.systems.iter().find(holds);
+        let old = old.ok_or_else(|| MutationError::WorldNotFound(id.to_string()))?;
+        let mut system = old.clone();
+        system.worlds.retain(|w| w.id != *id);
+        self.follow_worlds(old, &mut system);
+        self.run(BuilderCommand::Several(vec![
+            BuilderCommand::RemoveWorld {
+                world: id.clone(),
+                before: None,
+                parent_system: None,
+                parent_position: None,
+            },
+            BuilderCommand::EditSystem {
+                system: system.id.clone(),
+                before: None,
+                after: Box::new(system),
+            },
+        ]))
+    }
+
     /// §E-S3: clone the world `world`, run `f` on the clone, and commit it via
     /// [`BuilderCommand::EditWorld`], or via [`BuilderCommand::EditSystem`] when
     /// what its system sums up from its worlds follows (`before: None` — the bus
-    /// captures the prior payload on apply, so undo/redo are exact). This collapses the
+    /// captures the prior payload on apply, so undo/redo are exact). The world's
+    /// tags and control follow its profile and its factions. This collapses the
     /// clone-mutate-dispatch idiom the WORLD / CONTROL panels repeat: a caller
     /// writes `state.edit_world(wid, |w| { … })?` instead of cloning by hand,
     /// boxing the draft, and spelling `before: None`.
@@ -151,21 +201,20 @@ impl BuilderState {
             .ok_or_else(|| MutationError::WorldNotFound(world.to_string()))?;
         let old = &self.sector.systems[si];
         let mut draft = old.clone();
-        f(&mut draft.worlds[wi]);
-        // What the user has set by hand does not follow.
-        if old.conflict == derive_system_conflict(old)
-            && !self.system_conflict_override.contains(&old.id)
-        {
-            draft.conflict = derive_system_conflict(&draft);
+        let (was, edited) = (&old.worlds[wi], &mut draft.worlds[wi]);
+        f(edited);
+        sectorforge::generation::renew_tags(edited, &was.world);
+        let control = derive_world_control(edited);
+        if control != derive_world_control(was) {
+            edited.control = control;
         }
-        let leading = leading_factions(&draft);
-        if leading != leading_factions(old) && !self.primary_factions_locked.contains(&old.id) {
-            draft.primary_factions = leading;
-        }
-        let follows =
-            draft.conflict != old.conflict || draft.primary_factions != old.primary_factions;
+        self.follow_worlds(old, &mut draft);
         // One kind of command for a whole drag, so that it stays one undo step.
-        if follows || self.drag_step.is_some() {
+        if self.drag_step.is_some()
+            || draft.control != old.control
+            || draft.conflict != old.conflict
+            || draft.primary_factions != old.primary_factions
+        {
             return self.run(BuilderCommand::EditSystem {
                 system: draft.id.clone(),
                 before: None,
@@ -284,7 +333,8 @@ impl BuilderState {
         };
         let systems = self.sector.systems.iter();
         let pinned: Vec<_> = systems.filter(|s| self.is_pinned(s)).collect();
-        if !pinned.is_empty() {
+        let keeps_some = !pinned.is_empty();
+        if keeps_some {
             let mut keep = BuilderCommand::ReplaceSystems {
                 systems: pinned.iter().copied().cloned().collect(),
                 new_factions: Vec::new(),
@@ -312,6 +362,10 @@ impl BuilderState {
         self.index = BuilderIndex::rebuild(&self.sector);
         // Full sector swap — every previously-derived overlay is now stale.
         self.derivations.invalidate_all();
+        self.adopt_stored_derivations();
+        if keeps_some {
+            self.derivations.invalidate_all();
+        }
         self.dirty = true;
         self.invariant_report = Some(check_sector(&self.sector));
         self.mark_validation_dirty();
@@ -414,6 +468,7 @@ impl BuilderState {
         self.sector = sector.into();
         self.index = BuilderIndex::rebuild(&self.sector);
         self.derivations.invalidate_all();
+        self.adopt_stored_derivations();
         self.invariant_report = Some(check_sector(&self.sector));
         self.mark_validation_dirty();
         // The undo/redo log described the sector that was just

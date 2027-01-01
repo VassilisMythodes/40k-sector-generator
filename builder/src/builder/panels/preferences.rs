@@ -17,7 +17,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.label(
         Preferences::default_path()
             .map(|p| p.to_string())
-            .unwrap_or_else(|| "(no $HOME — preferences disabled)".into()),
+            .unwrap_or_else(|| "(no home folder — recent projects are not kept)".into()),
     );
     ui.separator();
     ui.label(RichText::new("Recent projects").strong());

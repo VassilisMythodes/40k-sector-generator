@@ -201,11 +201,11 @@ pub struct BuilderState {
     pub(crate) last_auto_save: Option<web_time::Instant>,
     /// Audit finding #22/#30: while set, [`BuilderState::trigger_auto_save`]
     /// only marks a write pending and never writes immediately, even when the
-    /// debounce interval has elapsed. `undo`/`redo` set it across their
-    /// derived-state re-establishment so the several internal `recompute_*`
-    /// writes collapse into a single trailing write of the fully self-consistent
-    /// sector, never persisting a half-recomputed intermediate. Transient view
-    /// state.
+    /// debounce interval has elapsed. [`BuilderState::refresh_for_save`] sets it
+    /// across its derived-state re-establishment so the several internal
+    /// `recompute_*` writes collapse into a single trailing write of the fully
+    /// self-consistent sector, never persisting a half-recomputed intermediate.
+    /// Transient view state.
     pub(crate) suspend_auto_save_writes: bool,
     /// Status-bar / modal feedback channel grouped on [`FeedbackState`]: the
     /// last error of each kind, the active modal, the last menu action trail,

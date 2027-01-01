@@ -29,7 +29,7 @@ use sectorforge::factions::{FactionDef, FactionsFile};
 use sectorforge::fs;
 use sectorforge::history::HistoryFile;
 use sectorforge::ids::FactionId;
-use sectorforge::input::{load_project, ProjectInput};
+use sectorforge::input::{check_paths, load_project, ProjectInput};
 use sectorforge::names::NameTables;
 use sectorforge::regions::RegionsFile;
 use sectorforge::relations::RelationsFile;
@@ -381,6 +381,8 @@ pub fn open_project(project_dir: &Utf8Path) -> Result<BuilderState, BuilderError
     state.index = index;
     state.config = input.config;
     state.data_catalogs = catalogs;
+    state.adopt_stored_derivations();
+    state.find_deleted_events();
     let root = input.root_dir.clone();
     state.project_path = Some(root.clone());
     state.dirty = false;
@@ -459,14 +461,7 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     let rel_dir = state.config.inputs.world_data_dir.trim_end_matches('/');
     let rel = format!("{rel_dir}/worlds.toml");
     if let Some(worlds) = &state.data_catalogs.worlds {
-        let text = worlds
-            .to_toml_string()
-            .map_err(|e| BuilderError::ParseFailed {
-                file: "worlds.toml".to_string(),
-                message: e.to_string(),
-            })?;
-        let again = |old: &str| WorldsConfig::from_str(old).ok()?.to_toml_string().ok();
-        write_unless_same(root, &rel, text, again, &mut digests)?;
+        save_worlds(root, &rel, worlds, &mut digests)?;
     } else {
         // A sector that began on the empty map has none, and without it nobody could open the
         // project again.
@@ -608,14 +603,7 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     state.project_path = Some(root.to_path_buf());
     state.dirty = false;
     state.dirty_files.clear();
-    // The files that are open as text: one with changes of its own is not saved by this.
-    for (rel, open) in &mut state.toml_editor.open {
-        if open.is_dirty() {
-            state.dirty_files.insert(rel.clone());
-        } else if let Ok(text) = fs::read_to_string(root.join(rel)) {
-            *open = OpenTomlBuffer::new(text);
-        }
-    }
+    refresh_open_texts(state);
 
     // Refresh the mtime snapshot + restart the watcher so its baseline does
     // not immediately fire on our own writes.
@@ -628,6 +616,21 @@ pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), 
     push_recent_silent(root);
 
     Ok(())
+}
+
+/// Brings the files that are open as text up to the disk. One with changes of its own stays
+/// as it is, and stays unsaved.
+pub(crate) fn refresh_open_texts(state: &mut BuilderState) {
+    let Some(root) = &state.project_path else {
+        return;
+    };
+    for (rel, open) in &mut state.toml_editor.open {
+        if open.is_dirty() {
+            state.dirty_files.insert(rel.clone());
+        } else if let Ok(text) = fs::read_to_string(root.join(rel)) {
+            *open = OpenTomlBuffer::new(text);
+        }
+    }
 }
 
 /// §PF5: re-snapshot the mtimes of every tracked file and restart the watcher.
@@ -785,6 +788,23 @@ fn save_as_read<T: serde::Serialize>(
     write_unless_same(root, rel, text, again, digests)
 }
 
+/// Writes the list of world types to the file `rel`.
+pub(crate) fn save_worlds(
+    root: &Utf8Path,
+    rel: &str,
+    worlds: &WorldsConfig,
+    digests: &mut BTreeMap<String, String>,
+) -> Result<(), BuilderError> {
+    let text = worlds
+        .to_toml_string()
+        .map_err(|e| BuilderError::ParseFailed {
+            file: "worlds.toml".to_string(),
+            message: e.to_string(),
+        })?;
+    let again = |old: &str| WorldsConfig::from_str(old).ok()?.to_toml_string().ok();
+    write_unless_same(root, rel, text, again, digests)
+}
+
 /// Leaves a file as it is when it already says the same as `text`: it may have
 /// comments. `again` reads a file and writes it in the form of `text`.
 fn write_unless_same(
@@ -863,7 +883,7 @@ where
 }
 
 /// §P6: best-effort MRU push. Failures are swallowed because preferences are
-/// non-critical — a missing `$HOME` or unreadable file must not block a
+/// non-critical — a missing home folder or unreadable file must not block a
 /// successful open/save.
 fn push_recent_silent(root: &Utf8Path) {
     let mut prefs = super::preferences::Preferences::load();
@@ -887,6 +907,7 @@ pub fn drain_watcher_events(state: &mut BuilderState) {
         };
         // Update the recorded mtime so the next tick doesn't refire.
         state.file_mtimes.insert(ev.rel_path.clone(), ev.mtime);
+        refresh_open_texts(state);
         let root = state.project_path.as_ref();
         let text = root.and_then(|root| fs::read_to_string(root.join(&ev.rel_path)).ok());
         if let Some(text) = &text {
@@ -919,6 +940,7 @@ pub fn drain_watcher_events(state: &mut BuilderState) {
 /// cannot be read.
 pub(crate) fn reload_changes(state: &BuilderState, rel: &str, text: &str) -> Option<bool> {
     let mut after = BuilderState::new_blank("", "", "", 1, 1);
+    after.project_path = state.project_path.clone();
     after.config = state.config.clone();
     after.data_catalogs = state.data_catalogs.clone();
     let json = |s: &BuilderState| serde_json::to_vec(&(&s.config, &s.data_catalogs)).ok();
@@ -972,7 +994,14 @@ pub fn reload_catalog(
 
 fn read_catalog(state: &mut BuilderState, rel: &str, text: &str) -> Result<(), CatalogReloadError> {
     if rel == "sectorforge.toml" {
-        state.config = read_config(text).map_err(|e| reload_err("AppConfig", rel, e))?;
+        let config = read_config(text).map_err(|e| reload_err("AppConfig", rel, e))?;
+        check_paths(&config).map_err(|e| reload_err("AppConfig", rel, e))?;
+        let before = (state.config.clone(), state.data_catalogs.clone());
+        state.config = config;
+        if let Err(e) = read_new_inputs(state, &before.0.inputs) {
+            (state.config, state.data_catalogs) = before;
+            return Err(reload_err("AppConfig", rel, e));
+        }
         // Audit finding #21: a config reload can change any generation knob the
         // derivation fingerprints fold in (e.g. relations `min_world_presence`),
         // so stale every already-derived overlay so it re-derives against the
@@ -1094,6 +1123,56 @@ fn read_catalog(state: &mut BuilderState, rel: &str, text: &str) -> Result<(), C
         // Audit finding #21: name tables feed generation broadly with no single
         // DepClass/kind — stale every already-derived overlay conservatively.
         state.invalidate_all_derivations();
+    }
+    Ok(())
+}
+
+/// The files that `[inputs]` names, by their keys.
+fn input_files(inputs: &InputConfig) -> BTreeMap<String, String> {
+    let paths = toml::Table::try_from(inputs).unwrap_or_default();
+    let file = |(key, path): (String, toml::Value)| {
+        let path = path.as_str()?;
+        let file = match key.as_str() {
+            "world_data_dir" => format!("{}/worlds.toml", path.trim_end_matches('/')),
+            _ => path.to_string(),
+        };
+        Some((key, file))
+    };
+    paths.into_iter().filter_map(file).collect()
+}
+
+/// A file with a list that has unsaved changes, and that the settings in `text` do not name
+/// any more.
+pub(crate) fn unsaved_list_left_out(state: &BuilderState, text: &str) -> Option<String> {
+    let root = state.project_path.as_ref()?;
+    let new = input_files(&read_config(text).ok()?.inputs);
+    let saved = |file: &String| {
+        let text = fs::read_to_string(root.join(file)).ok()?;
+        Some(!reload_changes(state, file, &text)?)
+    };
+    let mut old = input_files(&state.config.inputs).into_values();
+    old.find(|file| new.values().all(|n| n != file) && saved(file) != Some(true))
+}
+
+/// Reads the files that `[inputs]` names now, but not in `old`. The next save would write the
+/// lists of the old files over them.
+fn read_new_inputs(state: &mut BuilderState, old: &InputConfig) -> Result<(), String> {
+    let Some(root) = state.project_path.clone() else {
+        return Ok(());
+    };
+    let old = input_files(old);
+    for (key, rel) in input_files(&state.config.inputs) {
+        if old.get(&key) == Some(&rel) {
+            continue;
+        }
+        let file = root.join(&rel);
+        if fs::exists(&file) {
+            let text = fs::read_to_string(&file).map_err(|e| format!("{rel}: {e}"))?;
+            reload_catalog(state, &rel, &text)
+                .map_err(|CatalogReloadError::Parse { message, .. }| format!("{rel}: {message}"))?;
+        } else {
+            state.dirty = true; // without that file the project does not open again
+        }
     }
     Ok(())
 }
@@ -1422,6 +1501,75 @@ mod tests {
         let wanted = format!("feed_conflict = {}", relations.feed_conflict);
         save_project(&mut state).unwrap();
         assert!(read("relations.toml").contains(&wanted));
+    }
+
+    /// A saved project with its personae in `p.toml`, and the text of its settings.
+    fn with_personae(root: &Utf8Path) -> (BuilderState, String) {
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.config.inputs.personae = Some("p.toml".into());
+        state.data_catalogs.personae = Some(Default::default());
+        save_project_as(&mut state, root).unwrap();
+        let settings = fs::read_to_string(root.join("sectorforge.toml")).unwrap();
+        (open_project(root).unwrap(), settings)
+    }
+
+    #[test]
+    fn another_file_in_the_settings_is_read_before_a_save_writes_it() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let (mut state, settings) = with_personae(root);
+        let mine = [
+            ("other.toml", "max_per_world = 9\n"),
+            ("more/worlds.toml", "[features]\npool = [\"Mine\"]\n"),
+        ];
+        fs::create_dir_all(root.join("more")).unwrap();
+        for (file, text) in mine {
+            fs::write(root.join(file), text).unwrap();
+        }
+        let other = settings
+            .replace("\"p.toml\"", "\"other.toml\"")
+            .replace("\"data/worlds\"", "\"more\"");
+        reload_catalog(&mut state, "sectorforge.toml", &other).unwrap();
+        save_project(&mut state).unwrap();
+        for (file, text) in mine {
+            assert_eq!(fs::read_to_string(root.join(file)).unwrap(), text);
+        }
+
+        // One that is not there yet gets the list of the panel.
+        let new = other.replace("\"other.toml\"", "\"new.toml\"");
+        reload_catalog(&mut state, "sectorforge.toml", &new).unwrap();
+        assert!(state.has_unsaved_changes());
+        save_project(&mut state).unwrap();
+        let personae = open_project(root).unwrap().data_catalogs.personae;
+        assert_eq!(personae.unwrap().max_per_world, 9);
+    }
+
+    #[test]
+    fn settings_that_would_not_open_are_not_taken_over() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let (mut state, settings) = with_personae(root);
+        fs::write(root.join("bad.toml"), "max_per_world = \"many\"\n").unwrap();
+        for path in ["../mine/p.toml", "/mine/p.toml", "bad.toml"] {
+            let settings = settings.replace("\"p.toml\"", &format!("\"{path}\""));
+            let why = reload_catalog(&mut state, "sectorforge.toml", &settings).unwrap_err();
+            assert!(why.to_string().contains(path), "{why}");
+            assert_eq!(state.config.inputs.personae.as_deref(), Some("p.toml"));
+        }
+    }
+
+    #[test]
+    fn settings_do_not_drop_a_list_with_unsaved_changes() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let (mut state, settings) = with_personae(root);
+        let other = settings.replace("\"p.toml\"", "\"other.toml\"");
+        assert_eq!(unsaved_list_left_out(&state, &other), None);
+        let personae = state.data_catalogs.personae.as_mut().unwrap();
+        personae.max_per_world = 9;
+        assert_eq!(unsaved_list_left_out(&state, &settings), None);
+        let file = unsaved_list_left_out(&state, &other);
+        assert_eq!(file.as_deref(), Some("p.toml"));
     }
 
     #[test]

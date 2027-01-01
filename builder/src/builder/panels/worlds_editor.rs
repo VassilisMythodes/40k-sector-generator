@@ -405,28 +405,19 @@ fn validate(cfg: &WorldsConfig) -> Result<(), String> {
 }
 
 /// §PF5 / §PF6: write just the worlds catalog to disk atomically and clear its
-/// dirty flag. Keeps any open §PF2 raw-editor tab for the same file in sync.
+/// dirty flag. Keeps any open §PF2 raw-editor tab for the same file in sync,
+/// unless it has unsaved lines.
 fn save(state: &mut BuilderState, rel: &str) -> Result<(), String> {
     let root = state
         .project_path
         .clone()
         .ok_or_else(|| "no project open".to_string())?;
-    let text = state
-        .data_catalogs
-        .worlds
-        .as_ref()
-        .ok_or_else(|| "no worlds catalog".to_string())?
-        .to_toml_string()
+    let worlds = state.data_catalogs.worlds.as_ref();
+    let worlds = worlds.ok_or_else(|| "no worlds catalog".to_string())?;
+    project_io::save_worlds(&root, rel, worlds, &mut Default::default())
         .map_err(|e| e.to_string())?;
-    let abs = root.join(rel);
-    project_io::atomic_write(&abs, text.as_bytes()).map_err(|e| e.to_string())?;
     state.dirty_files.remove(rel);
-    // Mirror the bytes into a raw-editor tab if one is open for this file.
-    if let Some(buf) = state.toml_editor.open.get_mut(rel) {
-        buf.buffer = text.clone();
-        buf.mark_saved();
-        buf.revalidate();
-    }
+    project_io::refresh_open_texts(state);
     project_io::refresh_watcher_baseline(state);
     Ok(())
 }
@@ -438,6 +429,29 @@ mod tests {
     #[test]
     fn validate_round_trips_default_config() {
         assert!(validate(&WorldsConfig::default()).is_ok());
+    }
+
+    #[test]
+    fn a_save_keeps_the_comments_and_the_unsaved_lines_of_an_open_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+        let mut state = BuilderState::new_blank("t", "T", "s", 4, 4);
+        state.data_catalogs.worlds = Some(WorldsConfig::default());
+        project_io::save_project_as(&mut state, root).unwrap();
+        let rel = worlds_rel(&state);
+        let text = format!(
+            "# by hand\n{}",
+            std::fs::read_to_string(root.join(&rel)).unwrap()
+        );
+        std::fs::write(root.join(&rel), &text).unwrap();
+        let mut open = crate::builder::state::OpenTomlBuffer::new(text.clone());
+        open.buffer.push_str("# mine");
+        state.toml_editor.open.insert(rel.clone(), open);
+
+        save(&mut state, &rel).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(&rel)).unwrap(), text);
+        assert!(state.toml_editor.open[&rel].buffer.ends_with("# mine"));
+        assert!(state.has_unsaved_changes());
     }
 
     #[test]

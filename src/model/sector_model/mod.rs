@@ -509,25 +509,26 @@ impl GeneratedWorld {
     /// index within that system. Default `orbit` is `1`.
     #[must_use]
     pub fn new(id: WorldId, index: usize, name: &str) -> Self {
+        let world = WorldDto {
+            star_colour: StarColour::Yellow,
+            world_type: WorldType::DeadWorld,
+            atmosphere: Atmosphere::Airless,
+            temperature: Temperature::Temperate,
+            biosphere: Biosphere::Nonexistent,
+            population: Population::Uninhabited,
+            tech_level: TechLevel::Standard,
+            government: Government::None,
+            notable_features: Vec::new(),
+        };
         Self {
             id,
             index,
             name: name.into(),
             orbit: 1,
             source_row_index: 0,
-            world: WorldDto {
-                star_colour: StarColour::Yellow,
-                world_type: WorldType::DeadWorld,
-                atmosphere: Atmosphere::Airless,
-                temperature: Temperature::Temperate,
-                biosphere: Biosphere::Nonexistent,
-                population: Population::Uninhabited,
-                tech_level: TechLevel::Standard,
-                government: Government::None,
-                notable_features: Vec::new(),
-            },
+            tags: crate::generation::tags_for_world(&world),
+            world,
             factions: Vec::new(),
-            tags: Vec::new(),
             notes: Vec::new(),
             claims: Vec::new(),
             control: WorldControlSummary::default(),

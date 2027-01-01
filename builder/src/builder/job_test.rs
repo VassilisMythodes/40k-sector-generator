@@ -155,6 +155,29 @@ fn a_random_sector_job_arrives_unchanged() {
     assert!(serde_json::to_vec(&received).unwrap() == sent);
 }
 
+#[test]
+fn a_cancelled_random_sector_leaves_no_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = Utf8Path::from_path(tmp.path()).unwrap();
+    for (name, cancel) in [("kept", false), ("cancelled", true)] {
+        let dest = dir.join(name);
+        let job = RandomJob {
+            size: SectorSize::Custom { dim: 4 },
+            // An absolute path, because the tests do not run in the folder of the workspace.
+            baseline: concat!(env!("CARGO_MANIFEST_DIR"), "/../presets/_full").into(),
+            seed: "cancel".into(),
+            dest: dest.clone(),
+        };
+        let handle = start_job(RandomJob::NAME, 1, "test", &egui::Context::default(), job);
+        if cancel {
+            handle.cancel();
+        }
+        assert!(handle.receiver.recv().is_ok());
+        assert_eq!(dest.join("out/sector.json").exists(), !cancel);
+        assert_eq!(dest.exists(), !cancel);
+    }
+}
+
 /// `run_job` in `builder/src/page.rs` tells the jobs apart by name.
 #[test]
 fn every_job_has_its_own_name() {

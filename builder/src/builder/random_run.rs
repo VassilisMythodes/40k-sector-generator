@@ -11,8 +11,8 @@
 //! session boundary, like the new-project / new-from-preset wizards).
 //!
 //! Cancellation detaches the in-flight job (the worker runs to completion in the
-//! background and its result is dropped on revision mismatch); generation has no
-//! early-out hook.
+//! background, its result is dropped on revision mismatch and it removes its
+//! folder again); generation has no early-out hook.
 
 use std::sync::mpsc::TryRecvError;
 
@@ -83,7 +83,11 @@ impl Job for RandomJob {
             fraction: 0.98,
             detail: Some("Writing sector.json".to_string()),
         });
-        if let Err(e) = sectorforge::export_sector(&report.sector, &out_cfg, &out_dir) {
+        let written = sectorforge::export_sector(&report.sector, &out_cfg, &out_dir);
+        if job_ctx.is_cancelled() {
+            let _ = sectorforge::fs::remove_dir_all(&self.dest); // it was made here
+        }
+        if let Err(e) = written {
             return RandomJobResult::Failed(format!("Writing sector.json failed: {e}"));
         }
         job_ctx.set_progress(1.0);

@@ -497,13 +497,22 @@ fn replace_event(
     new: &Option<Box<HistoryEvent>>,
 ) -> Option<Box<HistoryEvent>> {
     let events = &mut sector.chronicle.events;
+    // An event that is back already, from a new derivation, is not put in twice.
     let found = old
         .as_ref()
+        .or(new.as_ref())
         .and_then(|old| events.iter().position(|e| e.id == old.id));
     let start = found.unwrap_or(index.min(events.len()));
     let end = start + usize::from(found.is_some());
     let mut gone = events.splice(start..end, new.as_deref().cloned());
-    gone.next().map(Box::new)
+    let gone = gone.next().map(Box::new);
+    // So that it does not come back when the chronicle is derived again.
+    if let Some(new) = new {
+        sector.chronicle.deleted.remove(&new.id);
+    } else if let Some(old) = old {
+        sector.chronicle.deleted.insert(old.id.clone());
+    }
+    gone
 }
 
 /// Puts `new` in the place of the system `id`, and returns that one.
@@ -2464,6 +2473,7 @@ pub(crate) mod tests {
         let sys = s.add_system(HexCoord { q: 0, r: 0 }, "A").unwrap();
         let wid = s.add_world_to_system(&sys, "W").unwrap();
         let mut edited = s.get_world(&wid).unwrap().clone();
+        let tags = edited.tags.clone();
         edited.tags.push(Arc::from("hive"));
         edited.notes.push(Arc::from("manual edit"));
         let mut cmd = BuilderCommand::EditWorld {
@@ -2477,7 +2487,7 @@ pub(crate) mod tests {
         assert!(w.notes.iter().any(|n| &**n == "manual edit"));
         cmd.revert(&mut s).unwrap();
         let w = s.get_world(&wid).unwrap();
-        assert!(w.tags.is_empty());
+        assert_eq!(w.tags, tags);
         assert!(w.notes.is_empty());
     }
 
@@ -2596,6 +2606,7 @@ pub(crate) mod tests {
         let w1 = s.add_world_to_system(&sys, "W1").unwrap();
         let w2 = s.add_world_to_system(&sys, "W2").unwrap();
         let mut e1 = s.get_world(&w1).unwrap().clone();
+        let tags = e1.tags.clone();
         e1.tags.push(Arc::from("x"));
         let mut e2 = s.get_world(&w2).unwrap().clone();
         e2.tags.push(Arc::from("y"));
@@ -2607,8 +2618,8 @@ pub(crate) mod tests {
         assert!(s.get_world(&w1).unwrap().tags.iter().any(|t| &**t == "x"));
         assert!(s.get_world(&w2).unwrap().tags.iter().any(|t| &**t == "y"));
         cmd.revert(&mut s).unwrap();
-        assert!(s.get_world(&w1).unwrap().tags.is_empty());
-        assert!(s.get_world(&w2).unwrap().tags.is_empty());
+        assert_eq!(s.get_world(&w1).unwrap().tags, tags);
+        assert_eq!(s.get_world(&w2).unwrap().tags, tags);
     }
 
     #[test]

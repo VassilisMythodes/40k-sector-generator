@@ -27,7 +27,8 @@ pub(crate) use factions::assign_factions_for_systems;
 pub use reroll::{RerollNonces, Stage};
 pub(crate) use routes::{distance_base_level, stability_from_level, stability_level};
 pub(crate) use systems::build_system;
-pub use world_placement::regenerate_world_payload;
+pub(crate) use world_placement::tags_for_world;
+pub use world_placement::{regenerate_world_payload, renew_tags};
 
 /// Progress events emitted by sector generation when a caller opts in through
 /// [`generate_with_progress`].

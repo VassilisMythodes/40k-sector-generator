@@ -13,7 +13,7 @@
 //! Output is intentionally narrative-source: lines a GM or writer can paste
 //! into session notes. Calendar notation is `M{epoch}.{ddd}` by default.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::sector_model::GeneratedSector;
 
@@ -67,6 +67,7 @@ pub fn derive_with_progress_reroll(
             seed: sector.seed.to_string(),
             eras: cfg.eras.clone(),
             events: Vec::new(),
+            deleted: BTreeSet::new(),
         };
     }
     let world_count: usize = sector.systems.iter().map(|s| s.worlds.len()).sum();
@@ -156,6 +157,7 @@ pub fn derive_with_progress_reroll(
         seed: sector.seed.to_string(),
         eras: cfg.eras.clone(),
         events,
+        deleted: BTreeSet::new(),
     }
 }
 

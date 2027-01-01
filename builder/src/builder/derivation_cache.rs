@@ -77,14 +77,16 @@ impl DepClass {
     /// this class changes. The transpose of [`DerivationKind::deps`]; the
     /// `dependency_table_is_consistent_transpose` test pins the two in sync.
     ///
-    /// Mirrors §39 verbatim:
+    /// §39, with what each derivation really reads:
     /// ```text
     /// systems/worlds → all
     /// factions       → analytics, relations, personae, hooks, sites,
-    ///                   missions, briefing, intel, power_projection,
-    ///                   influence_field
-    /// regions        → regions, economy            (+ route stability, invariants)
-    /// routes         → analytics, economy, hooks
+    ///                   missions, briefing, interestingness, intel,
+    ///                   power_projection, influence_field
+    /// regions        → regions, economy, history, hooks, briefing
+    ///                                              (+ route stability, invariants)
+    /// routes         → analytics, relations, economy, history, hooks,
+    ///                   missions, briefing, interestingness
     /// relations.toml → relations, briefing          (+ conflict)
     /// economy.toml   → economy, hooks
     /// ```
@@ -103,12 +105,22 @@ impl DepClass {
                 K::Sites,
                 K::Missions,
                 K::Briefing,
+                K::Interestingness,
                 K::Intel,
                 K::PowerProjection,
                 K::InfluenceField,
             ],
-            DepClass::Regions => &[K::Regions, K::Economy],
-            DepClass::Routes => &[K::Analytics, K::Economy, K::Hooks],
+            DepClass::Regions => &[K::Regions, K::Economy, K::History, K::Hooks, K::Briefing],
+            DepClass::Routes => &[
+                K::Analytics,
+                K::Relations,
+                K::Economy,
+                K::History,
+                K::Hooks,
+                K::Missions,
+                K::Briefing,
+                K::Interestingness,
+            ],
             DepClass::RelationsCfg => &[K::Relations, K::Briefing],
             DepClass::EconomyCfg => &[K::Economy, K::Hooks],
         }
@@ -189,17 +201,31 @@ impl DerivationKind {
         use DepClass as D;
         match self {
             DerivationKind::Analytics => &[D::SystemsWorlds, D::Factions, D::Routes],
-            DerivationKind::Relations => &[D::SystemsWorlds, D::Factions, D::RelationsCfg],
+            DerivationKind::Relations => {
+                &[D::SystemsWorlds, D::Factions, D::Routes, D::RelationsCfg]
+            }
             DerivationKind::Regions => &[D::SystemsWorlds, D::Regions],
             DerivationKind::Economy => &[D::SystemsWorlds, D::Regions, D::Routes, D::EconomyCfg],
-            DerivationKind::History => &[D::SystemsWorlds],
+            DerivationKind::History => &[D::SystemsWorlds, D::Regions, D::Routes],
             DerivationKind::Personae => &[D::SystemsWorlds, D::Factions],
-            DerivationKind::Hooks => &[D::SystemsWorlds, D::Factions, D::Routes, D::EconomyCfg],
+            DerivationKind::Hooks => &[
+                D::SystemsWorlds,
+                D::Factions,
+                D::Regions,
+                D::Routes,
+                D::EconomyCfg,
+            ],
             DerivationKind::Prose => &[D::SystemsWorlds],
             DerivationKind::Sites => &[D::SystemsWorlds, D::Factions],
-            DerivationKind::Missions => &[D::SystemsWorlds, D::Factions],
-            DerivationKind::Briefing => &[D::SystemsWorlds, D::Factions, D::RelationsCfg],
-            DerivationKind::Interestingness => &[D::SystemsWorlds],
+            DerivationKind::Missions => &[D::SystemsWorlds, D::Factions, D::Routes],
+            DerivationKind::Briefing => &[
+                D::SystemsWorlds,
+                D::Factions,
+                D::Regions,
+                D::Routes,
+                D::RelationsCfg,
+            ],
+            DerivationKind::Interestingness => &[D::SystemsWorlds, D::Factions, D::Routes],
             DerivationKind::Subsectors => &[D::SystemsWorlds],
             DerivationKind::PowerProjection => &[D::SystemsWorlds, D::Factions],
             DerivationKind::InfluenceField => &[D::SystemsWorlds, D::Factions],
@@ -228,7 +254,8 @@ pub enum DerivationStatus {
 #[derive(Debug, Clone, Default)]
 pub struct DerivationLedger {
     /// LD1 — input digest (`BuilderState::derivation_fingerprint`) that
-    /// produced the value currently cached for each kind. Absent ⇒ cold.
+    /// produced the value currently cached for each kind. Absent ⇒ cold, empty ⇒
+    /// the value came with the sector.
     pub fingerprints: BTreeMap<DerivationKind, String>,
     /// LD2 — kinds whose dependency inputs changed since their last derive and
     /// have not yet been recomputed.
@@ -396,21 +423,13 @@ mod tests {
         assert_eq!(led.stale_count(), 16);
     }
 
-    /// §39: a route edit invalidates exactly {analytics, economy, hooks}.
+    /// §39: a route edit leaves alone what does not read routes.
     #[test]
     fn routes_invalidate_only_their_dependents() {
         let mut led = all_fresh();
         led.invalidate(&[DepClass::Routes]);
-        let want = [
-            DerivationKind::Analytics,
-            DerivationKind::Economy,
-            DerivationKind::Hooks,
-        ];
-        assert_eq!(led.stale_count(), want.len());
-        for kind in want {
-            assert!(led.is_stale(kind));
-        }
-        assert!(!led.is_stale(DerivationKind::Relations));
+        assert_eq!(led.stale_count(), DepClass::Routes.dependents().len());
+        assert!(led.is_stale(DerivationKind::Economy));
         assert!(!led.is_stale(DerivationKind::Personae));
     }
 

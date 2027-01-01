@@ -177,13 +177,7 @@ pub(super) fn apply_system_menu_action(state: &mut BuilderState, action: SystemM
             duplicate_world(state, &system, &world);
         }
         SystemMenuAction::RemoveWorld { world } => {
-            let cmd = BuilderCommand::RemoveWorld {
-                world,
-                before: None,
-                parent_system: None,
-                parent_position: None,
-            };
-            if let Err(e) = state.run(cmd) {
+            if let Err(e) = state.remove_world(&world) {
                 state.feedback.modal =
                     Some(ModalKind::Message(format!("Remove world failed: {e}")));
             }
@@ -273,11 +267,14 @@ fn duplicate_world(state: &mut BuilderState, system: &SystemId, source: &WorldId
         return;
     };
     copy.name = format!("{}-copy", copy.name).into();
-    let add = |sys: &mut GeneratedSystem| {
-        (copy.index, copy.id) = next_world(sys);
-        sys.worlds.push(copy);
+    let Some(old) = state.sector.get_system(system) else {
+        return;
     };
-    if let Err(e) = state.edit_system(system.clone(), add) {
+    let mut sys = old.clone();
+    (copy.index, copy.id) = next_world(&sys);
+    sys.worlds.push(copy);
+    state.follow_worlds(old, &mut sys);
+    if let Err(e) = state.edit_system(system.clone(), |s| *s = sys) {
         state.feedback.modal = Some(ModalKind::Message(format!("Duplicate world failed: {e}")));
     }
 }
