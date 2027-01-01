@@ -215,7 +215,12 @@ pub(crate) fn draw_main_view(app: &mut App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::state::{Selection, Tab};
     use crate::editor::{draw, find};
+    use crate::route_planner::{plan_route, Metric, PickTarget};
+    use crate::system_view::SystemSelection;
+    use crate::theme::Theme;
+    use egui::{Color32, Pos2, Rect, Shape};
 
     #[test]
     fn the_top_bar_has_two_lines_on_a_laptop() {
@@ -224,5 +229,114 @@ mod tests {
         let y = |label| find(&texts, label).pos.y;
         assert_eq!(y("SECTOR"), y("DATA-RAW"));
         assert_eq!(y("NEW"), y("EXPORT BUNDLE"));
+    }
+
+    /// The colour at `at` after `shape` was painted over `below`.
+    fn cover(below: Color32, shape: &Shape, at: Pos2) -> Color32 {
+        let fill = match shape {
+            Shape::Vec(all) => return all.iter().fold(below, |c, s| cover(c, s, at)),
+            Shape::Rect(r) if r.rect.contains(at) => r.fill,
+            Shape::Circle(c) if c.center.distance(at) <= c.radius => c.fill,
+            Shape::Path(p) if p.visual_bounding_rect().contains(at) => p.fill,
+            _ => return below,
+        };
+        below.lerp_to_gamma(fill.to_opaque(), f32::from(fill.a()) / 255.0)
+    }
+
+    /// Single letters and digits are signs of the map, which has its own colours.
+    #[test]
+    fn every_text_can_be_read_in_every_theme() {
+        let _alone = crate::editor::THEME
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let project = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/m42_project");
+        let input = sectorforge::load_project(project).unwrap();
+        let sector = sectorforge::generate_sector(input).unwrap();
+        let (system_id, route) = (sector.systems[0].id.clone(), sector.routes[0].id.clone());
+        let source = std::path::Path::new(project).join("out/sector.json");
+        let mut app = App::new_with_source(sector.clone(), source);
+        app.sector_selected = Some(system_id.clone());
+        app.sector_selected_route = Some(route);
+        app.sector_selected_subsector = app.subsectors.first().map(|s| s.id.clone());
+        app.sector_selected_region = sector.regions.first().map(|r| r.id.to_string());
+        app.editor.selection = Selection::System(system_id.clone());
+        app.planner.picker = PickTarget::From;
+        app.planner.plan = sector.routes.iter().find_map(|r| {
+            let (from, to) = (&r.from_system_id, &r.to_system_id);
+            let plan = plan_route(&sector, from, to, Metric::Shortest)?;
+            plan.hazards.is_empty().then_some(plan)
+        });
+        assert!(app.planner.plan.is_some());
+        app.segmentum = Some(crate::segmentum_view::small_bundle().into());
+        app.segmentum_active_child = Some("child".into());
+        app.segmentum_selected_link = Some("l1".into());
+        app.editor.dirty = true;
+
+        let world = SystemSelection::World(1);
+        let views = [
+            View::Sector,
+            View::System {
+                system_id,
+                selection: world,
+            },
+            View::Segmentum,
+            View::Dashboard,
+            View::Factions,
+            View::Relations,
+            View::Trade,
+            View::History,
+            View::Regions,
+            View::Planner,
+            View::Data,
+        ];
+        let tabs = [Tab::Map, Tab::Routes, Tab::Factions, Tab::Settings];
+        let views = views.map(|view| (view, Tab::Map)).into_iter();
+        let views = views.chain(tabs.map(|tab| (View::Edit, tab)));
+
+        let ctx = egui::Context::default();
+        sectorforge_gui_core::fonts::install(&ctx);
+        let mut pale = std::collections::BTreeSet::new();
+        for (view, tab) in views {
+            (app.view, app.editor.tab) = (view, tab);
+            for theme in Theme::ALL {
+                theme.apply(&ctx);
+                let mut shapes = Vec::new();
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, [1366.0, 2000.0].into())),
+                        ..Default::default()
+                    };
+                    let draw = |ctx: &_| {
+                        draw_top_bar(&mut app, ctx);
+                        draw_main_view(&mut app, ctx);
+                    };
+                    shapes = ctx.run(input, draw).shapes;
+                }
+                for (i, s) in shapes.iter().enumerate() {
+                    let Shape::Text(t) = &s.shape else { continue };
+                    let text = t.galley.text().trim();
+                    let at = t.visual_bounding_rect().center();
+                    if text.chars().count() < 2 || !s.clip_rect.contains(at) {
+                        continue;
+                    }
+                    let below = shapes[..i].iter().filter(|s| s.clip_rect.contains(at));
+                    let below = below.fold(Color32::BLACK, |c, s| cover(c, &s.shape, at));
+                    for section in &t.galley.job.sections {
+                        let color = match section.format.color {
+                            Color32::PLACEHOLDER => t.fallback_color,
+                            color => t.override_text_color.unwrap_or(color),
+                        };
+                        let contrast = palette::contrast(color, below);
+                        if contrast < palette::READABLE {
+                            let view = format!("{:?}", app.view);
+                            pale.insert(format!(
+                                "{theme:?} {view:.9} {tab:?} {contrast:.1} {text}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(pale.is_empty(), "{pale:#?}");
     }
 }

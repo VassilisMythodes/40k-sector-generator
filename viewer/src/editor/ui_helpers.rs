@@ -142,6 +142,10 @@ pub(crate) fn press(n: usize, window: impl FnMut(&egui::Context)) {
     feed(&keys, window);
 }
 
+/// The colours of a theme are the same for all tests that run at the same time.
+#[cfg(test)]
+pub(crate) static THEME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Draws `window` in this size, as the program looks. Returns the texts that are in view and how
 /// many widgets were laid out.
 #[cfg(test)]
@@ -149,6 +153,7 @@ pub(crate) fn draw(
     size: [f32; 2],
     mut window: impl FnMut(&egui::Context),
 ) -> (Vec<egui::epaint::TextShape>, usize) {
+    let _alone = THEME.lock().unwrap_or_else(|e| e.into_inner());
     let ctx = egui::Context::default();
     sectorforge_gui_core::fonts::install(&ctx);
     crate::theme::Theme::default().apply(&ctx);
