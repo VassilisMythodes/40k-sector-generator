@@ -33,6 +33,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                 ui.add_space(8.0);
 
                 draw_planner_panel(ui, app, &sector);
+                crate::ui_kit::follow_focus(ui);
             });
         });
 
@@ -162,7 +163,7 @@ fn draw_planner_panel(ui: &mut egui::Ui, app: &mut App, sector: &GeneratedSector
             PickTarget::None => "",
         };
         ui.label(
-            RichText::new(format!("◉ click a hex to set {}", target)).color(palette::PATH_WAYPOINT),
+            RichText::new(format!("◉ click a hex to set {}", target)).color(palette::warning()),
         );
     }
 
@@ -272,11 +273,7 @@ fn draw_planner_panel(ui: &mut egui::Ui, app: &mut App, sector: &GeneratedSector
 
         ui.add_space(8.0);
         if plan.hazards.is_empty() {
-            ui.label(
-                RichText::new("no hazards along path").color(palette::stability_color(
-                    sectorforge::sector_model::RouteStability::Stable,
-                )),
-            );
+            ui.label(RichText::new("no hazards along path").color(palette::success()));
         } else {
             ui.label(RichText::new("HAZARDS").color(palette::chrome_text_dim()));
             for h in &plan.hazards {

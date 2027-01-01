@@ -49,6 +49,7 @@ impl App {
                             self.view = View::Sector;
                         }
                     }
+                    crate::ui_kit::follow_focus(ui);
                 });
             });
 
@@ -116,11 +117,12 @@ impl App {
                     }
                     if self.map_edit_mode {
                         if ui.button(RichText::new("ADD PLANET")).clicked() {
-                            if let Some(world_index) = self.add_planet_to_system(&sys_id_owned) {
-                                self.view = View::System {
-                                    system_id: sys_id_owned.clone(),
-                                    selection: SystemSelection::World(world_index),
-                                };
+                            let added = self.add_planet_to_system(&sys_id_owned);
+                            // The system keeps the id it has now, which can be a new one.
+                            if let (Some(i), View::System { selection, .. }) =
+                                (added, &mut self.view)
+                            {
+                                *selection = SystemSelection::World(i);
                             }
                         }
                         let selected_world = match selection {
@@ -201,6 +203,10 @@ impl App {
         let next = sys.worlds.iter().map(|w| w.index).max().unwrap_or(0) + 1;
         let mut world =
             sectorforge::sector_model::empty_world(sys.index, next, format!("Planet {next}"));
+        // Two worlds on one orbit would cover each other in the picture.
+        let outermost = sys.worlds.iter().map(|w| w.orbit).max().unwrap_or(0);
+        world.orbit = outermost.saturating_add(1);
+        let old = world.world.clone();
         if let Some(star) = &sys.star {
             world.world.star_colour = star
                 .colour_code
@@ -209,9 +215,13 @@ impl App {
         } else {
             world.world.star_colour = sectorforge::worlds::StarColour::White;
         }
+        sectorforge::generation::renew_tags(&mut world, &old);
         sys.worlds.push(world);
-        self.mark_live_sector_dirty(format!("added planet {}:{}", system_id, next));
-        Some(next)
+        let count = sys.worlds.len();
+        let system = self.name_of(system_id);
+        self.mark_live_sector_dirty(format!("added Planet {next} to {system}"));
+        let stable_ids = self.editor.stable_ids_on_rename;
+        Some(if stable_ids { next } else { count })
     }
 
     pub(super) fn remove_planet_from_system(
@@ -222,7 +232,7 @@ impl App {
         let sector = self.editor.sector.as_ref();
         let sys = sector.and_then(|s| s.get_system(system_id));
         let world = sys.and_then(|s| s.worlds.iter().find(|w| w.index == world_index));
-        let Some(id) = world.map(|w| w.id.clone()) else {
+        let Some((id, name)) = world.map(|w| (w.id.clone(), w.name.clone())) else {
             self.export_status = "selected planet not found".into();
             return;
         };
@@ -233,7 +243,7 @@ impl App {
             system_id: system_id.clone(),
             selection: SystemSelection::None,
         };
-        self.mark_live_sector_dirty(format!("removed planet {}:{}", system_id, world_index));
+        self.mark_live_sector_dirty(format!("removed {name}"));
     }
 }
 
@@ -327,6 +337,7 @@ mod tests {
             other => panic!("expected View::System, got {other:?}"),
         }
         assert!(app.editor.dirty);
+        assert_eq!(app.export_status, "removed W1");
     }
 
     /// Removing a non-existent planet index is a no-op: it sets a status and does
@@ -377,6 +388,7 @@ mod tests {
         assert_eq!(world.index, 1);
         assert_eq!(world.world.star_colour, StarColour::White);
         assert!(app.editor.dirty);
+        assert_eq!(app.export_status, "added Planet 1 to S");
     }
 
     /// The new planet's index is `max(existing world index) + 1`: with a world at
@@ -398,6 +410,7 @@ mod tests {
             .find(|w| w.index == 6)
             .unwrap();
         assert_eq!(&*world.name, "Planet 6");
+        assert_eq!(world.orbit, 2, "the old one is on the first");
     }
 
     /// A new planet inherits the system star's colour when its `colour_code` parses
@@ -429,6 +442,11 @@ mod tests {
             .find(|w| w.index == 1)
             .unwrap();
         assert_eq!(world.world.star_colour, StarColour::OrangeDwarf);
+        let tags = world.tags.iter().filter(|t| t.starts_with("star:"));
+        assert_eq!(
+            tags.map(|t| &**t).collect::<Vec<_>>(),
+            ["star:orange_dwarf"]
+        );
     }
 
     /// An unparseable star `colour_code` (e.g. `"W"`) falls back to `White` — the
@@ -463,6 +481,34 @@ mod tests {
         assert_eq!(world.world.star_colour, StarColour::White);
     }
 
+    /// Both the system and its planets can get other numbers.
+    #[test]
+    fn a_new_planet_is_shown_after_a_renumbering() {
+        let mut app = app_with_two_systems();
+        let sector = app.editor.sector.as_mut().unwrap();
+        sector.systems[1].worlds = vec![empty_world(2, 4, "W4".into())];
+        app.editor.stable_ids_on_rename = false;
+        app.editor.delete_system(&system_id(1));
+        app.sync_derived_sector();
+        app.map_edit_mode = true;
+        app.view = View::System {
+            system_id: system_id(2),
+            selection: SystemSelection::None,
+        };
+        // "BACK TO SECTOR", the edge of the panel and five controls come before "ADD PLANET".
+        crate::editor::press(8, |ctx| {
+            app.draw_system_layout(ctx, &system_id(2), SystemSelection::None);
+        });
+        let View::System {
+            system_id: id,
+            selection,
+        } = app.view
+        else {
+            panic!("another view");
+        };
+        assert_eq!((id, selection), (system_id(1), SystemSelection::World(2)));
+    }
+
     /// Adding a planet to an unknown system id returns `None`, sets the
     /// `"system not found"` status, and adds no world.
     #[test]
@@ -480,6 +526,27 @@ mod tests {
             .worlds
             .is_empty());
     }
+
+    #[test]
+    fn a_long_word_stays_on_one_line_of_the_panel() {
+        let mut app = app_with_two_systems();
+        let sector = app.editor.sector.as_mut().unwrap();
+        sector.systems[0].control.state = Some(sectorforge::sector_model::SystemState::Quarantined);
+        app.editor.mark_dirty();
+        app.sync_derived_sector();
+        // The panel has the width that it had in SECTOR.
+        let mut sector_first = [true, true, false, false].into_iter();
+        let (texts, _) = crate::editor::draw([1366.0, 2000.0], |ctx| {
+            if sector_first.next().unwrap() {
+                app.draw_sector_layout(ctx);
+            } else {
+                app.draw_system_layout(ctx, &system_id(1), SystemSelection::None);
+            }
+        });
+        let word = crate::editor::find(&texts, "QUARANTINED");
+        assert_eq!(word.galley.rows.len(), 1);
+    }
+
     /// They stand at half the height of the picture, which is higher than the window.
     #[test]
     fn a_low_window_shows_the_worlds() {

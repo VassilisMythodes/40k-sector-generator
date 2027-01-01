@@ -84,7 +84,6 @@ pub(crate) fn show_map(ui: &mut Ui, state: &mut EditorState) {
     let mut drag_drop_finalize: Option<(SystemId, HexCoord)> = None;
     let mut click_action: Option<ClickAction> = None;
     let mut delete_id: Option<SystemId> = None;
-    let mut dirty = false;
 
     {
         let sector = state
@@ -149,23 +148,11 @@ pub(crate) fn show_map(ui: &mut Ui, state: &mut EditorState) {
     }
 
     // Apply side-effects
-    if let Some((drag_id, coord)) = drag_drop_finalize {
-        if let Some(sector) = state.sector.as_mut() {
-            let occupied = sector
-                .systems
-                .iter()
-                .any(|s| s.coord == coord && s.id != drag_id);
-            if !occupied {
-                let mut moved = false;
-                if let Some(sys) = sector.systems.iter_mut().find(|s| s.id == drag_id) {
-                    sys.coord = coord;
-                    moved = true;
-                }
-                if moved {
-                    sector.recompute_route_distances();
-                    dirty = true;
-                }
-            }
+    if let (Some((id, coord)), Some(sector)) = (drag_drop_finalize, state.sector.as_mut()) {
+        let moves = sector.get_system(&id).is_some_and(|s| s.coord != coord);
+        // Refuses a hex that another system is on.
+        if moves && sector.move_system(&id, coord).is_ok() {
+            state.mark_dirty();
         }
     }
 
@@ -214,15 +201,6 @@ pub(crate) fn show_map(ui: &mut Ui, state: &mut EditorState) {
             }
         }
     }
-
-    if dirty {
-        // F7 note: unlike the App-side live-edit path (`mark_live_sector_dirty`,
-        // which calls `reindex_ids`), the editor deliberately does NOT reindex
-        // system/route IDs after an edit — IDs stay stable under the user during
-        // an editing session. The two paths now share route-distance recompute
-        // (`recompute_route_distances`); the reindex difference is intentional.
-        state.mark_dirty();
-    }
 }
 
 enum ClickAction {
@@ -256,27 +234,54 @@ mod tests {
     use crate::editor::ui_helpers::feed;
     use sectorforge::sector_model::{empty_sector, RouteStability, RouteType};
 
-    /// Clicks on the systems at `clicks`, one after the other.
-    fn click(state: &mut EditorState, clicks: &[HexCoord]) {
-        let geom = SectorGeom::new(state.hex_size, Pos2::ZERO);
-        let press = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        let at = |c: &HexCoord| {
-            let pos = geom.hex_center(c.q, c.r);
-            [
-                egui::Event::PointerMoved(pos),
-                press(pos, true),
-                press(pos, false),
-            ]
-        };
-        feed(&clicks.iter().flat_map(at).collect::<Vec<_>>(), |ctx| {
+    /// The mouse goes to each place, and its button goes down or up there.
+    fn mouse(state: &mut EditorState, steps: &[(Pos2, Option<bool>)]) {
+        let events = steps.iter().flat_map(|&(pos, pressed)| {
+            let button = pressed.map(|pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            [Some(egui::Event::PointerMoved(pos)), button]
+        });
+        feed(&events.flatten().collect::<Vec<_>>(), |ctx| {
             let panel = egui::CentralPanel::default().frame(egui::Frame::none());
             panel.show(ctx, |ui| show_map(ui, state));
         });
+    }
+
+    fn place(state: &EditorState, hex: &HexCoord) -> Pos2 {
+        SectorGeom::new(state.hex_size, Pos2::ZERO).hex_center(hex.q, hex.r)
+    }
+
+    /// Clicks on the systems at `clicks`, one after the other.
+    fn click(state: &mut EditorState, clicks: &[HexCoord]) {
+        let places = clicks.iter().map(|hex| place(state, hex));
+        let steps = places.flat_map(|pos| [(pos, Some(true)), (pos, Some(false))]);
+        let steps: Vec<_> = steps.collect();
+        mouse(state, &steps);
+    }
+
+    #[test]
+    fn a_drag_moves_a_system_to_another_free_hex() {
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        let hexes = [0, 2, 4, 6].map(|q| HexCoord { q, r: 0 });
+        let add = |hex| sector.add_system(hex, "S").unwrap();
+        let [a, b, _] = [hexes[0], hexes[1], hexes[2]].map(add);
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        sector.add_route(&a, &b, kind, stability).unwrap();
+        // The second hex has the other system of the route, the third one has the last system.
+        for (to, distance) in [(0, 2), (2, 2), (3, 4)] {
+            let mut state = EditorState::default();
+            state.set_sector(sector.clone(), None);
+            let (from, to) = (place(&state, &hexes[0]), place(&state, &hexes[to]));
+            let shake = egui::vec2(8.0, 0.0);
+            let steps = [(from, Some(true)), (from + shake, None), (to, Some(false))];
+            mouse(&mut state, &steps);
+            assert_eq!(state.sector.unwrap().routes[0].distance, distance);
+            assert_eq!(state.dirty, distance != 2);
+        }
     }
 
     #[test]

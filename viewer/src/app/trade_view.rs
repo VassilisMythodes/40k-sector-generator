@@ -1,5 +1,6 @@
 use crate::{palette, App};
 use egui::{RichText, ScrollArea};
+use sectorforge::ids::SystemId;
 
 pub fn ui(app: &mut App, ctx: &egui::Context) {
     let Some(sector) = super::require_sector(app, ctx) else {
@@ -25,6 +26,10 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                 );
                 return;
             }
+            let index = sector.build_system_index();
+            let system = |id: &SystemId| index.get(id).map(|&i| &sector.systems[i]);
+            let name =
+                |id: &SystemId| system(id).map_or_else(|| id.to_string(), |s| s.name.to_string());
             ui.label(
                 RichText::new("SECTOR BALANCE")
                     .color(palette::chrome_text())
@@ -87,7 +92,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                         ui.label(RichText::new("PRIORITY").color(palette::chrome_text_dim()));
                         ui.end_row();
                         for sy in stressed.iter().take(12) {
-                            ui.label(RichText::new(&sy.system_id));
+                            ui.label(RichText::new(name(&sy.system_id)));
                             ui.label(RichText::new(format!("{}", sy.tithe_status)));
                             ui.label(RichText::new(format!("{}", sy.supply_risk)));
                             ui.label(RichText::new(format!("{}", sy.strategic_priority)));
@@ -112,8 +117,8 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                     }
                     ui.end_row();
                     for r in routes.iter().take(20) {
-                        ui.label(RichText::new(&r.from_system_id));
-                        ui.label(RichText::new(&r.to_system_id));
+                        ui.label(RichText::new(name(&r.from_system_id)));
+                        ui.label(RichText::new(name(&r.to_system_id)));
                         ui.label(RichText::new(format!("{:.1}", r.volume)));
                         ui.label(RichText::new(format!("{:.2}", r.friction)));
                         ui.end_row();
@@ -133,10 +138,12 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                         .strong(),
                 );
                 for w in stranded {
+                    let worlds = system(&w.system_id).map_or(&[][..], |s| &s.worlds);
+                    let world = worlds.iter().find(|x| x.id == w.world_id);
                     ui.label(RichText::new(format!(
                         "{} in {} — {}",
-                        w.world_id,
-                        w.system_id,
+                        world.map_or(&*w.world_id, |x| &*x.name),
+                        name(&w.system_id),
                         if w.shortages.is_empty() {
                             "(systemic)".to_string()
                         } else {

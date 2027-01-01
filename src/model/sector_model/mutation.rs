@@ -249,9 +249,7 @@ impl GeneratedSector {
     /// Recompute every route's `distance` from its endpoints' current coords.
     /// A route whose endpoint system is missing keeps its existing distance.
     /// Idempotent: routes whose endpoints didn't move are rewritten to the same
-    /// value. The viewer's map-edit paths call this after a system move, route
-    /// add, or endpoint repoint instead of each hand-rolling the `hex_distance`
-    /// lookup (F7); `move_system` / `swap_systems` refresh only the routes
+    /// value. `move_system` / `swap_systems` refresh only the routes
     /// anchored on the moved systems, so a hand-set distance elsewhere survives.
     pub fn recompute_route_distances(&mut self) {
         self.refresh_route_distances(|_| true);

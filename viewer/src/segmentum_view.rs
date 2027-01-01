@@ -490,20 +490,12 @@ fn super_grid(
                     if let Some(child) = bundle.child_at(col, row) {
                         let active = active_child_id == Some(child.id.as_str());
                         let frame = egui::Frame::none()
-                            .fill(if active {
-                                // Segmentum browser: active-card highlight fill, not a status color (AREA_F F5).
-                                Color32::from_rgb(42, 38, 52)
+                            .fill(palette::chrome_panel())
+                            .stroke(if active {
+                                Stroke::new(2.0, on_page(ui, palette::SELECTION))
                             } else {
-                                palette::chrome_panel()
+                                Stroke::new(1.0, palette::HEX_OUTLINE)
                             })
-                            .stroke(Stroke::new(
-                                if active { 2.0 } else { 1.0 },
-                                if active {
-                                    palette::SELECTION
-                                } else {
-                                    palette::HEX_OUTLINE
-                                },
-                            ))
                             .inner_margin(8.0);
                         frame.show(ui, |ui| {
                             ui.vertical(|ui| {
@@ -546,8 +538,6 @@ fn super_grid(
                         });
                     } else {
                         egui::Frame::none()
-                            // Segmentum browser: empty-slot card fill, not a status color (AREA_F F5).
-                            .fill(Color32::from_rgb(18, 16, 24))
                             .stroke(Stroke::new(1.0, palette::HEX_OUTLINE))
                             .inner_margin(8.0)
                             .show(ui, |ui| {
@@ -563,6 +553,15 @@ fn super_grid(
             }
         });
     action
+}
+
+/// `color` of the map as it can be read here, also in a striped table.
+fn on_page(ui: &Ui, color: Color32) -> Color32 {
+    let stripe = ui.visuals().faint_bg_color;
+    palette::readable_on(
+        color,
+        &[palette::chrome_bg(), palette::chrome_panel(), stripe],
+    )
 }
 
 fn child_table(
@@ -591,7 +590,7 @@ fn child_table(
             for c in &bundle.segmentum.children {
                 let active = active_child_id == Some(c.id.as_str());
                 let color = if active {
-                    palette::SELECTION
+                    on_page(ui, palette::SELECTION)
                 } else {
                     palette::chrome_text()
                 };
@@ -643,7 +642,7 @@ fn link_table(
             for l in &bundle.segmentum.inter_sector_links {
                 let selected = selected_link.as_deref() == Some(l.id.as_str());
                 let color = if selected {
-                    palette::SELECTION
+                    on_page(ui, palette::SELECTION)
                 } else {
                     palette::chrome_text()
                 };
@@ -659,9 +658,8 @@ fn link_table(
                     _ => l.route_type.label(),
                 };
                 ui.label(RichText::new(type_label));
-                ui.label(
-                    RichText::new(format!("{}", l.stability)).color(stability_color(l.stability)),
-                );
+                let color = on_page(ui, stability_color(l.stability));
+                ui.label(RichText::new(l.stability.to_string()).color(color));
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new("INFO")).clicked() {
                         *selected_link = Some(Arc::from(l.id.as_str()));
@@ -771,8 +769,12 @@ fn child_detail(ui: &mut Ui, bundle: &SegmentumBundle, child: &SegmentumChild) {
         {
             ui.label(
                 RichText::new(format!(
-                    "{}  {}:{} ↔ {}:{}",
-                    l.id, l.from_child_id, l.from_system_id, l.to_child_id, l.to_system_id
+                    "{}  {}: {} ↔ {}: {}",
+                    l.id,
+                    l.from_child_id,
+                    bundle.system_name(&l.from_child_id, &l.from_system_id),
+                    l.to_child_id,
+                    bundle.system_name(&l.to_child_id, &l.to_system_id)
                 ))
                 .color(palette::chrome_text_dim()),
             );
@@ -829,39 +831,54 @@ fn chip(ui: &mut Ui, text: &str, fill: Color32) {
         });
 }
 
+/// The children `child` and `other`, the links `l1` and `l2`, and a slot without a child.
+#[cfg(test)]
+pub(crate) fn small_bundle() -> SegmentumBundle {
+    use serde_json::json;
+    let child = |id: &str, column: u32| {
+        json!({
+            "id": id, "project": id, "column": column, "row": 0, "title": id, "sector_id": id,
+            "seed": "s", "sector_digest": "", "width": 8, "height": 8,
+            "system_count": 0, "world_count": 0, "route_count": 0,
+        })
+    };
+    let link = |id: &str, stability: &str| {
+        json!({
+            "id": id, "from_child_id": "child", "to_child_id": "other",
+            "from_system_id": "sys-0001", "to_system_id": "sys-0002",
+            "orientation": "east_west", "distance_units": 1,
+            "route_type": "stable_warp_lane", "stability": stability,
+        })
+    };
+    let segmentum = json!({
+        "id": "seg", "title": "Seg", "stitch_seed": "s", "columns": 3, "rows": 1,
+        "faction_mode": "shared", "generator_name": "", "generator_version": "",
+        "children": [child("child", 0), child("other", 1)],
+        "inter_sector_links": [link("l1", "stable"), link("l2", "unstable")],
+        "manifest": {
+            "segmentum_id": "seg", "generator_name": "", "generator_version": "",
+            "stitch_seed": "s", "stitch_seed_hash": "", "settings_digest": "",
+            "faction_mode": "shared", "child_digests": {}, "system_count": 1,
+            "world_count": 1, "route_count": 1, "inter_sector_link_count": 2,
+        },
+    });
+    SegmentumBundle {
+        source_path: "".into(),
+        root_dir: "".into(),
+        segmentum: serde_json::from_value(segmentum).unwrap(),
+        children: Vec::new(),
+        by_id: BTreeMap::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::editor::{draw, find};
-    use serde_json::json;
 
     #[test]
     fn labels_are_whole_and_cards_are_narrow() {
-        let child = |id: &str, column: u32| {
-            json!({
-                "id": id, "project": id, "column": column, "row": 0, "title": id, "sector_id": id,
-                "seed": "s", "sector_digest": "", "width": 8, "height": 8,
-                "system_count": 0, "world_count": 0, "route_count": 0,
-            })
-        };
-        let segmentum = json!({
-            "id": "seg", "title": "Seg", "stitch_seed": "s", "columns": 2, "rows": 1,
-            "faction_mode": "shared", "generator_name": "", "generator_version": "",
-            "children": [child("a", 0), child("b", 1)], "inter_sector_links": [],
-            "manifest": {
-                "segmentum_id": "seg", "generator_name": "", "generator_version": "",
-                "stitch_seed": "s", "stitch_seed_hash": "", "settings_digest": "",
-                "faction_mode": "shared", "child_digests": {}, "system_count": 1,
-                "world_count": 1, "route_count": 1, "inter_sector_link_count": 0,
-            },
-        });
-        let bundle = SegmentumBundle {
-            source_path: "".into(),
-            root_dir: "".into(),
-            segmentum: serde_json::from_value(segmentum).unwrap(),
-            children: Vec::new(),
-            by_id: BTreeMap::new(),
-        };
+        let bundle = small_bundle();
         let (texts, _) = draw([1100.0, 650.0], |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 show_overview(ui, &bundle, None, &mut None, Default::default());

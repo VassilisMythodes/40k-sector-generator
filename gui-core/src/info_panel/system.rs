@@ -19,8 +19,8 @@ pub fn system_summary(
     sector: &GeneratedSector,
     cache: Option<&SectorMapCache>,
 ) {
-    title(ui, &format!("SYSTEM: {}", sys.id.to_uppercase()));
-    body(ui, &short(&sys.name.to_uppercase(), 28));
+    title(ui, &format!("SYSTEM: {}", sys.name.to_uppercase()));
+    dim(ui, &format!("ID: {}", sys.id.to_uppercase()));
     dim(ui, &format!("COORD: Q{:+} R{:+}", sys.coord.q, sys.coord.r));
     ui.add_space(8.0);
 
@@ -93,7 +93,7 @@ pub fn system_summary(
 
 pub fn star_detail(ui: &mut Ui, sys: &GeneratedSystem) {
     if let Some(star) = &sys.star {
-        title(ui, &format!("STAR OF {}", sys.id.to_uppercase()));
+        title(ui, &format!("STAR OF {}", sys.name.to_uppercase()));
         ui.add_space(4.0);
         legend_row(
             ui,
@@ -112,7 +112,7 @@ pub fn star_detail(ui: &mut Ui, sys: &GeneratedSystem) {
             dim(ui, &format!("source row: {idx}"));
         }
     } else {
-        title(ui, &format!("LOCATION: {}", sys.id.to_uppercase()));
+        title(ui, &format!("LOCATION: {}", sys.name.to_uppercase()));
         ui.add_space(4.0);
         kv(ui, "KIND", &format!("{}", sys.kind).to_uppercase());
     }
@@ -143,11 +143,12 @@ fn routes_block(
         } else {
             &r.from_system_id
         };
+        let name = sector.get_system(other).map_or(&**other, |s| &*s.name);
         dim(
             ui,
             &format!(
                 "→ {} [{:?}/{:?}] d={}",
-                other.to_uppercase(),
+                name.to_uppercase(),
                 r.route_type,
                 r.stability,
                 r.distance

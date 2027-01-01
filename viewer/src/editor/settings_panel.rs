@@ -85,11 +85,13 @@ pub(crate) fn show_settings(ui: &mut Ui, state: &mut EditorState) {
     section(ui, "EDITOR PREFERENCES");
     ui.checkbox(&mut state.auto_save, "AUTO-SAVE TO sector.json");
     dim(ui, "Background saving on every change.");
-    // VED-2: expose stable_ids_on_rename so it is no longer stuck at its default.
-    ui.checkbox(&mut state.stable_ids_on_rename, "Stable IDs on rename")
-        .on_hover_text(
-            "keep existing system/world IDs stable when renaming (off = compact renumber)",
-        );
+    let keep_ids = "KEEP THE IDS OF SYSTEMS AND WORLDS";
+    ui.checkbox(&mut state.stable_ids_on_rename, keep_ids);
+    dim(
+        ui,
+        "Off: adding or deleting with EDIT MAP in SECTOR or SYSTEM gives all of them new IDs \
+         without gaps. A segmentum that links to this sector keeps the old ones.",
+    );
 
     ui.add_space(8.0);
     section(ui, "STATS (auto-updated on save)");

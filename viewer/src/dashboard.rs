@@ -5,6 +5,7 @@
 use egui::{Color32, RichText, Stroke, Ui};
 
 use sectorforge::analytics::{self, AnalyzeConfig, FlagSeverity, SectorAnalysis};
+use sectorforge::ids::SystemId;
 use sectorforge::sector_model::GeneratedSector;
 
 use super::palette::{self, faction_style_by_id};
@@ -120,6 +121,11 @@ pub(crate) fn show(
 
     crate::ui_kit::section(ui, "CONNECTIVITY", |ui| {
         let c = &a.connectivity;
+        let names = |sorted_ids: &[SystemId]| {
+            let systems = sector.systems.iter();
+            let listed = systems.filter(|s| sorted_ids.binary_search(&s.id).is_ok());
+            listed.map(|s| &*s.name).collect::<Vec<_>>().join(", ")
+        };
         let diameter_text = c
             .diameter_hops
             .map(|d| d.to_string())
@@ -135,14 +141,14 @@ pub(crate) fn show(
             ui.label(
                 RichText::new(format!(
                     "Articulation points: {}",
-                    c.articulation_point_ids.join(", ")
+                    names(&c.articulation_point_ids)
                 ))
                 .color(palette::warning()),
             );
         }
         if !c.isolated_system_ids.is_empty() {
             ui.label(
-                RichText::new(format!("Isolated: {}", c.isolated_system_ids.join(", ")))
+                RichText::new(format!("Isolated: {}", names(&c.isolated_system_ids)))
                     .color(palette::chrome_text_dim()),
             );
         }

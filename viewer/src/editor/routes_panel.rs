@@ -2,14 +2,11 @@
 
 use egui::{RichText, Ui};
 
-use sectorforge::random_sector::MAX_CUSTOM_DIM;
-use sectorforge::sector_model::{hex_distance, HexCoord, RouteStability, RouteType};
+use sectorforge::sector_model::{RouteStability, RouteType};
 
 use super::enums::{ROUTE_STABILITIES, ROUTE_TYPES};
 use super::state::{Dialog, EditorState, RouteEndpoint};
-use super::ui_helpers::{
-    combo_kv, combo_kv_id, dim, field_height, label, number_field, rows_in_view, section,
-};
+use super::ui_helpers::{combo_kv, combo_kv_id, dim, field_height, label, rows_in_view, section};
 
 pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
     let current_pick = state.route_pick;
@@ -35,8 +32,6 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
     let mut remove = None;
     let mut new_pick: Option<Option<(usize, RouteEndpoint)>> = None;
 
-    let far = MAX_CUSTOM_DIM as i32 - 1;
-    let longest = hex_distance(HexCoord { q: 0, r: 0 }, HexCoord { q: far, r: far });
     let line = field_height(ui);
     // Two lines of fields and the separator.
     let row = 2.0 * (line + ui.spacing().item_spacing.y) + 6.0;
@@ -94,8 +89,7 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
                     dirty = true;
                 }
             }
-            label(ui, "DIST");
-            dirty |= number_field(ui, &mut route.distance, 0..=longest);
+            label(ui, &format!("DIST {}", route.distance));
             if ui.small_button(RichText::new("x")).clicked() {
                 remove = Some(route.id.clone());
             }
@@ -149,7 +143,8 @@ mod tests {
     use crate::editor::ui_helpers::{feed, key, press};
     use egui::{Context, Event, Key};
     use sectorforge::ids::route_id;
-    use sectorforge::sector_model::empty_sector;
+    use sectorforge::random_sector::MAX_CUSTOM_DIM;
+    use sectorforge::sector_model::{empty_sector, HexCoord};
 
     // Gap 231: route stability key <-> enum round-trips over all four named
     // variants (`#[non_exhaustive]`, so no assertion on a hypothetical 5th).
@@ -193,7 +188,7 @@ mod tests {
         );
     }
     #[test]
-    fn the_distance_follows_the_ends_and_reaches_across_the_largest_sector() {
+    fn the_distance_follows_the_ends() {
         let far = MAX_CUSTOM_DIM as i32 - 1;
         let mut sector = empty_sector("t", "T", "s", MAX_CUSTOM_DIM, MAX_CUSTOM_DIM);
         let mut add = |q, r| sector.add_system(HexCoord { q, r }, "S").unwrap();
@@ -218,12 +213,7 @@ mod tests {
         // FROM is the first field. Its first entry is the system in the far corner.
         let choose = [&tab, &space, &tab, &tab, &space].map(Clone::clone);
         let moved = (route_id(&first, &b), 118);
-        assert_eq!(routes(&choose), [moved, other.clone()]);
-
-        // DIST is the seventh field.
-        let mut write = vec![tab; 7];
-        write.push(Event::Text("119".into()));
-        assert_eq!(routes(&write), [(route_id(&a, &b), 119), other]);
+        assert_eq!(routes(&choose), [moved, other]);
     }
 
     #[test]
@@ -240,15 +230,15 @@ mod tests {
         let mut state = EditorState::default();
         state.set_sector(sector, None);
 
-        // + ADD ROUTE is the ninth field.
-        press(9, |ctx| show(&mut state, ctx));
+        // + ADD ROUTE is the eighth field. The distance is none.
+        press(8, |ctx| show(&mut state, ctx));
         assert_eq!(state.sector.as_ref().unwrap().routes.len(), 1);
         assert!(matches!(&state.dialog, Dialog::Message(_)) && !state.dirty);
 
         state.dialog = Dialog::None;
         let sector = state.sector.as_mut().unwrap();
         let c = sector.add_system(HexCoord { q: 2, r: 0 }, "Cinder");
-        press(9, |ctx| show(&mut state, ctx));
+        press(8, |ctx| show(&mut state, ctx));
         let routes = &state.sector.as_ref().unwrap().routes;
         assert_eq!(routes[1].id, route_id(&a, &c.unwrap()));
         assert!(matches!(state.dialog, Dialog::None) && state.dirty);

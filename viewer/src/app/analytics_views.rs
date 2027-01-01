@@ -211,6 +211,7 @@ impl App {
                         if let Some(i) = revert_idx {
                             self.revert_to_snapshot(i);
                         }
+                        follow_focus(ui);
                     });
                 });
             });

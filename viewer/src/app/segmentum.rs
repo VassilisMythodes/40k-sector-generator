@@ -43,6 +43,7 @@ impl App {
                     if action.is_none() {
                         action = next;
                     }
+                    crate::ui_kit::follow_focus(ui);
                 });
             });
 
@@ -58,6 +59,7 @@ impl App {
                 if action.is_none() {
                     action = next;
                 }
+                crate::ui_kit::follow_focus(ui);
             });
         });
 
