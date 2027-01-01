@@ -33,6 +33,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                 ui.add_space(8.0);
 
                 draw_planner_panel(ui, app, &sector);
+                crate::ui_kit::follow_focus(ui);
             });
         });
 

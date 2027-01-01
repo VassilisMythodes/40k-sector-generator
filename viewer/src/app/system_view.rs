@@ -49,6 +49,7 @@ impl App {
                             self.view = View::Sector;
                         }
                     }
+                    crate::ui_kit::follow_focus(ui);
                 });
             });
 

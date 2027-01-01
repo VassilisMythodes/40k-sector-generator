@@ -103,6 +103,7 @@ impl App {
                             self.route_view_mode,
                             info_cache,
                         );
+                        crate::ui_kit::follow_focus(ui);
                     });
                 });
         }

@@ -243,12 +243,8 @@ mod tests {
         below.lerp_to_gamma(fill.to_opaque(), f32::from(fill.a()) / 255.0)
     }
 
-    /// Single letters and digits are signs of the map, which has its own colours.
-    #[test]
-    fn every_text_can_be_read_in_every_theme() {
-        let _alone = crate::editor::THEME
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+    /// The program with something chosen in every view.
+    fn all_views() -> (App, Vec<(View, Tab)>) {
         let project = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/m42_project");
         let input = sectorforge::load_project(project).unwrap();
         let sector = sectorforge::generate_sector(input).unwrap();
@@ -291,8 +287,67 @@ mod tests {
         ];
         let tabs = [Tab::Map, Tab::Routes, Tab::Factions, Tab::Settings];
         let views = views.map(|view| (view, Tab::Map)).into_iter();
-        let views = views.chain(tabs.map(|tab| (View::Edit, tab)));
+        (
+            app,
+            views.chain(tabs.map(|tab| (View::Edit, tab))).collect(),
+        )
+    }
 
+    /// The last of `times` pictures.
+    fn pictures(
+        app: &mut App,
+        ctx: &egui::Context,
+        height: f32,
+        times: usize,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let mut shapes = Vec::new();
+        for _ in 0..times {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, [1366.0, height].into())),
+                ..Default::default()
+            };
+            let draw = |ctx: &_| {
+                draw_top_bar(app, ctx);
+                draw_main_view(app, ctx);
+            };
+            shapes = ctx.run(input, draw).shapes;
+        }
+        shapes
+    }
+
+    /// The Tab key also reaches what is out of view.
+    #[test]
+    fn every_view_follows_the_keyboard() {
+        let (mut app, views) = all_views();
+        let ctx = egui::Context::default();
+        let mut out_of_view = Vec::new();
+        for (view, tab) in views {
+            (app.view, app.editor.tab) = (view, tab);
+            pictures(&mut app, &ctx, 260.0, 3);
+            let hidden: Vec<_> = ctx.viewport(|v| {
+                let all = v.this_pass.widgets.layers().flat_map(|(_, all)| all);
+                let hidden = all.filter(|w| w.sense.focusable && !w.interact_rect.is_positive());
+                hidden.map(|w| w.id).collect()
+            });
+            for id in hidden.first().into_iter().chain(hidden.last()) {
+                ctx.memory_mut(|m| m.request_focus(*id));
+                pictures(&mut app, &ctx, 260.0, 8);
+                let shown = ctx.read_response(*id).unwrap().interact_rect;
+                if !shown.is_positive() {
+                    out_of_view.push(format!("{:?} {tab:?} {}", app.view, hidden.len()));
+                }
+            }
+        }
+        assert!(out_of_view.is_empty(), "{out_of_view:#?}");
+    }
+
+    /// Single letters and digits are signs of the map, which has its own colours.
+    #[test]
+    fn every_text_can_be_read_in_every_theme() {
+        let _alone = crate::editor::THEME
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut app, views) = all_views();
         let ctx = egui::Context::default();
         sectorforge_gui_core::fonts::install(&ctx);
         let mut pale = std::collections::BTreeSet::new();
@@ -300,18 +355,7 @@ mod tests {
             (app.view, app.editor.tab) = (view, tab);
             for theme in Theme::ALL {
                 theme.apply(&ctx);
-                let mut shapes = Vec::new();
-                for _ in 0..3 {
-                    let input = egui::RawInput {
-                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, [1366.0, 2000.0].into())),
-                        ..Default::default()
-                    };
-                    let draw = |ctx: &_| {
-                        draw_top_bar(&mut app, ctx);
-                        draw_main_view(&mut app, ctx);
-                    };
-                    shapes = ctx.run(input, draw).shapes;
-                }
+                let shapes = pictures(&mut app, &ctx, 2000.0, 3);
                 for (i, s) in shapes.iter().enumerate() {
                     let Shape::Text(t) = &s.shape else { continue };
                     let text = t.galley.text().trim();

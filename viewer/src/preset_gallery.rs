@@ -154,5 +154,6 @@ pub(crate) fn show(ui: &mut Ui, state: &mut PresetGalleryState) {
             });
             ui.add_space(6.0);
         }
+        crate::ui_kit::follow_focus(ui);
     });
 }

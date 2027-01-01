@@ -278,6 +278,7 @@ fn show_native(ui: &mut egui::Ui, editor: &mut DataEditor) {
                 cfg.generation.push(GenerationRow::default());
                 any_change = true;
             }
+            crate::ui_kit::follow_focus(ui);
         });
 
     if let Some(idx) = delete_row {
