@@ -70,7 +70,7 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
 // ── §A2 config editor ───────────────────────────────────────────────────────
 
 fn show_config(ui: &mut Ui, state: &mut BuilderState) {
-    ui_kit::collapsing_section(ui, "an_config", "Warning thresholds (§A2)", true, |ui| {
+    ui_kit::collapsing_section(ui, "an_config", "Warning thresholds", true, |ui| {
         let mut changed = false;
         let cfg = &mut state.analytics.config;
 
@@ -83,7 +83,8 @@ fn show_config(ui: &mut Ui, state: &mut BuilderState) {
                     .add(
                         egui::DragValue::new(&mut cfg.warn_faction_share)
                             .speed(0.01)
-                            .range(0.0..=1.0),
+                            .range(0.0..=1.0)
+                            .clamp_existing_to_range(false),
                     )
                     .changed();
             },
@@ -97,7 +98,8 @@ fn show_config(ui: &mut Ui, state: &mut BuilderState) {
                     .add(
                         egui::DragValue::new(&mut cfg.warn_contested_ratio)
                             .speed(0.01)
-                            .range(0.0..=1.0),
+                            .range(0.0..=1.0)
+                            .clamp_existing_to_range(false),
                     )
                     .changed();
             },
@@ -108,7 +110,11 @@ fn show_config(ui: &mut Ui, state: &mut BuilderState) {
             "Sectors with fewer systems than this mark their connectivity metrics as low-confidence (schema: tiny_sector_threshold).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut cfg.tiny_sector_threshold).range(0..=10_000))
+                    .add(
+                        egui::DragValue::new(&mut cfg.tiny_sector_threshold)
+                            .range(0..=10_000)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );

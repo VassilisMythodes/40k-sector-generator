@@ -15,8 +15,6 @@
 //! Like the new-project wizard this is a session boundary, not a command-bus
 //! mutation (§R4 carve-out): it legitimately replaces the whole document and
 //! clears undo.
-//!
-//! [`RandomProgress`]: sectorforge::random_sector::RandomProgress
 
 use egui::RichText;
 use sectorforge::random_sector::{self, SectorSize, MAX_CUSTOM_DIM};
@@ -86,8 +84,7 @@ const BASELINES: &[(&str, &str, &str)] = &[
 /// (created, cancelled, or surfaced an error message).
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     // While a background generation is in flight the modal becomes a progress
-    // popup (RANDOM.md §7.4). The host pump reopens the project / surfaces any
-    // error on completion; here we only animate progress + offer a cancel.
+    // popup (RANDOM.md §7.4).
     if state.random_gen.is_running() {
         // Drain a finished job here: there is no central job pump and the modal
         // window has no close affordance, so the wizard owns the whole
@@ -119,8 +116,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut close = false;
     let keys = modal::Keys::new(ui);
 
-    ui.heading("Random sector");
-    ui.add_space(2.0);
     ui.label(
         "Pick a size and a theme. The layout — systems, worlds, routes, regions \
          — is rolled from the seed, while the theme seeds the content (factions, \
@@ -283,12 +278,9 @@ fn apply_result(state: &mut BuilderState, result: RandomJobResult) -> bool {
 }
 
 /// Progress popup shown while the background generation worker runs. Returns `true`
-/// (dismiss the modal) only when the user cancels — completion is handled by the
-/// host pump in `app.rs`.
+/// (dismiss the modal) only when the user cancels — completion is handled by [`show`].
 fn show_progress(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let keys = modal::Keys::new(ui);
-    ui.heading("Generating random sector");
-    ui.add_space(4.0);
     ui.label(
         "Synthesising systems, worlds, factions, routes, regions, economy, and \
          history. Large grids take a moment.",

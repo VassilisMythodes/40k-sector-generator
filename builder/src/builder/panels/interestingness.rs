@@ -185,15 +185,22 @@ fn show_score_row(ui: &mut Ui, state: &mut BuilderState) {
     if !report.strengths.is_empty() {
         ui.label(RichText::new("Strengths").strong());
         for s in &report.strengths {
-            ui.colored_label(palette::success(), format!("• {s}"));
+            ui.colored_label(palette::success(), score_line(s));
         }
     }
     if !report.weaknesses.is_empty() {
         ui.label(RichText::new("Weaknesses").strong());
         for w in &report.weaknesses {
-            ui.colored_label(palette::danger(), format!("• {w}"));
+            ui.colored_label(palette::danger(), score_line(w));
         }
     }
+}
+
+/// A line of the report with the names of this tab.
+fn score_line(line: &str) -> String {
+    let (name, rest) = line.split_once(':').unwrap_or((line, ""));
+    let rest = rest.replace("..=", " to ");
+    format!("• {}:{rest}", metric_label(name).text())
 }
 
 fn rescore(state: &mut BuilderState) {
@@ -279,7 +286,7 @@ fn draw_metric_row(ui: &mut Ui, score: &MetricScore) {
     // Below the bar, because beside it there is no room in any window.
     ui.label(
         RichText::new(format!(
-            "now {:.2} · ideal {:.2}..={:.2} · fit {:>3.0}% · weight {:.1}",
+            "now {:.2} · ideal {:.2} to {:.2} · fit {:>3.0}% · weight {:.1}",
             score.observed,
             score.target_low,
             score.target_high,
@@ -603,6 +610,18 @@ mod tests {
         assert!(state.interestingness_panel.report.is_some());
         let r = state.interestingness_panel.report.as_ref().unwrap();
         assert_eq!(r.profile, "political_sandbox");
+    }
+
+    #[test]
+    fn the_score_is_told_in_words() {
+        let mut state = seeded_state();
+        rescore(&mut state);
+        let report = state.interestingness_panel.report.unwrap();
+        let lines = report.strengths.iter().chain(&report.weaknesses);
+        let lines: Vec<_> = lines.map(|line| score_line(line)).collect();
+        assert!(!lines.is_empty());
+        let plain = |line: &String| !line.contains("..=") && !line.contains('_');
+        assert!(lines.iter().all(plain), "{lines:?}");
     }
 
     #[test]

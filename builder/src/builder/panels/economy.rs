@@ -342,7 +342,11 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                     // Rounded here: the slider reports its own rounding as an edit.
                     let mut v = vector.get(key).round();
                     if ui
-                        .add(egui::Slider::new(&mut v, -100.0..=100.0).fixed_decimals(0))
+                        .add(
+                            egui::Slider::new(&mut v, -100.0..=100.0)
+                                .fixed_decimals(0)
+                                .clamping(egui::SliderClamping::Edits),
+                        )
                         .changed()
                     {
                         set_vector_field(&mut vector, key, v);
@@ -406,7 +410,11 @@ fn show_world_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .on_hover_text(format!("schema: {key}"));
                     let mut v = strat.get(key).round();
                     if ui
-                        .add(egui::Slider::new(&mut v, 0.0..=100.0).fixed_decimals(0))
+                        .add(
+                            egui::Slider::new(&mut v, 0.0..=100.0)
+                                .fixed_decimals(0)
+                                .clamping(egui::SliderClamping::Edits),
+                        )
                         .changed()
                     {
                         set_strategic_field(&mut strat, key, v);
@@ -506,60 +514,56 @@ fn show_system_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                 ui.label(RichText::new("Actions").strong());
                 ui.end_row();
 
-                let systems: Vec<_> = state.sector.economy.systems.clone();
-                for sy in &systems {
+                // Wider lists would push "Open" of a changed row out of a small window.
+                let width = 130.0;
+                let (mut changed, mut open) = (false, None);
+                for sy in &state.sector.economy.systems {
                     let id = sy.system_id.clone();
                     ui.monospace(id.as_str());
 
                     // tithe
                     let mut tithe = sy.tithe_status;
                     let active_tithe = state.system_tithe_overrides.contains_key(&id);
-                    ui_kit::combo(("tithe_cb", id.as_str()), tithe_label(tithe)).show_ui(
-                        ui,
-                        |ui| {
+                    ui_kit::combo(("tithe_cb", id.as_str()), tithe_label(tithe))
+                        .width(width)
+                        .show_ui(ui, |ui| {
                             for t in TITHE_STATES {
                                 ui.selectable_value(&mut tithe, *t, tithe_label(*t));
                             }
-                        },
-                    );
+                        });
                     if tithe != sy.tithe_status {
                         state.system_tithe_overrides.insert(id.clone(), tithe);
-                        state.note_catalog_edit();
-                        state.recompute_economy();
+                        changed = true;
                     }
 
                     // supply
                     let mut supply = sy.supply_risk;
                     let active_supply = state.system_supply_overrides.contains_key(&id);
-                    ui_kit::combo(("supply_cb", id.as_str()), supply_label(supply)).show_ui(
-                        ui,
-                        |ui| {
+                    ui_kit::combo(("supply_cb", id.as_str()), supply_label(supply))
+                        .width(width)
+                        .show_ui(ui, |ui| {
                             for r in SUPPLY_RISKS {
                                 ui.selectable_value(&mut supply, *r, supply_label(*r));
                             }
-                        },
-                    );
+                        });
                     if supply != sy.supply_risk {
                         state.system_supply_overrides.insert(id.clone(), supply);
-                        state.note_catalog_edit();
-                        state.recompute_economy();
+                        changed = true;
                     }
 
                     // strategic priority
                     let mut prio = sy.strategic_priority;
                     let active_prio = state.system_priority_overrides.contains_key(&id);
-                    ui_kit::combo(("prio_cb", id.as_str()), priority_label(prio)).show_ui(
-                        ui,
-                        |ui| {
+                    ui_kit::combo(("prio_cb", id.as_str()), priority_label(prio))
+                        .width(width)
+                        .show_ui(ui, |ui| {
                             for p in PRIORITIES {
                                 ui.selectable_value(&mut prio, *p, priority_label(*p));
                             }
-                        },
-                    );
+                        });
                     if prio != sy.strategic_priority {
                         state.system_priority_overrides.insert(id.clone(), prio);
-                        state.note_catalog_edit();
-                        state.recompute_economy();
+                        changed = true;
                     }
 
                     ui.label(if sy.surplus_resources.is_empty() {
@@ -585,18 +589,24 @@ fn show_system_override_editor(ui: &mut Ui, state: &mut BuilderState) {
                             state.system_tithe_overrides.remove(&id);
                             state.system_supply_overrides.remove(&id);
                             state.system_priority_overrides.remove(&id);
-                            state.note_catalog_edit();
-                            state.recompute_economy();
+                            changed = true;
                         }
                         if ui
                             .button("Open  →")
                             .on_hover_text("Jump to the System tab for this system")
                             .clicked()
                         {
-                            state.focus_entity(EntityRef::System(id.clone()));
+                            open = Some(EntityRef::System(id));
                         }
                     });
                     ui.end_row();
+                }
+                if changed {
+                    state.note_catalog_edit();
+                    state.recompute_economy();
+                }
+                if let Some(system) = open {
+                    state.focus_entity(system);
                 }
             });
     });
@@ -925,11 +935,11 @@ fn show_world_type_rows(ui: &mut Ui, cfg: &mut EconomyConfig, changed: &mut bool
                 cfg.by_world_type.remove(&k);
                 *changed = true;
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let key = egui::Id::new("economy_world_type_new_buf");
                 ui.label("Add world type:");
-                let new = crate::builder::panels::new_entry_field(ui, key, "type, then Enter");
-                if let Some(new) = new.filter(|new| !cfg.by_world_type.contains_key(new)) {
+                let taken = |new: &str| cfg.by_world_type.contains_key(new);
+                if let Some(new) = super::new_entry_field(ui, key, "type, then Enter", taken) {
                     cfg.by_world_type.insert(new, ResourceVector::default());
                     *changed = true;
                 }

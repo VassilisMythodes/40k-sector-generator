@@ -125,7 +125,7 @@ fn paint_primary(ui: &Ui, rect: Rect, font: &FontId, label: &str, t_hover: f32, 
 
     // 4) Hairline accent border, brighter on hover.
     painter.rect_stroke(
-        face,
+        face.shrink(0.5),
         r,
         Stroke::new(1.0, design::accent_bright(ui, 0.15 + 0.25 * t_hover)),
     );
@@ -164,7 +164,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let track = design::lerp_color(off_track, design::accent(ui), t);
     painter.rect_filled(rect, radius, track);
     painter.rect_stroke(
-        rect,
+        rect.shrink(0.5),
         radius,
         Stroke::new(1.0, Color32::from_black_alpha(60)),
     );

@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{RichText, Ui};
+use egui::{Color32, RichText, Ui};
 
 use sectorforge::faction_style::faction_style_rgb_by_id;
 use sectorforge::ids::SystemId;
@@ -299,13 +299,20 @@ fn show_cluster_list(ui: &mut Ui, state: &mut BuilderState, subs: &[Subsector]) 
                 if state.subsector_colour_overrides.contains_key(s.id.as_ref()) {
                     flags.push("custom colour");
                 }
+                let own = state.subsector_colour_overrides.get(s.id.as_ref());
+                let [r, g, b] = own
+                    .copied()
+                    .unwrap_or_else(|| default_subsector_colour(&state.sector, s));
                 // §BEAUTY: animated selectable plate. Two-line row — the summary
                 // line over a dim override-flags subline — so the closure opens a
                 // vertical. Flag text/colour are meaning-bearing and preserved.
                 let (resp, _) = card::selectable_plate(ui, ("sub_row", &s.id), selected, |ui| {
                     ui.vertical(|ui| {
                         ui.style_mut().wrap_mode = None;
-                        ui.label(RichText::new(line));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(Color32::from_rgb(r, g, b), "●");
+                            ui.label(RichText::new(line));
+                        });
                         if !flags.is_empty() {
                             ui.colored_label(
                                 palette::chrome_text_dim(),
@@ -415,7 +422,7 @@ fn show_capital_override(ui: &mut Ui, state: &mut BuilderState, target: &Subsect
         .subsector_capital_overrides
         .get(sub_id.as_str())
         .cloned();
-    ui_kit::section(ui, "Capital (§SUB4)", |ui| {
+    ui_kit::section(ui, "Capital", |ui| {
         labeled(
             ui,
             "Capital system",
@@ -497,7 +504,7 @@ fn show_colour_override(ui: &mut Ui, state: &mut BuilderState, target: &Subsecto
         .get(sub_id.as_str())
         .copied()
         .unwrap_or(default_rgb);
-    ui_kit::section(ui, "Colour (§SUB5)", |ui| {
+    ui_kit::section(ui, "Colour", |ui| {
         labeled(
             ui,
             "Subsector colour",
@@ -549,7 +556,7 @@ fn show_manual_reassign(
     target: &Subsector,
     subs: &[Subsector],
 ) {
-    ui.label(RichText::new("Move systems (§SUB3)").strong())
+    ui.label(RichText::new("Move systems").strong())
         .on_hover_text("Reassign individual systems to another subsector. Manual moves survive reclustering (schema: subsector_system_overrides).");
     if subs.len() <= 1 {
         ui_kit::placeholder(
@@ -772,6 +779,24 @@ mod tests {
         let subs_after = build_with_overrides(&state);
         // With smaller target the algorithm should produce more clusters.
         assert!(subs_after.len() >= subs_default.len());
+    }
+
+    #[test]
+    fn the_list_shows_the_colour_of_a_subsector() {
+        let mut state = blank(8, 8);
+        let at = HexCoord { q: 1, r: 1 };
+        state.sector.add_system(at, "Alpha").unwrap();
+        let id = current_subsectors(&mut state)[0].id.to_string();
+        state.subsector_colour_overrides.insert(id, [1, 2, 3]);
+        let picture = egui::Context::default().run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut state));
+        });
+        assert!(picture.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "●" => {
+                t.galley.job.sections[0].format.color == Color32::from_rgb(1, 2, 3)
+            }
+            _ => false,
+        }));
     }
 
     #[test]

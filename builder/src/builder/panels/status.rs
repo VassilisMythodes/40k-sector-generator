@@ -99,7 +99,7 @@ fn render_derivations(ui: &mut egui::Ui, state: &BuilderState) {
     let derived = led.fingerprints.len();
     ui.separator();
     ui.label(mono(format!("deriv {derived}")))
-        .on_hover_text("Live overlays (§39) with a cached value this session.");
+        .on_hover_text("Reports and map overlays that were computed in this session.");
     let stale = led.stale_count();
     if stale > 0 {
         let names: Vec<&str> = led.stale.iter().map(|k| k.key()).collect();

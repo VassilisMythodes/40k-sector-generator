@@ -288,7 +288,7 @@ fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
         labeled(
             ui,
             "Draw systems",
-            "Draw each system on the sector map (schema: render_systems).",
+            "Also write one PNG for each system, in the folder “systems” (schema: render_systems).",
             |ui| {
                 changed |= widgets::toggle(ui, &mut bm.render_systems).changed();
             },

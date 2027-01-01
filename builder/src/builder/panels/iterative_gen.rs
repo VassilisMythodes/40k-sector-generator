@@ -1447,11 +1447,9 @@ pub(crate) fn cancel(state: &mut BuilderState) {
     state.feedback.last_command_error = None;
 }
 
-/// ✔ Commit — **Phase C1 new-project commit.**
-///
-/// On commit the wizard materialises a brand-new project:
-/// 1. ensure a destination folder is chosen (rfd picker, mirroring the random
-///    wizard) — required to write into;
+/// ✔ Commit. The wizard materialises a brand-new project:
+/// 1. ensure a destination folder is chosen ([`dialogs::new_project_parent`], as in the
+///    random wizard) — required to write into;
 /// 2. hand off to [`BuilderState::commit_new_project`], which runs the **full**
 ///    pipeline off-thread through `Stage::LAST` with the session nonces. When the
 ///    sector arrives, [`show_committing`] writes the project tree (config + catalogs +

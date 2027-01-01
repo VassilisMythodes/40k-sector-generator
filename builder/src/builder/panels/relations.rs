@@ -240,12 +240,15 @@ fn show_matrix_grid(ui: &mut Ui, state: &mut BuilderState) {
         return;
     }
     let selected = state.relations_panel.selected_pair.clone();
+    // Shows also without the mouse that the table goes on at the side.
+    let bars = &mut ui.spacing_mut().scroll;
+    bars.dormant_handle_opacity = bars.active_handle_opacity;
     egui::ScrollArea::horizontal()
         .id_salt("rel_grid_scroll")
         .show(ui, |ui| {
             egui::Grid::new("rel_grid")
                 .striped(true)
-                .min_col_width(64.0)
+                .min_col_width(0.0)
                 .show(ui, |ui| {
                     ui.label(RichText::new("Faction A").strong())
                         .on_hover_text("First faction in the pair — click to select the row");
@@ -266,10 +269,9 @@ fn show_matrix_grid(ui: &mut Ui, state: &mut BuilderState) {
                         .on_hover_text("Mutual fear, 0–100 (schema: metrics.fear)");
                     ui.label(RichText::new("Rivalry").strong())
                         .on_hover_text("Competitive rivalry, 0–100 (schema: metrics.rivalry)");
-                    ui.label(RichText::new("").strong());
                     ui.end_row();
 
-                    for rel in state.sector.relations.pairs.clone() {
+                    for rel in &state.sector.relations.pairs {
                         let pair = (rel.a.clone(), rel.b.clone());
                         let is_selected = selected.as_ref() == Some(&pair);
                         if ui
@@ -297,13 +299,6 @@ fn show_matrix_grid(ui: &mut Ui, state: &mut BuilderState) {
                         ui.label(metric_text(rel.metrics.trust));
                         ui.label(metric_text(rel.metrics.fear));
                         ui.label(metric_text(rel.metrics.rivalry));
-                        if ui
-                            .button("✏  Edit")
-                            .on_hover_text("Open this pair in the editor on the right")
-                            .clicked()
-                        {
-                            state.relations_panel.selected_pair = Some(pair.clone());
-                        }
                         ui.end_row();
                     }
                 });
@@ -353,7 +348,10 @@ fn metric_text(v: u8) -> RichText {
 fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
     ui.label(RichText::new("Pair editor").strong());
     let Some(pair) = state.relations_panel.selected_pair.clone() else {
-        ui_kit::placeholder(ui, "Pick a pair in the matrix on the left to edit it.");
+        ui_kit::placeholder(
+            ui,
+            "Click a faction in the matrix on the left to edit that pair.",
+        );
         return;
     };
     let Some(rel) = state
@@ -754,10 +752,6 @@ fn u8_slider(ui: &mut Ui, label: &str, help: &str, field: &mut Option<u8>, deriv
         if resp.changed() {
             *field = Some(value);
             changed = true;
-        }
-        // The derived value of a pinned dial is the pin itself.
-        if !enabled {
-            ui.colored_label(palette::chrome_text_dim(), format!("rules say: {derived}"));
         }
     });
     changed
