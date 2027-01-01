@@ -93,6 +93,19 @@ fn side_length<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Err
     Ok(side)
 }
 
+/// Refuses a place far outside every map, because an export draws the whole way there.
+fn place_near_map<'de, D: serde::Deserializer<'de>>(input: D) -> Result<HexCoord, D::Error> {
+    const FARTHEST: u32 = 100_000;
+    let place @ HexCoord { q, r } = HexCoord::deserialize(input)?;
+    if q.unsigned_abs().max(r.unsigned_abs()) > FARTHEST {
+        let message = format!(
+            "a system at ({q}, {r}) is too far away; a coordinate can be at most {FARTHEST}"
+        );
+        return Err(serde::de::Error::custom(message));
+    }
+    Ok(place)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -165,6 +178,7 @@ pub struct GeneratedSystem {
     pub id: SystemId,
     pub index: usize,
     pub name: Arc<str>,
+    #[serde(deserialize_with = "place_near_map")]
     pub coord: HexCoord,
     #[serde(default)]
     pub kind: SystemKind,
@@ -1382,6 +1396,22 @@ mod tests {
         };
         assert!(read(MAX_SECTOR_DIM).is_ok());
         assert!(read(MAX_SECTOR_DIM + 1).is_err());
+    }
+
+    #[test]
+    fn a_place_far_outside_the_map_is_refused() {
+        let read = |q| {
+            let mut sector = GeneratedSector::empty("a", "a", "a", 4, 4);
+            let coord = HexCoord { q, r: 0 };
+            let system = GeneratedSystem::new_at(SystemId::new("sys-0001"), 1, coord, "A");
+            sector.systems.push(system);
+            serde_json::from_str::<GeneratedSector>(&serde_json::to_string(&sector).unwrap())
+        };
+        // A place beside the map opens, so that it can be seen and repaired.
+        assert!(read(-100_000).is_ok());
+        for q in [100_001, i32::MAX, i32::MIN] {
+            assert!(read(q).is_err());
+        }
     }
 
     #[test]

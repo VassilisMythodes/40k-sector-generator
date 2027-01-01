@@ -10,7 +10,7 @@
 use camino::Utf8PathBuf;
 use egui::RichText;
 
-use sectorforge::diff::SectorDiff;
+use sectorforge::diff::{conflict_text, SectorDiff};
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
@@ -507,6 +507,9 @@ fn show_systems(ui: &mut egui::Ui, d: &SectorDiff) {
                         c.occupier_before.as_ref().map(ToString::to_string),
                         c.occupier_after.as_ref().map(ToString::to_string),
                     );
+                    if let (Some(a), Some(b)) = (&c.conflict_before, &c.conflict_after) {
+                        ui.label(format!("  conflict: {}", conflict_text(a, b)));
+                    }
                     for f in &c.primary_factions_added {
                         ui.label(format!("  + primary faction {f}"));
                     }
@@ -539,6 +542,9 @@ fn show_systems(ui: &mut egui::Ui, d: &SectorDiff) {
                                     "contested {} → {}",
                                     w.contested_before, w.contested_after
                                 ));
+                            }
+                            if let (Some(a), Some(b)) = (&w.conflict_before, &w.conflict_after) {
+                                bits.push(format!("conflict: {}", conflict_text(a, b)));
                             }
                             if !w.claims_added.is_empty() || !w.claims_removed.is_empty() {
                                 bits.push(format!(

@@ -46,6 +46,13 @@ pub(super) fn generate_worlds_for_system(
     } else {
         sys_rng.gen_range(min_w as u64..=max_w as u64) as usize
     };
+    let most = u8::MAX; // because of `orbit`
+    if world_count > most.into() {
+        return Err(SectorError::InvalidConfig(format!(
+            "sectorforge.toml: min_worlds_per_system and max_worlds_per_system give a system \
+             {world_count} worlds; at most {most} are possible"
+        )));
+    }
 
     let mut used_world_types: BTreeSet<crate::worlds::WorldType> = BTreeSet::new();
     let mut worlds: Vec<GeneratedWorld> = Vec::with_capacity(world_count);
@@ -179,7 +186,7 @@ fn pick_features(
     star_colour: StarColour,
     rng: &mut ChaCha8Rng,
 ) -> Vec<NotableFeature> {
-    let mut chosen: Vec<NotableFeature> = Vec::with_capacity(target_count);
+    let mut chosen: Vec<NotableFeature> = Vec::new();
     let mut seen: BTreeSet<NotableFeature> = BTreeSet::new();
 
     if let Some(f) = &cand.primary_feature {

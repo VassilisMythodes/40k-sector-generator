@@ -413,7 +413,7 @@ fn grow_blob(
     occupied: &mut BTreeSet<(i32, i32)>,
     rng: &mut rand_chacha::ChaCha8Rng,
 ) -> Vec<HexCoord> {
-    let mut hexes: Vec<HexCoord> = Vec::with_capacity(target);
+    let mut hexes: Vec<HexCoord> = Vec::new();
     let mut queue: VecDeque<HexCoord> = VecDeque::new();
     let in_bounds = |c: HexCoord| c.q >= 0 && c.r >= 0 && c.q < width && c.r < height;
 

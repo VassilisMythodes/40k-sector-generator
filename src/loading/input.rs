@@ -184,6 +184,8 @@ pub fn load_project(project_dir: &Utf8Path) -> Result<ProjectInput, SectorError>
     } else {
         config.history.clone()
     };
+    let file = config.inputs.history.as_deref();
+    check_events(file.unwrap_or("sectorforge.toml"), &history, &config)?;
 
     let personae = if let Some(rel) = &config.inputs.personae {
         let text = read_relative(&root_dir, rel, &mut digests)?;
@@ -259,6 +261,29 @@ pub fn check_inside(file: &str, rel: &str) -> Result<(), SectorError> {
         file,
         format!("path escapes project root: {rel}"),
     ))
+}
+
+/// Refuses event rules in `file` that could fill the memory: an event takes about 1.5 KB.
+pub fn check_events(
+    file: &str,
+    history: &crate::history::HistoryConfig,
+    config: &AppConfig,
+) -> Result<(), SectorError> {
+    const MOST: u64 = 5_000_000;
+    let g = &config.generation;
+    let cells = u64::from(g.sector_width) * u64::from(g.sector_height);
+    let systems = cells.min(g.system_count as u64);
+    let rules = history.event_rules.iter();
+    let events: u64 = rules.map(|rule| u64::from(rule.minimum_events)).sum();
+    if events.saturating_mul(systems) <= MOST {
+        return Ok(());
+    }
+    let message = format!(
+        "the event rules ask for {events} events in a system (minimum_events); \
+         with {systems} systems at most {} are possible",
+        MOST / systems
+    );
+    Err(SectorError::config_parse(file, message))
 }
 
 fn read_relative(

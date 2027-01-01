@@ -380,8 +380,9 @@ pub fn export_bundle_with_progress(
     write_markdown(sector, &out_dir)?;
 
     if let Some(src) = data_dir {
-        let dest = sector_dir.join("data");
-        copy_dir_filtered(src, &dest)?;
+        fs::copy_dir(src, &sector_dir.join("data"), |path, is_dir| {
+            path == sector_dir || (!is_dir && is_image_path(path))
+        })?;
     }
     Ok(())
 }
@@ -408,33 +409,6 @@ pub fn sanitize_dir_name(name: &str) -> String {
     } else {
         cleaned
     }
-}
-
-fn copy_dir_filtered(src: &Utf8Path, dest: &Utf8Path) -> Result<(), SectorError> {
-    fs::create_dir_all(dest).map_err(|e| SectorError::io(dest.as_str(), e))?;
-    let entries = fs::read_dir(src).map_err(|e| SectorError::io(src.as_str(), e))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| SectorError::io(src.as_str(), e))?;
-        let file_name = entry.file_name();
-        let name = match file_name.to_str() {
-            Some(s) => s.to_string(),
-            None => continue,
-        };
-        let src_path = src.join(&name);
-        let dest_path = dest.join(&name);
-        let file_type = entry
-            .file_type()
-            .map_err(|e| SectorError::io(src_path.as_str(), e))?;
-        if file_type.is_dir() {
-            copy_dir_filtered(&src_path, &dest_path)?;
-        } else if file_type.is_file() {
-            if is_image_path(&src_path) {
-                continue;
-            }
-            fs::copy(&src_path, &dest_path).map_err(|e| SectorError::io(src_path.as_str(), e))?;
-        }
-    }
-    Ok(())
 }
 
 fn is_image_path(path: &Utf8Path) -> bool {

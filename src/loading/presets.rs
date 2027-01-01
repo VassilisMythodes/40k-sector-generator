@@ -126,6 +126,7 @@ pub fn scaffold(
     }
     fs::create_dir_all(dest).map_err(|e| SectorError::io(dest.as_str(), e))?;
 
+    let skip = |path: &Utf8Path, _| path == dest || path.file_name() == Some("preset.toml");
     if let Some(base_rel) = &meta.inherits {
         let base = presets_dir.join(base_rel);
         if !fs::is_dir(&base) {
@@ -133,9 +134,9 @@ pub fn scaffold(
                 "preset '{preset_id}' inherits from '{base_rel}' but that path does not exist"
             )));
         }
-        copy_dir_recursive(base.as_path(), dest, &|name| name != "preset.toml")?;
+        fs::copy_dir(&base, dest, skip)?;
     }
-    copy_dir_recursive(src.as_path(), dest, &|name| name != "preset.toml")?;
+    fs::copy_dir(&src, dest, skip)?;
 
     if !fs::exists(dest.join("sectorforge.toml")) {
         return Err(SectorError::InvalidConfig(format!(
@@ -150,36 +151,6 @@ pub fn scaffold(
         let rewritten = rewrite_seed(&text, seed);
         fs::write(toml_path.as_path(), rewritten)
             .map_err(|e| SectorError::io(toml_path.as_str(), e))?;
-    }
-    Ok(())
-}
-
-fn copy_dir_recursive<F>(src: &Utf8Path, dest: &Utf8Path, accept: &F) -> Result<(), SectorError>
-where
-    F: Fn(&str) -> bool,
-{
-    fs::create_dir_all(dest).map_err(|e| SectorError::io(dest.as_str(), e))?;
-    let entries = fs::read_dir(src).map_err(|e| SectorError::io(src.as_str(), e))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| SectorError::io(src.as_str(), e))?;
-        let name = match entry.file_name().to_str() {
-            Some(s) => s.to_string(),
-            None => continue,
-        };
-        if !accept(&name) {
-            continue;
-        }
-        let src_path = src.join(&name);
-        let dest_path = dest.join(&name);
-        let file_type = entry
-            .file_type()
-            .map_err(|e| SectorError::io(src_path.as_str(), e))?;
-        if file_type.is_dir() {
-            copy_dir_recursive(&src_path, &dest_path, accept)?;
-        } else if file_type.is_file() {
-            fs::copy(src_path.as_path(), dest_path.as_path())
-                .map_err(|e| SectorError::io(src_path.as_str(), e))?;
-        }
     }
     Ok(())
 }
@@ -342,5 +313,10 @@ mod tests {
         assert!(toml.contains("seed = \"new\""));
         assert!(dest.join("data/sub/x.toml").exists());
         assert!(!dest.join("preset.toml").exists());
+
+        let inside = preset.join("data/own");
+        scaffold(&presets, "p1", &inside, None).unwrap();
+        assert!(inside.join("data/sub/x.toml").exists());
+        assert!(!inside.join("data/own").exists());
     }
 }
