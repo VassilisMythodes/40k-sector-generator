@@ -228,13 +228,20 @@ by itself, so a save after every major step is a habit worth forming.
 In the same box is **Save all** — the one-button "flush everything" (§PF5). It
 saves every open file editor *and* the whole project (catalogues + sector) in a
 single click. **Ctrl+S** (**Cmd+S** on macOS) does the same from every tab, also in
-the middle of typing, and asks for a folder if the project has none yet. Plain
+the middle of typing, and asks for a folder if the project has none yet. On the
+SEGMENTUM tab it saves that document too, and asks for a name once if it is new. Plain
 **Save** leaves the raw files that you are hand-editing (§1.4) open, unsaved and
 marked.
 
 A save leaves a file alone that already says the same, so its comments stay. A
 list that the project did not have gets its usual file at your first edit (the
 hooks go to `data/hooks.toml`) and is saved with the project.
+
+If the sector was saved in another workspace, tab or program, the builder opens the
+new version, says so, and undo starts again from there. With unsaved changes of your
+own it asks instead: **Reload from disk** or **Keep in-memory edits**. No save
+overwrites a change that you have not seen, nor a sector in the output folder that is
+not open here; a message names the file.
 
 > **Tip.** The status footer shows a `dirty` indicator whenever the in-memory
 > state or an open raw file has changes that have not been written to disk. After
@@ -432,7 +439,8 @@ on screen. (`Ctrl+Z` does not take them back: pick the old value again.)
     to see its key) — `GM dark`, `Print (mono)`, `Imperial archive`,
     `Navis tactical`, `Inquisition (redacted)`, `Subsector political`. Pick one
     and the live map *and* the PNG/SVG export retint immediately (both read the
-    same `outputs.bitmap.theme`).
+    same `outputs.bitmap.theme`). If you have colours or settings of your own, a
+    question comes first, because the new theme replaces them.
   - **Route legend (§T4).** A small Stable / Unstable / Hazardous / Perilous
     swatch strip plus the active line style / legend / symbols. It is painted
     from the current theme's route colours, so it updates the instant you change
@@ -558,7 +566,7 @@ SYSTEM, make sure `Velikan` is the focused system, and expand the **Worlds**
 collapsing header. Click **➕ Add world**.
 
 A new blank world, named after the system and its orbit (e.g. `Velikan V`), is
-appended to the system. The section shows a `→ <name>` link for it — click that
+appended to the system. It has the colour of the star, or white without one. The section shows a `→ <name>` link for it — click that
 link to jump straight into the WORLD tab with the new world selected. Rename it
 from the **Identity** section, then set its classification, environment and
 society fields the same way you edited the generated one.
@@ -746,7 +754,8 @@ For each: arm **ADD SYSTEM** in the MAP toolbox, click the hex, type the
 name, hit **Place**, then **SELECT** to disarm.
 
 Once they exist, run **Regenerate here** (in **Generate one
-system here**) on each from the SYSTEM tab. They keep their names.
+system here**) on each from the SYSTEM tab. They keep their names, and a new system
+gets one that no other system has.
 
 For all systems in a box of hexes at once, open **PROJECT → Generation → Rebuild
 part of the map** (§G5), enter the edges of the box, and click **Rebuild these
@@ -864,8 +873,8 @@ subsector. The controls are:
 - **Capital** (§SUB4) — pick a manual capital per subsector
   from the dropdown.
 - **Colour** (§SUB5) — open the **Subsector colour** picker to give a
-  subsector a colour of its own in this tab. The MAP and the exports do not
-  show it.
+  subsector a colour of its own in this tab; the dot in its row of the list shows
+  it. The MAP and the exports do not.
 
 After such a change a **🗑 Clear all overrides** button appears in the recluster
 bar. It drops every manual move, capital, and colour override at once, so it asks you
@@ -983,8 +992,11 @@ Click **CONTROL**. The panel shows:
 Click **ECONOMY**, then **↺ Re-derive economy** at the top. The sign beside the
 button says how the figures stand: *Not derived yet — click Re-derive*, *Older than
 your last changes — click Re-derive*, or *Figures up to date*. Figures that came
-with an opened or generated project wait for this button after an edit. It also
-replaces figures that you set by hand before you last opened the project. Below it:
+with an opened or generated project wait for this button after an edit. Figures that
+you set by hand stay, also after you have saved the project and opened it again. (In
+a project that was last saved by an older version the button replaces them.) They
+belong to their world or system: a later one with the same number does not get them.
+Below it:
 
 - **Per-world production** — pick a world and edit its raw resources and its
   strategic output.
@@ -1050,7 +1062,9 @@ a click on the brass button at its top, also in a **Random sector…** project
 §BR, §ST, §M).
 
 - **PERSONAE** (§PER1..§PER5) — named NPCs per faction presence. **✏ Copy to
-  hand-written persona** makes your own from a generated one.
+  hand-written persona** makes your own from a generated one. Its **Place** is a system
+  or `system/world`, typed or picked from the sector; on a system alone the persona
+  counts as its sovereign.
 - **HOOKS** (§HK1..§HK6) — plot hook templates that condition on the model state.
 - **PROSE** (§PR1..§PR4) — an overview of the sector and a gazetteer text for each
   system. **Open in System tab →** below the list leads to the picked one.
@@ -1120,7 +1134,7 @@ click-to-expand tree.
    changes** to collapse those strata, and raise **Smallest faction change** to
    drop projection-power movements below the threshold as noise. **Top faction
    changes** caps the faction list.
-3. Click **Compute diff**. The result appears below as a tree of strata
+3. Click **Compute diff**. The tab scrolls to the result, a tree of strata
    (§DF3) — **Systems**, **Routes**, **Factions**, **Regions**, **Relations**,
    **Economy** — most headers showing `+added −removed ~changed` counts. Expand
    a header to see per-entity rows; expand a changed system to see its control
@@ -1198,14 +1212,16 @@ joined by inter-sector warp links.
    override, title override). **➕ Add child** appends one with the first free
    name and place; use **Pick…** to choose its project folder (in a browser, from
    the page's list). A child's **🗑 Remove** asks you to confirm. The **Super-grid
-   layout** (§SG1) shows slot occupancy and flags duplicate slots in red. **Save
-   segmentum.toml** writes the document back to disk.
+   layout** (§SG1) shows slot occupancy and flags duplicate slots in red, up to 64
+   columns and rows. **Save segmentum.toml** writes the document back to disk.
 3. **Compose** (§SG2), above the setup: click **Choose output folder…**, then
    **▶ Compose**, which needs a project for every child. Composition runs
    off-thread — below a progress bar you read what it does, for example *Sector 1
-   of 2, child-1: drawing its system maps… 448 of 2524*. **■ Cancel** gives up on
-   a long run; until the end, the buttons at the top are locked. In a browser
-   there is no folder to choose: the result goes to `/Projects/<segmentum id>`.
+   of 2, child-1: drawing its system maps… 448 of 2524*. **■ Cancel** stops a long
+   run before the next file; what is written already stays, and the message names the
+   folder. Until the end, the buttons at the top are locked. In a browser there is no
+   folder to choose: the result goes to `/Projects/<segmentum id>`, and a cancelled run
+   writes nothing.
    Composing makes the links new, so export first (step 6) to keep your changes
    to them.
 4. **Composed summary** (§SG3): once compose finishes (or you **Open composed
@@ -1248,8 +1264,8 @@ the **live in-memory sector**, into a folder you choose.
    `sectorforge.toml` on the next save. **Export bundle** (§EX1) writes the
    enabled formats (and the manifest) for the live sector. Bundles and reports are
    written in the background, with a progress bar, a line that says what comes at
-   the moment, and a **■ Cancel** button; the other export buttons wait until the
-   end. Then a green line below the buttons tells the result, or a red one what
+   the moment, and a **■ Cancel** button, which stops before the next file (what is
+   written already stays); the other export buttons wait until the end. Then a green line below the buttons tells the result, or a red one what
    went wrong; it stays until the next export.
 3. **Image (PNG) settings** (§EX3): **Sector map zoom** (1–8) and **System map
    zoom** (1–5), **Draw systems** (one PNG per system, see §4.4), **Shade
@@ -1367,7 +1383,8 @@ Every structural edit goes through the command bus (R4) and is undoable.
 
 One click is one step, also when it changes many things, like an operation on a
 selection or the removal of a system with its worlds and routes. One drag of a
-slider or a number is one step, too. An edit that changes nothing leaves none.
+slider, or one visit of a field, is one step, too. An edit that changes nothing leaves
+none. While you hold a mouse button down, the shortcuts wait.
 Undo puts a deleted thing back at its old place in the list.
 
 While the cursor stands in a field, `Ctrl+Z` only takes back what you typed there.
@@ -1453,7 +1470,8 @@ on FACTIONS. These jump to the tab without changing what is selected inside it.
 
 Press **Ctrl+K** (Windows/Linux) or **Cmd+K** (macOS) to open the **command
 palette** — a centered fuzzy-search box over every tab and action. Type to
-filter, **↑ / ↓** to move the highlight, **Enter** to run the highlighted
+filter (names with a word that starts like that come first), **↑ / ↓** to move the
+highlight, **Enter** to run the highlighted
 entry, **Esc** (or a click on the dimmed page) to close. Selecting a tab jumps
 there; **Auto-assign archetypes** (§AR2) and **Derive baseline intel** (§I3) run
 at once and can be undone; an entry with `…`, such as **Add system… (go to MAP)**,

@@ -29,4 +29,4 @@ history, but not kept up to date with later code.
 | Doc | What it is |
 |---|---|
 | [IMPROVEMENT_REVIEW.md](IMPROVEMENT_REVIEW.md) | Agentic full-workspace code-quality review (2026-06-05); findings deduped into themes with per-area tables. |
-| [TEST_GAPS.md](TEST_GAPS.md) | Test-gap audit (2026-06-07) from a 28-agent workflow; 88 confirmed zero-coverage gaps plus two real bugs found as a side effect. |
+| [TEST_GAPS.md](TEST_GAPS.md) | Test-gap audit (2026-06-07), brought up to date since: the places that still have no test. |

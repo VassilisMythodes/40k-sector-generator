@@ -884,8 +884,11 @@ E3.   [DONE] Per-system tithe_status / supply_risk / strategic_priority
       system_priority_overrides}` (all `BTreeMap<SystemId, ...>` side-tables).
       Overrides are pinned after the auto-derived pass; the "↺  Back to auto"
       button drops all three for that system. An "Open  →" deep-link focuses
-      the row in the SYSTEM tab.
-      Covered by `system_overrides_pin_after_recompute`.
+      the row in the SYSTEM tab. `sector.json` marks the figures that E1..E3
+      set (`own_vector`, `own_output`, `own_tithe`, `own_risk`,
+      `own_priority`), so they stay after the project is opened again.
+      Covered by `system_overrides_pin_after_recompute` and
+      `figures_set_by_hand_come_back_with_the_file`.
 
 E4.   [DONE] Stranded recompute on every edit + map indicator.
       `recompute_economy` runs after every E1..E3 mutation. An edit in another

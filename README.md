@@ -43,7 +43,7 @@ A generated sector is a single `GeneratedSector` — a named, seeded N×N hex-gr
 - **Factions** — the powers contesting the sector (Imperium, Chaos, the xenos races, criminal/merchant/rebel groups). Modelled as a three-level hierarchy (faction → subfaction → force), each with a typed faction kind (~34 known kinds plus an `Unknown` escape hatch), a disposition, the systems/worlds it occupies, and an aggregated multi-dimensional power profile.
 - **Routes (warp lanes & webway)** — the navigable links between systems: Warp travel lanes plus the hidden Aeldari Webway. Each route connects two systems with a distance, a route type (`StableWarpLane` / `ChartedPassage` / `SecretPassage` / `Webway` / `BlackShip` / `SmugglingLane`), a stability rating (`Stable` … `Perilous`), and per-faction route control. The last three types are hidden lanes visible only to their owning faction.
 - **Regions (warp-phenomena overlay)** — large-scale warp/territory phenomena painted across the map (warp storms, blessed zones, dead zones, …). Each region is a named blob of hex cells with a condition that biases nearby route stability and world generation and tints the map. This overlay is built *before* routes so routes react to it.
-- **Subsectors** — a *derived* spatial partition (not a hand-authored entity): the sector's systems are grouped into clusters of ~12 neighbouring systems each (`DEFAULT_TARGET_SYSTEMS_PER_SUBSECTOR`), and each cluster classifies its routes as internal vs. border, resolves a controlling faction plus a capital system/world, and carries a deterministic summary. Subsector cluster borders are drawn on the PNG and SVG maps (when the active map theme's `show_subsector_borders` is on), feed the `analyze` dashboard's per-subsector variety report, and seed subsector chronicle events.
+- **Subsectors** — a *derived* spatial partition (not a hand-authored entity): the sector's systems are grouped into clusters of ~12 neighbouring systems each (`DEFAULT_TARGET_SYSTEMS_PER_SUBSECTOR`), and each cluster classifies its routes as internal vs. border, resolves a controlling faction plus a capital system/world, and carries a deterministic summary. Subsector cluster borders are drawn on the maps of the programs and on the PNG and SVG files that the viewer exports (when the active map theme's `show_subsector_borders` is on); the clusters feed the `analyze` dashboard's per-subsector variety report, and seed subsector chronicle events.
 - **Presence & control** — who actually holds sway, and how openly. A faction's footprint on a world is recorded via an influence tier (`Hidden` / `Minor` / `Significant` / `Dominant`), nine presence dimensions (admin, military, orbital, economic, industrial, ideological, covert, logistics, legitimacy), and a derived dominance bucket; world- and system-level control summaries roll these up into named winners (dominant, sovereign, occupier, economic hegemon, hidden master).
 - **Claims** — the legal/ideological basis on which a faction asserts ownership of a world (Imperial mandate, treaty right, religious or dynastic right, military occupation, ancient xenos domain, rebellion, …). Each claim ties a faction to a claim type (11 kinds) and a 0–100 strength; claims drive the territorial border outlines on the map and feed the strongest-claimant "sovereign" winner.
 - **Relations (diplomacy matrix)** — how every pair of factions regards one another. Each unordered pair gets a public/secret attitude, directional per-side views, treaty status, numeric trust/fear/rivalry/economic/military/covert dimensions, and a derived tension scalar from worlds where both co-occur.
@@ -214,7 +214,7 @@ cargo run --bin sectorforge -- validate --project examples/m42_project --strict
 
 ### `generate`
 
-Generate a full sector (all configured exports) from a project directory.
+Generate a full sector (all configured exports) from a project directory. It replaces the sector in `<project>/out`, also one that was edited in the Builder; `--out` keeps it.
 
 | Flag | Meaning |
 |---|---|
@@ -222,9 +222,9 @@ Generate a full sector (all configured exports) from a project directory.
 | `--seed <SEED>` | Override the seed from `sectorforge.toml`. |
 | `--out <DIR>` | Override the output directory. |
 | `--allow-warnings` | Continue if validation produced warnings (not errors). |
-| `--heatmap <MODE>` | PNG heatmap mode: `off`, `control`, `military`, `trade`, `industrial`, `covert`, `faith`, `threat`, `intel`, `tension`, `trade_volume`, `food`, `tithe`, `supply`, `conflict`. |
+| `--heatmap <MODE>` | Heatmap of the PNG and the SVG map: `off`, `control`, `military`, `trade`, `industrial`, `covert`, `faith`, `threat`, `intel`, `tension`, `trade_volume`, `food`, `tithe`, `supply`, `conflict`. |
 | `--no-faction-fill` | Disable the per-system planet-map faction tint (the sector hex grid itself is never faction-tinted). |
-| `--theme <THEME>` | PNG map theme: `gm_dark`, `print_mono`, `imperial_archive`, `navis_tactical`, `inquisition_redacted`, `subsector_political`. |
+| `--theme <THEME>` | Theme of the PNG and the SVG map: `gm_dark`, `print_mono`, `imperial_archive`, `navis_tactical`, `inquisition_redacted`, `subsector_political`. |
 | `--constraints <PATH>` | Constraint file the generated sector must satisfy. |
 | `--max-candidates <N>` | Maximum number of candidate seeds to evaluate against the constraints. |
 | `--formats <LIST>` | Comma-separated output formats; overrides `[outputs].formats`. |
@@ -534,7 +534,7 @@ Apply an audience-targeted redaction profile and write a redacted sector plus su
 | `--out <DIR>` | Output directory for the redacted sector + summary (required). |
 | `--preset <NAME>` | Built-in briefing profile: `gm` \| `navy` \| `inquisition` \| `trader` \| `governor` \| `public` (required). |
 | `--observer <FACTION>` | Observer faction id (defaults to none for `gm` / `public`). |
-| `--min-confidence <0-100>` | Override the preset's intel confidence cutoff. |
+| `--min-confidence <0-100>` | Intel confidence cutoff, within the limits of the preset: navy at least 20, trader at least 40, inquisition at most 20; gm always 0, governor always 60, public always 80. |
 
 ```bash
 cargo run --bin sectorforge -- briefing --sector examples/m42_project/out/sector.json --preset inquisition --observer ordo_xenos --out briefing/
@@ -668,8 +668,8 @@ Selected by `[outputs].formats` in `sectorforge.toml` (token aliases: `md` = `ma
 |---|---|---|---|
 | **JSON (canonical sector)** | `out/sector.json` | `json` | The complete machine-readable sector — every system, world, faction, route, region, and overlay. The load-bearing artifact the viewer reads; **cannot be excluded**. Pretty vs. compact via `outputs.pretty_json`. |
 | **Markdown report** | `out/sector.md` | `markdown` (`md`) | Human-readable sector report. Dropped by `--light`. |
-| **PNG hex map** | `out/sector.png` | `png` (`bitmap`) | Raster hex map with legend — pointy-top odd-r grid, routes, systems, region overlay, and subsector cluster borders (when the theme's `show_subsector_borders` is on), with an embedded 5×7 bitmap font (no external font files). Resolution via `outputs.bitmap.sector_scale` (1–8). Modulated by `--heatmap`, `--theme` (`--no-faction-fill` only affects the per-system planet maps). Dropped by `--light`. |
-| **SVG hex map** | `out/sector.svg` | `svg` | Vector hex map — crisp at any zoom, with the same layout and subsector borders as the PNG. It shares the PNG's `RenderOptions` type, but the **CLI** SVG path always renders with the default theme: on the CLI the `--theme` / `--heatmap` modulators take effect on the PNG only (the viewer's SVG export *does* honor them). Dropped by `--light`. |
+| **PNG hex map** | `out/sector.png` | `png` (`bitmap`) | Raster hex map with legend — pointy-top odd-r grid, routes, systems and region overlay, with an embedded 5×7 bitmap font (no external font files). Resolution via `outputs.bitmap.sector_scale` (1–8). Modulated by `--heatmap`, `--theme` (`--no-faction-fill` only affects the per-system planet maps). Dropped by `--light`. |
+| **SVG hex map** | `out/sector.svg` | `svg` | Vector hex map — crisp at any zoom, with the same layout, theme and heatmap as the PNG (`--theme`, `--heatmap`). Dropped by `--light`. |
 | **Interactive HTML** | `out/sector.html` | `html` | One self-contained file: inlined sector JSON + inlined CSS + an inlined vanilla-JS hex renderer (pan/zoom, click-to-inspect, faction filter, heatmap toggle). No external assets — deterministic bytes. Supports a redacted player edition. Gating is by the `formats` list: dropped by `--light` or `--exclude html`. (The `[outputs.html]` table only carries theme + redaction options — it has no enable/disable toggle.) |
 
 ### Always-on / separately-gated artifacts
