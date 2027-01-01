@@ -45,6 +45,10 @@ fn disk() -> MutexGuard<'static, Disk> {
     DISK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Every start of the page walks through all folders above every file, so a tiny `.zip` with
+/// thousands of nested folders would delay each of them by half a minute.
+const DEEPEST: usize = 32;
+
 fn key(path: &Path) -> io::Result<String> {
     let text = path.to_str().ok_or(ErrorKind::InvalidInput)?;
     let mut parts = Vec::new();
@@ -55,6 +59,10 @@ fn key(path: &Path) -> io::Result<String> {
             ".." => drop(parts.pop()),
             _ => parts.push(part),
         }
+    }
+    if parts.len() > DEEPEST {
+        let why = "there are too many folders inside each other";
+        return Err(Error::new(ErrorKind::InvalidInput, why));
     }
     Ok(parts.iter().map(|p| format!("/{p}")).collect())
 }
@@ -556,9 +564,14 @@ pub fn unzip(bytes: &[u8], into: &str) -> io::Result<()> {
     } else {
         0
     };
+    let place = |(name, file): (String, _)| {
+        let path = format!("{into}/{}", &name[top..]);
+        Ok((key(Path::new(&path))?, file))
+    };
+    let files: Vec<_> = files.into_iter().map(place).collect::<io::Result<_>>()?;
     let mut disk = disk();
-    for (name, file) in files {
-        disk.insert(&key(Path::new(&format!("{into}/{}", &name[top..])))?, file)?;
+    for (key, file) in files {
+        disk.insert(&key, file)?;
     }
     Ok(())
 }
@@ -682,6 +695,18 @@ mod tests {
         }
         assert!(unzip(&bytes, "/escape/in").is_err());
         assert!(metadata("/escape/evil.txt").is_err());
+    }
+
+    #[test]
+    fn a_zip_with_too_many_nested_folders_is_refused() {
+        write("/deep/a/first.txt", "x").unwrap();
+        write(format!("/deep/a/{}", "zz".repeat(DEEPEST)), "x").unwrap();
+        let mut bytes = zip("/deep/a").unwrap();
+        while let Some(at) = bytes.windows(2).position(|w| w == b"zz") {
+            bytes[at + 1] = b'/';
+        }
+        assert!(unzip(&bytes, "/deep/b").is_err());
+        assert!(metadata("/deep/b").is_err());
     }
 
     #[test]
