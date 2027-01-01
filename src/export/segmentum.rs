@@ -677,7 +677,7 @@ fn stitch_pair(
         None => return vec![],
     };
 
-    let depth = stitch.border_depth.max(1);
+    let depth = stitch.border_depth.clamp(1, i32::MAX as u32);
 
     // Border donors: systems closest to the shared edge, in id order.
     let donors_a: Vec<(&str, u32)> = sec_a
