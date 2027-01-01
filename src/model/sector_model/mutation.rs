@@ -7,9 +7,13 @@
 //! See `docs/BUILDER_REQS.txt` §D3 and §49 for the contract.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use thiserror::Error;
 
-use crate::ids::{route_id, system_id, world_id, RouteId, SystemId, WorldId};
+use crate::conflict::ConflictState;
+use crate::history::{HistoryEntityKind, HistoryEntityRef};
+use crate::ids::{route_id, system_id, world_id, FactionId, RouteId, SystemId, WorldId};
+use crate::intel::SystemIntel;
 use crate::regions::{RegionConditionKind, WarpRegion};
 use crate::sector_model::{
     GeneratedRoute, GeneratedStar, GeneratedWorld, HexCoord, RouteStability, RouteType, SystemKind,
@@ -314,6 +318,81 @@ impl GeneratedSector {
         Ok(())
     }
 
+    // ── Faction mutations ───────────────────────────────────────────────────
+
+    /// Remove the faction at `index` and everything that names it. The chronicle keeps its events,
+    /// without the link. While another faction has the same id, only the faction itself goes.
+    pub fn remove_faction(&mut self, index: usize) -> Result<(), MutationError> {
+        if index >= self.factions.len() {
+            return Err(MutationError::FactionNotFound(index.to_string()));
+        }
+        let id = self.factions.remove(index).id;
+        if self.factions.iter().any(|f| f.id == id) {
+            return Ok(());
+        }
+        let clear = |role: &mut Option<FactionId>| {
+            role.take_if(|f| *f == id);
+        };
+        let clear_state = |conflict: &mut ConflictState, intel: &mut SystemIntel| {
+            clear(&mut conflict.attacker);
+            clear(&mut conflict.defender);
+            clear(&mut conflict.visible_controller);
+            intel.by_observer.remove(id.as_str());
+            for view in intel.by_observer.values_mut() {
+                view.suspected_presences.retain(|p| p.faction_id != id);
+            }
+        };
+        for sys in &mut self.systems {
+            sys.primary_factions.retain(|f| *f != id);
+            sys.archetype.imperial_co_sovereigns.retain(|f| *f != id);
+            sys.orbital_assets.retain(|a| a.faction_id != id);
+            let is_gone = |side: &Option<FactionId>| side.as_ref() == Some(&id);
+            if is_gone(&sys.blockade.blockader) || is_gone(&sys.blockade.besieged) {
+                sys.blockade = Default::default();
+            }
+            let control = &mut sys.control;
+            control.top_factions.retain(|f| f.faction_id != id);
+            clear(&mut control.dominant);
+            clear(&mut control.sovereign);
+            clear(&mut control.orbital_controller);
+            clear(&mut control.economic_hegemon);
+            clear(&mut control.hidden_master);
+            clear_state(&mut sys.conflict, &mut sys.intel);
+            for world in &mut sys.worlds {
+                world.factions.retain(|f| f.faction_id != id);
+                world.claims.retain(|c| c.faction_id != id);
+                let control = &mut world.control;
+                clear(&mut control.dominant);
+                clear(&mut control.sovereign);
+                clear(&mut control.occupier);
+                clear(&mut control.economic_hegemon);
+                clear(&mut control.popular_authority);
+                clear(&mut control.hidden_master);
+                for region in &mut world.regions {
+                    clear(&mut region.dominant);
+                }
+                clear_state(&mut world.conflict, &mut world.intel);
+            }
+        }
+        for route in &mut self.routes {
+            route.controls.retain(|c| c.faction_id != id);
+        }
+        for event in &mut self.chronicle.events {
+            event.factions.retain(|f| *f != id);
+            let is_link = |e: &HistoryEntityRef| e.kind == HistoryEntityKind::Faction && id == e.id;
+            event.entities.retain(|e| !is_link(e));
+        }
+        let relations = Arc::make_mut(&mut self.relations);
+        relations.pairs.retain(|p| p.a != id && p.b != id);
+        Arc::make_mut(&mut self.power_projection)
+            .by_faction
+            .remove(&id);
+        if !self.influence_field.cells.is_empty() {
+            self.influence_field = crate::influence_field::build(self).into();
+        }
+        Ok(())
+    }
+
     // ── Region mutations ────────────────────────────────────────────────────
 
     pub fn add_region(
@@ -506,7 +585,6 @@ impl GeneratedSector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::FactionId;
     use crate::sector_model::{GeneratedFaction, HexCoord};
 
     fn empty() -> GeneratedSector {
@@ -695,5 +773,38 @@ mod tests {
             s.id_history.get("sys-0099").map(String::as_str),
             Some("sys-0001")
         );
+    }
+
+    /// Whether the text `id` is anywhere in `value`, also as a key.
+    fn names(value: &serde_json::Value, id: &str) -> bool {
+        match value {
+            serde_json::Value::String(text) => text == id,
+            serde_json::Value::Array(all) => all.iter().any(|v| names(v, id)),
+            serde_json::Value::Object(all) => all.iter().any(|(key, v)| key == id || names(v, id)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn a_removed_faction_is_named_nowhere() {
+        let project = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/m42_project");
+        let input = crate::load_project(project).unwrap();
+        let mut s = crate::generate_sector(input).unwrap();
+        let (events, relations) = (s.chronicle.events.len(), s.relations.pairs.len());
+
+        // Two factions with one id: what names it means the other one now.
+        s.factions.push(s.factions[0].clone());
+        s.remove_faction(0).unwrap();
+        assert_eq!(s.relations.pairs.len(), relations);
+
+        while let Some(faction) = s.factions.first().cloned() {
+            s.remove_faction(0).unwrap();
+            let json = serde_json::to_value(&s).unwrap();
+            assert!(!names(&json, faction.id.as_str()), "{}", faction.id);
+            let report = crate::validate_sector(&s);
+            assert!(report.ok, "{:?}", report.violations);
+        }
+        assert_eq!(s.chronicle.events.len(), events);
+        assert!(s.remove_faction(0).is_err());
     }
 }
