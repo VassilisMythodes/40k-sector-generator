@@ -23,7 +23,7 @@ use sectorforge::config::OutputFormat;
 use sectorforge::random_sector::{
     generate_random_sector_from_with_progress, RandomPhase, RandomProgress, SectorSize,
 };
-use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
 
 /// Result the random-generation worker posts back over the channel.
 #[derive(Serialize, Deserialize)]
@@ -37,9 +37,7 @@ pub enum RandomJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for RandomJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!(
-            "Random generation panicked: {message}"
-        )))
+        Some(Self::Failed(stopped("Creating the sector", &message)))
     }
 }
 
@@ -166,7 +164,7 @@ impl RandomGenState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    RandomJobResult::Failed("random worker disconnected".to_string()),
+                    RandomJobResult::Failed(stopped("Creating the sector", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             });

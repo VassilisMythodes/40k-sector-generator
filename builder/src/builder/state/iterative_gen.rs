@@ -57,7 +57,7 @@ use sectorforge::regions::RegionsConfig;
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::{generate_prefix, RerollNonces, SectorProgress, Stage};
 
-use sectorforge_gui_core::jobs::{start_job, FromJobPanic, Job, JobContext, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, stopped, FromJobPanic, Job, JobContext, JobHandle};
 
 use crate::builder::data_catalogs::DataCatalogs;
 
@@ -197,9 +197,7 @@ pub enum IterativeJobResult {
 
 impl FromJobPanic for IterativeJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!(
-            "Iterative prefix run panicked: {message}"
-        )))
+        Some(Self::Failed(stopped("The generator", &message)))
     }
 }
 
@@ -221,22 +219,16 @@ impl Job for PrefixJob {
 
     fn run(self, job_ctx: &JobContext) -> IterativeJobResult {
         let through = self.through;
-        // Monotonic [0.0, 1.0) bar fill derived from the per-stage milestones
-        // relative to `through` (see `preview_progress_fraction`). Kept in a
-        // running `max(...)` so a coarse sub-event can never drag the bar
-        // backwards. UI-only — it never feeds back into generation.
-        let mut bar_frac = 0.0_f32;
+        // The bar reads as "started" at once, before the first anchored stage.
+        job_ctx.set_progress(0.03);
         let result = generate_prefix(
             self.input,
             through,
             &self.nonces,
             |p: SectorProgress| {
                 if let Some(f) = preview_progress_fraction(&p, through) {
-                    bar_frac = bar_frac.max(f);
+                    job_ctx.set_progress(f);
                 }
-                // Small floor so the bar reads as "started" the instant the
-                // first event lands, before the first anchored stage.
-                job_ctx.set_progress(bar_frac.max(0.03));
                 job_ctx.set_status(progress_detail(p));
             },
             || job_ctx.is_cancelled(),
@@ -406,7 +398,7 @@ impl IterativeGenSession {
 }
 
 /// Map a [`SectorProgress`] milestone to a coarse completion fraction in
-/// `[0.0, 1.0)` for the iterative-preview progress bar, relative to the prefix
+/// `[0.0, 1.0)` for the progress bar of a generator run, relative to the prefix
 /// cutoff `through`. Returns `None` for fine-grained sub-events we don't anchor
 /// the bar on — the worker holds the bar at its last value through those.
 ///
@@ -417,7 +409,7 @@ impl IterativeGenSession {
 ///
 /// UI-only: the fraction never feeds back into generation, so it has no bearing
 /// on determinism or golden output.
-fn preview_progress_fraction(p: &SectorProgress, through: Stage) -> Option<f32> {
+pub(crate) fn preview_progress_fraction(p: &SectorProgress, through: Stage) -> Option<f32> {
     use SectorProgress as P;
     let (stage, within): (Stage, f32) = match p {
         P::WorldPoolBuilt { .. } => (Stage::WorldPool, 1.0),
@@ -692,7 +684,7 @@ impl BuilderState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    IterativeJobResult::Failed("preview worker disconnected".to_string()),
+                    IterativeJobResult::Failed(stopped("The generator", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             }

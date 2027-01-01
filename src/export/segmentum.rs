@@ -278,6 +278,12 @@ pub enum SegmentumProgress {
         id: String,
         output_dir: String,
     },
+    ChildExportProgress {
+        index: usize,
+        total: usize,
+        id: String,
+        event: super::ExportProgress,
+    },
     ChildComplete {
         index: usize,
         total: usize,
@@ -443,7 +449,14 @@ where
             id: child.id.clone(),
             output_dir: child_out.to_string(),
         });
-        crate::export_sector(&sector, &output_cfg, &child_out)?;
+        crate::export_sector_with_progress(&sector, &output_cfg, &child_out, |event| {
+            progress(SegmentumProgress::ChildExportProgress {
+                index,
+                total: total_children,
+                id: child_id.clone(),
+                event,
+            });
+        })?;
 
         let digest = digest_sector(&sector)?;
         let sector_systems = sector.manifest.system_count;

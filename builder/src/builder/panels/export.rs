@@ -44,8 +44,8 @@ use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
-use crate::builder::export_run::{write_overlay, ExportJob, ExportJobResult, Overlay, OVERLAYS};
-use crate::builder::{BuilderState, ModalKind};
+use crate::builder::export_run::{write_overlay, ExportJob, Overlay, OVERLAYS};
+use crate::builder::BuilderState;
 
 const HTML_THEMES: &[HtmlTheme] = &[HtmlTheme::Dark, HtmlTheme::Parchment, HtmlTheme::Hololithic];
 
@@ -59,6 +59,8 @@ const FORMATS: &[(OutputFormat, &str)] = &[
 ];
 
 pub fn show(ui: &mut Ui, state: &mut BuilderState) {
+    state.export.pump();
+
     ui.heading("Export");
     ui.label(
         RichText::new(
@@ -69,28 +71,15 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
     );
     ui.separator();
 
-    // Drain the async bundle-export worker (mirrors the RANDOM / SEARCH
-    // runtimes) and surface its outcome as a completion modal / error.
-    if let Some(result) = state.export.pump() {
-        match result {
-            ExportJobResult::Done(msg) => {
-                state.export.error = None;
-                state.feedback.modal = Some(ModalKind::Message(msg));
-            }
-            ExportJobResult::Failed(msg) => state.export.error = Some(msg),
-        }
-    }
+    // The §EX1/§EX8 bundle buttons, the progress and the result do not scroll away:
+    // they also answer the buttons further down.
+    show_folder_row(ui, state);
+    ui.separator();
 
     egui::ScrollArea::vertical()
         .id_salt("export_root_scroll")
         .auto_shrink([false; 2])
         .show(ui, |ui| {
-            // The folder row carries the §EX1/§EX8 bundle buttons + the
-            // disabled-until-folder gating + live progress; it spans the full
-            // width above the two-column body.
-            show_folder_row(ui, state);
-            ui.separator();
-
             // §COLUMNS — RC-2 hand-assigned: bundle/format settings on the left
             // (§EX1/§EX2 formats, §EX3 bitmap, §EX4 HTML, §EX7 overlays, §EX5
             // standalone), the manifest-driven §EX6 render-markdown preview on
@@ -119,12 +108,16 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
                     show_markdown_preview(right, state);
                 }
             });
-
-            if let Some(err) = state.export.error.as_ref() {
-                ui.add_space(4.0);
-                ui.colored_label(palette::danger(), err);
-            }
         });
+}
+
+/// How the last export went, or whatever else a panel has to say once it is done.
+pub(super) fn show_result(ui: &mut Ui, result: Option<&Result<String, String>>) {
+    match result {
+        Some(Ok(done)) => ui.colored_label(palette::success(), done),
+        Some(Err(why)) => ui.colored_label(palette::danger(), why),
+        None => return,
+    };
 }
 
 // ── output folder + §EX1 bundle / §EX8 everything ──────────────────────────
@@ -161,27 +154,29 @@ fn show_folder_row(ui: &mut Ui, state: &mut BuilderState) {
         {
             run_bundle(state, ui.ctx(), true);
         }
+        if let Some(dir) = state.export.output_dir.as_ref() {
+            ui.colored_label(Color32::DARK_GRAY, dir.to_string());
+        }
     });
-    if let Some(dir) = state.export.output_dir.as_ref() {
-        ui.colored_label(Color32::DARK_GRAY, dir.to_string());
-    } else {
+    if state.export.output_dir.is_none() {
         ui_kit::placeholder(
             ui,
             "No folder chosen yet — pick one above to enable exports.",
         );
     }
 
-    // Live progress for the off-thread bundle export (the big sector.json write).
     if state.export.is_running() {
         let frac = state.export.fraction();
-        ui.add(egui::ProgressBar::new(frac).show_percentage());
-        if let Some(status) = state.export.status_text() {
-            ui.colored_label(Color32::DARK_GRAY, status);
-        }
-        if ui.button("■ Cancel").clicked() {
-            state.export.cancel();
-        }
+        let status = state.export.status_text();
+        ui.horizontal(|ui| {
+            if ui.button("■ Cancel").clicked() {
+                state.export.cancel();
+            }
+            ui.add(egui::ProgressBar::new(frac).show_percentage());
+        });
+        ui.label(status.unwrap_or_else(|| "Starting…".to_string()));
     }
+    show_result(ui, state.export.result.as_ref());
 }
 
 // ── friendly-label helpers ──────────────────────────────────────────────────
@@ -265,15 +260,10 @@ fn show_formats(ui: &mut Ui, state: &mut BuilderState) {
 // ── §EX3 bitmap settings ────────────────────────────────────────────────────
 
 fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
-    ui_kit::collapsing_section(
-        ui,
-        "ex_bitmap",
-        "Image (PNG) settings (§EX3)",
-        false,
-        |ui| {
-            let mut changed = false;
-            let bm = &mut state.config.outputs.bitmap;
-            labeled(
+    ui_kit::collapsing_section(ui, "ex_bitmap", "Image (PNG) settings", false, |ui| {
+        let mut changed = false;
+        let bm = &mut state.config.outputs.bitmap;
+        labeled(
             ui,
             "Sector map zoom",
             "Whole-number zoom over the base sector map size, 1 to 8 (schema: sector_scale). Higher = larger, sharper image.",
@@ -283,33 +273,33 @@ fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
                     .changed();
             },
         );
-            labeled(
-                ui,
-                "System map zoom",
-                "Whole-number zoom for the per-system maps, 1 to 8 (schema: system_scale).",
-                |ui| {
-                    changed |= ui
-                        .add(egui::DragValue::new(&mut bm.system_scale).range(1..=8))
-                        .changed();
-                },
-            );
-            labeled(
-                ui,
-                "Draw systems",
-                "Draw each system on the sector map (schema: render_systems).",
-                |ui| {
-                    changed |= widgets::toggle(ui, &mut bm.render_systems).changed();
-                },
-            );
-            labeled(
-                ui,
-                "Shade faction areas",
-                "Tint each region with its controlling faction's colour (schema: faction_fill).",
-                |ui| {
-                    changed |= widgets::toggle(ui, &mut bm.faction_fill).changed();
-                },
-            );
-            labeled(
+        labeled(
+            ui,
+            "System map zoom",
+            "Whole-number zoom for the per-system maps, 1 to 8 (schema: system_scale).",
+            |ui| {
+                changed |= ui
+                    .add(egui::DragValue::new(&mut bm.system_scale).range(1..=8))
+                    .changed();
+            },
+        );
+        labeled(
+            ui,
+            "Draw systems",
+            "Draw each system on the sector map (schema: render_systems).",
+            |ui| {
+                changed |= widgets::toggle(ui, &mut bm.render_systems).changed();
+            },
+        );
+        labeled(
+            ui,
+            "Shade faction areas",
+            "Tint each region with its controlling faction's colour (schema: faction_fill).",
+            |ui| {
+                changed |= widgets::toggle(ui, &mut bm.faction_fill).changed();
+            },
+        );
+        labeled(
             ui,
             "Heatmap overlay",
             "Colour systems by a chosen metric instead of faction; Off for a plain map (schema: heatmap).",
@@ -323,17 +313,16 @@ fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
                 changed |= bm.heatmap != prev;
             },
         );
-            if changed {
-                state.dirty = true;
-            }
-        },
-    );
+        if changed {
+            state.dirty = true;
+        }
+    });
 }
 
 // ── §EX4 HTML settings ──────────────────────────────────────────────────────
 
 fn show_html_settings(ui: &mut Ui, state: &mut BuilderState) {
-    ui_kit::collapsing_section(ui, "ex_html", "HTML page settings (§EX4)", false, |ui| {
+    ui_kit::collapsing_section(ui, "ex_html", "HTML page settings", false, |ui| {
         let mut changed = false;
         // Observer combo reads the faction roster, so collect ids first to
         // avoid borrowing `state.sector` while `state.config.html` is &mut.
@@ -425,50 +414,39 @@ fn show_html_settings(ui: &mut Ui, state: &mut BuilderState) {
 // ── §EX7 per-overlay export ─────────────────────────────────────────────────
 
 fn show_overlays(ui: &mut Ui, state: &mut BuilderState) {
-    ui_kit::collapsing_section(
-        ui,
-        "ex_overlays",
-        "Lore & report exports (§EX7)",
-        true,
-        |ui| {
-            let has_dir = state.export.output_dir.is_some();
-            if !has_dir {
-                ui_kit::placeholder(ui, "Pick an output folder above to enable these exports.");
-            }
-            let mut clicked: Option<Overlay> = None;
-            ui.horizontal_wrapped(|ui| {
-                for overlay in OVERLAYS {
-                    if ui
-                        .add_enabled(has_dir, egui::Button::new(overlay.label()))
-                        .on_hover_text("Write this report as a Markdown and a JSON file")
-                        .clicked()
-                    {
-                        clicked = Some(*overlay);
-                    }
+    ui_kit::collapsing_section(ui, "ex_overlays", "Lore & report exports", true, |ui| {
+        let has_dir = state.export.output_dir.is_some();
+        if !has_dir {
+            ui_kit::placeholder(ui, "Pick an output folder above to enable these exports.");
+        }
+        let mut clicked: Option<Overlay> = None;
+        ui.horizontal_wrapped(|ui| {
+            for overlay in OVERLAYS {
+                if ui
+                    .add_enabled(has_dir, egui::Button::new(overlay.label()))
+                    .on_hover_text("Write this report as a Markdown and a JSON file")
+                    .clicked()
+                {
+                    clicked = Some(*overlay);
                 }
-            });
-            if let Some(overlay) = clicked {
-                run_overlay(state, overlay);
             }
-        },
-    );
+        });
+        if let Some(overlay) = clicked {
+            run_overlay(state, overlay);
+        }
+    });
 }
 
 // ── §EX5 standalone-system export ───────────────────────────────────────────
 
 fn show_standalone_system(ui: &mut Ui, state: &mut BuilderState) {
-    ui_kit::collapsing_section(
-        ui,
-        "ex_standalone",
-        "Single-system export (§EX5)",
-        false,
-        |ui| {
-            ui_kit::placeholder(
+    ui_kit::collapsing_section(ui, "ex_standalone", "Single-system export", false, |ui| {
+        ui_kit::placeholder(
             ui,
             "Generate one system on its own from the saved project and write it to its own file.",
         );
-            ui.add_space(4.0);
-            labeled(
+        ui.add_space(4.0);
+        labeled(
             ui,
             "Seed",
             "Random seed for this one system; leave blank to use the project's seed (schema: seed).",
@@ -476,104 +454,93 @@ fn show_standalone_system(ui: &mut Ui, state: &mut BuilderState) {
                 ui.text_edit_singleline(&mut state.export.sys_seed);
             },
         );
-            labeled(
-                ui,
-                "Hex column (q)",
-                "Column of the hex the system sits in (schema: coord q).",
-                |ui| {
-                    ui.add(egui::DragValue::new(&mut state.export.sys_coord_q));
-                },
-            );
-            labeled(
-                ui,
-                "Hex row (r)",
-                "Row of the hex the system sits in (schema: coord r).",
-                |ui| {
-                    ui.add(egui::DragValue::new(&mut state.export.sys_coord_r));
-                },
-            );
-            labeled(
-                ui,
-                "System number",
-                "Which system within the hex, counting from 1 (schema: index).",
-                |ui| {
-                    ui.add(egui::DragValue::new(&mut state.export.sys_index).range(1..=usize::MAX));
-                },
-            );
-            labeled(
-                ui,
-                "Also write Markdown",
-                "Write a readable Markdown file alongside the JSON.",
-                |ui| {
-                    ui.checkbox(&mut state.export.sys_markdown, "");
-                },
-            );
+        labeled(
+            ui,
+            "Hex column (q)",
+            "Column of the hex the system sits in (schema: coord q).",
+            |ui| {
+                ui.add(egui::DragValue::new(&mut state.export.sys_coord_q));
+            },
+        );
+        labeled(
+            ui,
+            "Hex row (r)",
+            "Row of the hex the system sits in (schema: coord r).",
+            |ui| {
+                ui.add(egui::DragValue::new(&mut state.export.sys_coord_r));
+            },
+        );
+        labeled(
+            ui,
+            "System number",
+            "Which system within the hex, counting from 1 (schema: index).",
+            |ui| {
+                ui.add(egui::DragValue::new(&mut state.export.sys_index).range(1..=usize::MAX));
+            },
+        );
+        labeled(
+            ui,
+            "Also write Markdown",
+            "Write a readable Markdown file alongside the JSON.",
+            |ui| {
+                ui.checkbox(&mut state.export.sys_markdown, "");
+            },
+        );
 
-            let has_project = state.project_path.is_some();
-            let has_dir = state.export.output_dir.is_some();
-            if !has_project {
-                ui_kit::placeholder(
-                    ui,
-                    "Open a saved project first — single-system generation reads its data files.",
-                );
-            }
-            if ui
-                .add_enabled(
-                    has_project && has_dir,
-                    egui::Button::new("⬇  Generate + write system"),
-                )
-                .on_hover_text("Generate the system and write it into the chosen folder")
-                .clicked()
-            {
-                run_standalone_system(state);
-            }
-        },
-    );
+        let has_project = state.project_path.is_some();
+        let has_dir = state.export.output_dir.is_some();
+        if !has_project {
+            ui_kit::placeholder(
+                ui,
+                "Open a saved project first — single-system generation reads its data files.",
+            );
+        }
+        if ui
+            .add_enabled(
+                has_project && has_dir,
+                egui::Button::new("⬇  Generate + write system"),
+            )
+            .on_hover_text("Generate the system and write it into the chosen folder")
+            .clicked()
+        {
+            run_standalone_system(state);
+        }
+    });
 }
 
 // ── §EX6 markdown preview ───────────────────────────────────────────────────
 
 fn show_markdown_preview(ui: &mut Ui, state: &mut BuilderState) {
-    ui_kit::collapsing_section(
-        ui,
-        "ex_md_preview",
-        "Markdown preview (§EX6)",
-        false,
-        |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .button("🔄  Refresh preview")
-                    .on_hover_text("Re-render the Markdown from the sector as it is right now")
-                    .clicked()
-                {
-                    state.export.md_preview =
-                        Some(sectorforge::render_sector_markdown(&state.sector));
-                }
-                if state.export.md_preview.is_some() {
-                    ui.colored_label(Color32::DARK_GRAY, "live preview of the current sector");
+    ui_kit::collapsing_section(ui, "ex_md_preview", "Markdown preview", false, |ui| {
+        ui.horizontal(|ui| {
+            if ui
+                .button("🔄  Refresh preview")
+                .on_hover_text("Re-render the Markdown from the sector as it is right now")
+                .clicked()
+            {
+                let md = sectorforge::render_sector_markdown(&state.sector);
+                state.export.md_preview = Some(md.lines().map(Into::into).collect());
+            }
+            if state.export.md_preview.is_some() {
+                ui.colored_label(Color32::DARK_GRAY, "live preview of the current sector");
+            }
+        });
+        let Some(lines) = state.export.md_preview.as_ref() else {
+            ui_kit::placeholder(ui, "No preview yet — click Refresh preview to render one.");
+            return;
+        };
+        // Only the lines in view: a large sector has hundreds of thousands.
+        let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+        egui::ScrollArea::both()
+            .id_salt("export_md_preview_scroll")
+            .max_height(420.0)
+            .auto_shrink([false, true])
+            .show_rows(ui, row_height, lines.len(), |ui, rows| {
+                for line in &lines[rows] {
+                    ui.add(egui::Label::new(RichText::new(line).monospace()).extend());
                 }
             });
-            let Some(md) = state.export.md_preview.as_ref() else {
-                ui_kit::placeholder(ui, "No preview yet — click Refresh preview to render one.");
-                return;
-            };
-            // §COLUMNS — the rendered markdown wants the right column's width but
-            // a capped line length stays readable; `reading_column` bounds it.
-            ui_kit::reading_column(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("export_md_preview_scroll")
-                    .max_height(420.0)
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut md.as_str())
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(24)
-                                .font(egui::TextStyle::Monospace),
-                        );
-                    });
-            });
-        },
-    );
+    });
 }
 
 // ── actions ─────────────────────────────────────────────────────────────────
@@ -588,7 +555,7 @@ fn run_bundle(state: &mut BuilderState, ctx: &egui::Context, reports: bool) {
     // §V6 — refuse to export a sector carrying validation errors or invariant
     // violations (parity with the `sectorforge generate` refuse-on-error gate).
     if let Some(reason) = state.export_block_reason() {
-        state.export.error = Some(reason);
+        state.export.result = Some(Err(reason));
         return;
     }
     let job = ExportJob {
@@ -604,48 +571,31 @@ fn run_overlay(state: &mut BuilderState, overlay: Overlay) {
     let Some(dir) = state.export.output_dir.clone() else {
         return;
     };
-    match write_overlay(
+    let written = write_overlay(
         &state.sector,
         &state.config,
         &state.data_catalogs,
         &dir,
         overlay,
-    ) {
-        Ok(()) => {
-            state.export.error = None;
-            state.feedback.modal = Some(ModalKind::Message(format!(
-                "Wrote {0}.md + {0}.json to {dir}",
-                overlay.artefact()
-            )));
-        }
-        Err(e) => {
-            state.export.error = Some(format!("{} export failed: {e}", overlay.label()));
-        }
-    }
+    );
+    state.export.result = Some(match written {
+        Ok(()) => Ok(format!(
+            "Exported to {dir}: {0}.md, {0}.json",
+            overlay.artefact()
+        )),
+        Err(e) => Err(format!("The report {} failed: {e}", overlay.label())),
+    });
 }
 
 fn run_standalone_system(state: &mut BuilderState) {
-    let Some(project) = state.project_path.clone() else {
-        state.export.error = Some("No project open on disk.".to_string());
+    let (Some(project), Some(dir)) = (&state.project_path, &state.export.output_dir) else {
         return;
     };
-    let Some(dir) = state.export.output_dir.clone() else {
-        return;
-    };
-    match generate_and_write_system(state, project.as_path(), dir.as_path()) {
-        Ok(id) => {
-            state.export.error = None;
-            let suffix = if state.export.sys_markdown {
-                format!("{id}.json + {id}.md")
-            } else {
-                format!("{id}.json")
-            };
-            state.feedback.modal = Some(ModalKind::Message(format!("Wrote {suffix} to {dir}")));
-        }
-        Err(e) => {
-            state.export.error = Some(format!("Standalone-system export failed: {e}"));
-        }
-    }
+    state.export.result = Some(match generate_and_write_system(state, project, dir) {
+        Ok(id) if state.export.sys_markdown => Ok(format!("Exported to {dir}: {id}.json, {id}.md")),
+        Ok(id) => Ok(format!("Exported to {dir}: {id}.json")),
+        Err(e) => Err(format!("The single-system export failed: {e}")),
+    });
 }
 
 /// Load the project on disk, generate one standalone system (CLI parity with
@@ -680,6 +630,7 @@ fn generate_and_write_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builder::export_run::ExportJobResult;
     use camino::Utf8PathBuf;
     use tempfile::tempdir;
 

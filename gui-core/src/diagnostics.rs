@@ -32,7 +32,11 @@ pub fn install_panic_hook(app_name: &str) {
         #[cfg(not(target_arch = "wasm32"))]
         write_crash_note(&app_name, info);
         #[cfg(target_arch = "wasm32")]
-        crate::web::crashed(&format!("The {app_name} stopped: {info}"));
+        {
+            let message = crate::jobs::panic_message(info.payload());
+            let place = info.location().map(ToString::to_string).unwrap_or_default();
+            crate::web::crashed(&format!("{message} ({app_name}, {place})"));
+        }
         previous(info);
     }));
 }

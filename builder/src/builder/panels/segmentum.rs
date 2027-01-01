@@ -27,6 +27,7 @@ use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
+use super::export::show_result;
 use crate::builder::project_io;
 use crate::builder::segmentum_run::SegmentumState;
 use crate::builder::state::{ConfirmAction, ModalKind};
@@ -44,7 +45,8 @@ const FACTION_MODES: [FactionMode; 2] = [FactionMode::Shared, FactionMode::Indep
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     // §SG2: drain a completed compose worker first so the result renders the
     // same frame it lands.
-    if state.segmentum.pump() {
+    let mut arrived = state.segmentum.pump();
+    if arrived {
         ui.ctx().request_repaint();
     }
 
@@ -57,20 +59,18 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     );
     ui.separator();
 
-    document_controls(ui, state);
+    arrived |= document_controls(ui, state);
+    ui.separator();
 
-    if state.segmentum.file.is_none() {
-        ui.separator();
-        if state.segmentum.composed.is_some() {
-            // §SG5: a composed / loaded segmentum can be viewed even without an
-            // editable document open.
-            composed_section(ui, state);
-        } else {
-            ui_kit::placeholder(
-                ui,
-                "No segmentum open yet — click “New segmentum…” to start one, or load an existing segmentum.toml / segmentum.json.",
-            );
-        }
+    // §SG5: a composed / loaded segmentum can be viewed and exported even without an
+    // editable document open.
+    let (document, composed) = (&state.segmentum.file, &state.segmentum.composed);
+    let (document, composed) = (document.is_some(), composed.is_some());
+    if !document && !composed {
+        ui_kit::placeholder(
+            ui,
+            "No segmentum open yet — click “New segmentum…” to start one, or load an existing segmentum.toml / segmentum.json.",
+        );
         return;
     }
 
@@ -82,11 +82,18 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             // sections flow across responsive columns below it; the §SG3/§SG4/§SG5
             // composed view (which contains its own grid/table renders) stays
             // full-width underneath.
-            compose_controls(ui, state); // §SG2
-            ui.separator();
-            config_editor(ui, state); // §SG1
-            if state.segmentum.composed.is_some() {
+            if document {
+                compose_controls(ui, state); // §SG2
                 ui.separator();
+                config_editor(ui, state); // §SG1
+            }
+            if document && composed {
+                ui.separator();
+            }
+            if composed {
+                if arrived {
+                    ui.scroll_to_cursor(Some(egui::Align::TOP));
+                }
                 composed_section(ui, state); // §SG3 + §SG4 + §SG5
             }
         });
@@ -94,8 +101,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
 
 // ── Document controls ─────────────────────────────────────────────────────────
 
-fn document_controls(ui: &mut Ui, state: &mut BuilderState) {
+/// Returns whether a composed segmentum was opened.
+fn document_controls(ui: &mut Ui, state: &mut BuilderState) -> bool {
+    let mut opened = false;
     ui.horizontal_wrapped(|ui| {
+        // The result of a compose run belongs to the document that it started from.
+        if state.segmentum.is_running() {
+            ui.disable();
+        }
         if ui
             .button("➕  New segmentum…")
             .on_hover_text("Start a fresh segmentum based on this project's id, title, and seed")
@@ -108,7 +121,7 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) {
             state.segmentum.file_path = None;
             state.segmentum.composed = None;
             state.segmentum.written = None;
-            state.segmentum.error = None;
+            state.segmentum.result = None;
         }
 
         let clicked = ui
@@ -127,9 +140,10 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) {
         let (title, filter) = ("Open composed segmentum.json", ("segmentum", "json"));
         if let Some(path) = dialogs::open_file(title, filter, None, clicked) {
             load_composed_json(state, &path);
+            opened = matches!(state.segmentum.result, Some(Ok(_)));
         }
 
-        let can_save = state.segmentum.file.is_some() && !state.segmentum.is_running();
+        let can_save = state.segmentum.file.is_some();
         if ui
             .add_enabled(can_save, egui::Button::new("💾  Save segmentum.toml"))
             .on_hover_text("Write the current segmentum layout back to disk")
@@ -146,14 +160,8 @@ fn document_controls(ui: &mut Ui, state: &mut BuilderState) {
                 .monospace(),
         );
     }
-    if let Some(err) = state.segmentum.error.clone() {
-        let colour = if err.starts_with("saved") || err.starts_with("loaded") {
-            palette::success()
-        } else {
-            palette::danger()
-        };
-        ui.colored_label(colour, err);
-    }
+    show_result(ui, state.segmentum.result.as_ref());
+    opened
 }
 
 fn load_toml(state: &mut BuilderState, path: Utf8PathBuf) {
@@ -162,21 +170,22 @@ fn load_toml(state: &mut BuilderState, path: Utf8PathBuf) {
             state.segmentum.file = Some(file);
             state.segmentum.composed = None;
             state.segmentum.written = None;
-            state.segmentum.error = Some(format!("loaded {path}"));
+            state.segmentum.result = Some(Ok(format!("Opened {path}")));
             state.segmentum.file_path = Some(path);
         }
-        Err(e) => state.segmentum.error = Some(format!("load failed: {e}")),
+        Err(e) => state.segmentum.result = Some(Err(format!("Cannot open this file: {e}"))),
     }
 }
 
-fn load_composed_json(state: &mut BuilderState, path: &Utf8Path) {
+pub(super) fn load_composed_json(state: &mut BuilderState, path: &Utf8Path) {
     match sectorforge::load_segmentum_json(path) {
         Ok(seg) => {
             state.segmentum.composed = Some(seg);
+            state.segmentum.composed_dir = path.parent().map(Into::into);
             state.segmentum.written = None;
-            state.segmentum.error = Some(format!("loaded composed {path}"));
+            state.segmentum.result = Some(Ok(format!("Opened {path}")));
         }
-        Err(e) => state.segmentum.error = Some(format!("load failed: {e}")),
+        Err(e) => state.segmentum.result = Some(Err(format!("Cannot open this file: {e}"))),
     }
 }
 
@@ -207,12 +216,12 @@ fn save_toml(state: &mut BuilderState) {
     match toml::to_string_pretty(&file) {
         Ok(text) => match project_io::atomic_write(&target, text.as_bytes()) {
             Ok(()) => {
-                state.segmentum.file_path = Some(target.clone());
-                state.segmentum.error = Some(format!("saved {target}"));
+                state.segmentum.result = Some(Ok(format!("Saved {target}")));
+                state.segmentum.file_path = Some(target);
             }
-            Err(e) => state.segmentum.error = Some(format!("save failed: {e}")),
+            Err(e) => state.segmentum.result = Some(Err(format!("Saving failed: {e}"))),
         },
-        Err(e) => state.segmentum.error = Some(format!("serialise failed: {e}")),
+        Err(e) => state.segmentum.result = Some(Err(format!("Saving failed: {e}"))),
     }
 }
 
@@ -267,7 +276,7 @@ fn config_editor(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 fn sg_config_section(ui: &mut Ui, file: &mut sectorforge::segmentum::SegmentumFile) {
-    ui_kit::collapsing_section(ui, "sg_config", "Segmentum setup (§SG1)", true, |ui| {
+    ui_kit::collapsing_section(ui, "sg_config", "Segmentum setup", true, |ui| {
         labeled(
             ui,
             "ID",
@@ -318,13 +327,8 @@ fn sg_config_section(ui: &mut Ui, file: &mut sectorforge::segmentum::SegmentumFi
 }
 
 fn sg_stitch_policy_section(ui: &mut Ui, file: &mut sectorforge::segmentum::SegmentumFile) {
-    ui_kit::collapsing_section(
-        ui,
-        "sg_stitch_policy",
-        "Stitching rules (§SG1)",
-        false,
-        |ui| {
-            labeled(
+    ui_kit::collapsing_section(ui, "sg_stitch_policy", "Stitching rules", false, |ui| {
+        labeled(
             ui,
             "Max links per pair",
             "Most warp links to create between any two neighbouring child sectors (schema: max_links_per_pair).",
@@ -336,7 +340,7 @@ fn sg_stitch_policy_section(ui: &mut Ui, file: &mut sectorforge::segmentum::Segm
                 );
             },
         );
-            labeled(
+        labeled(
             ui,
             "Border depth",
             "How far in from the shared edge a system can sit and still be linked (schema: border_depth). Larger = more candidate systems.",
@@ -348,7 +352,7 @@ fn sg_stitch_policy_section(ui: &mut Ui, file: &mut sectorforge::segmentum::Segm
                 );
             },
         );
-            labeled(
+        labeled(
             ui,
             "Default route type",
             "Route type stamped on each generated inter-sector link (schema: default_route_type).",
@@ -360,7 +364,7 @@ fn sg_stitch_policy_section(ui: &mut Ui, file: &mut sectorforge::segmentum::Segm
                 )
             },
         );
-            labeled(
+        labeled(
             ui,
             "Default stability",
             "How safe each generated inter-sector link is by default (schema: default_stability).",
@@ -372,8 +376,7 @@ fn sg_stitch_policy_section(ui: &mut Ui, file: &mut sectorforge::segmentum::Segm
                 )
             },
         );
-        },
-    );
+    });
 }
 
 fn sg_children_section(
@@ -421,10 +424,6 @@ fn sg_children_section(
                         "Project",
                         "Folder of the generated child sector to place here (schema: project).",
                         |ui| {
-                            let mut proj = child.project.to_string();
-                            if ui.text_edit_singleline(&mut proj).changed() {
-                                child.project = Utf8PathBuf::from(proj);
-                            }
                             let clicked = ui
                                 .button("📂  Pick…")
                                 .on_hover_text("Browse for the child project folder")
@@ -432,6 +431,11 @@ fn sg_children_section(
                             let title = format!("Pick the project folder of child {}", i + 1);
                             if let Some(folder) = dialogs::open_folder(&title, clicked) {
                                 child.project = folder;
+                            }
+                            // Last, because it takes what is left of the row.
+                            let mut proj = child.project.to_string();
+                            if ui.text_edit_singleline(&mut proj).changed() {
+                                child.project = Utf8PathBuf::from(proj);
                             }
                         },
                     );
@@ -442,7 +446,8 @@ fn sg_children_section(
                         |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut child.column)
-                                    .range(0..=cols.saturating_sub(1)),
+                                    .range(0..=cols.saturating_sub(1))
+                                    .clamp_existing_to_range(false),
                             );
                         },
                     );
@@ -453,7 +458,8 @@ fn sg_children_section(
                         |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut child.row)
-                                    .range(0..=rows.saturating_sub(1)),
+                                    .range(0..=rows.saturating_sub(1))
+                                    .clamp_existing_to_range(false),
                             );
                         },
                     );
@@ -483,12 +489,19 @@ fn sg_children_section(
                 .on_hover_text("Add a slot for another child sector")
                 .clicked()
             {
-                let n = file.children.len() + 1;
+                let children = &file.children;
+                let id = (1..)
+                    .map(|n| format!("child-{n}"))
+                    .find(|id| children.iter().all(|c| c.id != *id));
+                let (column, row) = (0..rows)
+                    .flat_map(|row| (0..cols).map(move |column| (column, row)))
+                    .find(|slot| children.iter().all(|c| (c.column, c.row) != *slot))
+                    .unwrap_or_default();
                 file.children.push(ChildEntry {
-                    id: format!("child-{n}"),
+                    id: id.unwrap_or_default(),
                     project: Utf8PathBuf::new(),
-                    column: 0,
-                    row: 0,
+                    column,
+                    row,
                     seed: None,
                     title: None,
                 });
@@ -500,53 +513,47 @@ fn sg_children_section(
 /// A small read-only super-grid map: one cell per `(column, row)`, naming the
 /// child that occupies it (or `·` when empty). Surfaces duplicate slots in red.
 fn grid_preview(ui: &mut Ui, file: &sectorforge::segmentum::SegmentumFile) {
-    ui_kit::collapsing_section(
-        ui,
-        "sg_grid_preview",
-        "Super-grid layout (§SG1)",
-        true,
-        |ui| {
-            let cols = file.segmentum.columns.max(1);
-            let rows = file.segmentum.rows.max(1);
-            egui::Grid::new("seg_grid_preview")
-                .num_columns(cols as usize)
-                .spacing([6.0, 6.0])
-                .striped(true)
-                .show(ui, |ui| {
-                    for r in 0..rows {
-                        for c in 0..cols {
-                            let occupants: Vec<&str> = file
-                                .children
-                                .iter()
-                                .filter(|ch| ch.column == c && ch.row == r)
-                                .map(|ch| ch.id.as_str())
-                                .collect();
-                            match occupants.as_slice() {
-                                [] => {
-                                    ui.label(RichText::new("·").weak());
-                                }
-                                [one] => {
-                                    ui.label(*one);
-                                }
-                                many => {
-                                    ui.colored_label(
-                                        palette::danger(),
-                                        format!("⚠ {}", many.join(", ")),
-                                    );
-                                }
+    ui_kit::collapsing_section(ui, "sg_grid_preview", "Super-grid layout", true, |ui| {
+        let cols = file.segmentum.columns.max(1);
+        let rows = file.segmentum.rows.max(1);
+        egui::Grid::new("seg_grid_preview")
+            .num_columns(cols as usize)
+            .spacing([6.0, 6.0])
+            .striped(true)
+            .show(ui, |ui| {
+                for r in 0..rows {
+                    for c in 0..cols {
+                        let occupants: Vec<&str> = file
+                            .children
+                            .iter()
+                            .filter(|ch| ch.column == c && ch.row == r)
+                            .map(|ch| ch.id.as_str())
+                            .collect();
+                        match occupants.as_slice() {
+                            [] => {
+                                ui.label(RichText::new("·").weak());
+                            }
+                            [one] => {
+                                ui.label(*one);
+                            }
+                            many => {
+                                ui.colored_label(
+                                    palette::danger(),
+                                    format!("⚠ {}", many.join(", ")),
+                                );
                             }
                         }
-                        ui.end_row();
                     }
-                });
-        },
-    );
+                    ui.end_row();
+                }
+            });
+    });
 }
 
 // ── §SG2 compose controls ──────────────────────────────────────────────────
 
 fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
-    ui.heading("Compose (§SG2)");
+    ui.heading("Compose");
 
     if let Some(file) = &state.segmentum.file {
         // Not `/Downloads`: the viewer opens the segmentum from here.
@@ -576,13 +583,17 @@ fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
         }
     }
 
-    let child_count = state
-        .segmentum
-        .file
-        .as_ref()
-        .map_or(0, |f| f.children.len());
+    let file = state.segmentum.file.as_ref();
+    let children = file.map_or(&[][..], |f| f.children.as_slice());
+    let missing = if children.is_empty() {
+        Some("Add at least one child before composing.")
+    } else if children.iter().any(|c| c.project.as_str().is_empty()) {
+        Some("Pick the project of every child before composing.")
+    } else {
+        None
+    };
     let can_compose =
-        child_count > 0 && state.segmentum.output_dir.is_some() && !state.segmentum.is_running();
+        missing.is_none() && state.segmentum.output_dir.is_some() && !state.segmentum.is_running();
 
     let mut compose_clicked = false;
     let mut cancel_clicked = false;
@@ -606,11 +617,8 @@ fn compose_controls(ui: &mut Ui, state: &mut BuilderState) {
             cancel_clicked = true;
         }
     });
-    if child_count == 0 {
-        ui.colored_label(
-            palette::warning(),
-            "Add at least one child before composing.",
-        );
+    if let Some(missing) = missing {
+        ui.colored_label(palette::warning(), missing);
     }
 
     // §SG2: live per-child progress while a worker is in flight.
@@ -651,7 +659,7 @@ fn composed_section(ui: &mut Ui, state: &mut BuilderState) {
         let Some(seg) = state.segmentum.composed.as_ref() else {
             return;
         };
-        ui.heading("Composed summary (§SG3)");
+        ui.heading("Composed summary");
         ui.label(
             RichText::new(format!(
                 "{} — {}  ·  {}×{}  ·  faction handling: {}",
@@ -679,7 +687,11 @@ fn composed_section(ui: &mut Ui, state: &mut BuilderState) {
             ))
             .monospace(),
         );
+    }
 
+    reexport_controls(ui, state); // §SG5
+
+    if let Some(seg) = state.segmentum.composed.as_ref() {
         ui_kit::collapsing_section(
             ui,
             "sg_manifest_children",
@@ -712,9 +724,7 @@ fn composed_section(ui: &mut Ui, state: &mut BuilderState) {
         );
     }
 
-    // §SG4 link editor + §SG5 re-export — mutable borrow.
-    link_editor(ui, state);
-    reexport_controls(ui, state);
+    link_editor(ui, state); // §SG4
 }
 
 fn link_editor(ui: &mut Ui, state: &mut BuilderState) {
@@ -973,41 +983,40 @@ fn next_manual_link_id(seg: &sectorforge::segmentum::Segmentum) -> String {
     }
 }
 
+/// §SG5: write the (possibly hand-edited) composed segmentum back out as
+/// segmentum.md + segmentum.json + super_manifest.json.
 fn reexport_controls(ui: &mut Ui, state: &mut BuilderState) {
-    // §SG5: write the (possibly hand-edited) composed segmentum back out as
-    // segmentum.md + segmentum.json + super_manifest.json.
-    ui.separator();
-    ui.heading("Export composed segmentum (§SG5)");
-    let has_dir = state.segmentum.output_dir.is_some();
-    if !has_dir {
-        ui.colored_label(
-            palette::warning(),
-            "Pick an output folder (above) to re-export.",
+    let segmentum = &mut state.segmentum;
+    let (Some(seg), Some(own_dir)) = (&segmentum.composed, segmentum.composed_dir.clone()) else {
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("💾  Export segmentum.json + .md")
+            .on_hover_text("Writes segmentum.json, segmentum.md and super_manifest.json")
+            .clicked()
+        {
+            segmentum.result = Some(match sectorforge::write_segmentum(&own_dir, seg) {
+                Ok(()) => Ok(format!(
+                    "Exported to {own_dir}: segmentum.json, segmentum.md, super_manifest.json"
+                )),
+                Err(e) => Err(format!("The export failed: {e}")),
+            });
+        }
+        dialogs::export_folder_button(
+            ui,
+            &mut segmentum.composed_dir,
+            own_dir.as_str(),
+            "📂  Choose output folder…",
+            "The viewer finds the sectors only when segmentum.json is beside their folder",
+            "Choose segmentum output folder",
         );
-    }
-    if ui
-        .add_enabled(
-            has_dir && state.segmentum.composed.is_some(),
-            egui::Button::new("💾  Export segmentum.json + .md"),
-        )
-        .on_hover_text(
-            "Writes segmentum.json, segmentum.md and super_manifest.json into the output folder",
-        )
-        .clicked()
-    {
-        let Some(dir) = state.segmentum.output_dir.clone() else {
-            return;
-        };
-        if !may_write_to(state, &dir) {
-            return;
-        }
-        if let Some(seg) = state.segmentum.composed.as_ref() {
-            match sectorforge::write_segmentum(&dir, seg) {
-                Ok(()) => state.segmentum.error = Some(format!("saved reports to {dir}")),
-                Err(e) => state.segmentum.error = Some(format!("export failed: {e}")),
-            }
-        }
-    }
+        ui.label(
+            RichText::new(format!("Folder: {own_dir}"))
+                .weak()
+                .monospace(),
+        );
+    });
 }
 
 // ── widgets ─────────────────────────────────────────────────────────────────

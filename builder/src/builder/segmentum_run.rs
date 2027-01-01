@@ -24,7 +24,10 @@ use sectorforge::sector_model::{RouteStability, RouteType};
 use sectorforge::segmentum::{
     FactionMode, Segmentum, SegmentumConfig, SegmentumFile, SegmentumProgress, StitchConfig,
 };
-use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
+use sectorforge::{ExportProgress, Stage};
+use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
+
+use super::state::iterative_gen::preview_progress_fraction;
 
 /// Result the compose worker posts back over the channel.
 #[derive(Serialize, Deserialize)]
@@ -35,7 +38,7 @@ pub enum ComposeJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for ComposeJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!("compose panicked: {message}")))
+        Some(Self::Failed(stopped("Composing", &message)))
     }
 }
 
@@ -57,15 +60,15 @@ impl Job for ComposeJob {
             &self.base_dir,
             &self.output_dir,
             |p| {
-                if let Some(frac) = progress_fraction(&p) {
-                    job_ctx.set_progress(frac);
+                if let Some((done, what)) = progress_of(&p) {
+                    job_ctx.set_progress(done);
+                    job_ctx.set_status(what);
                 }
-                job_ctx.set_status(progress_label(&p));
             },
         );
         match result {
             Ok(seg) => ComposeJobResult::Done(Box::new(seg)),
-            Err(err) => ComposeJobResult::Failed(format!("compose failed: {err}")),
+            Err(err) => ComposeJobResult::Failed(format!("Composing failed: {err}")),
         }
     }
 }
@@ -108,16 +111,17 @@ pub struct SegmentumState {
     pub file_path: Option<Utf8PathBuf>,
     /// §SG2 output directory for the next compose run.
     pub output_dir: Option<Utf8PathBuf>,
-    /// The folder that the open segmentum was last written to.
+    /// The folder that the last compose run wrote to.
     pub written: Option<Utf8PathBuf>,
     /// §SG2 in-flight compose job. `Some` between dispatch and result drain.
     pub job: Option<JobHandle<ComposeJobResult>>,
     /// §SG3 / §SG5 most recently composed segmentum (super-manifest + links).
     /// `None` until a compose finishes or a `segmentum.json` is loaded.
     pub composed: Option<Segmentum>,
-    /// Human-readable status / error from the most recent compose / load /
-    /// save action.
-    pub error: Option<String>,
+    /// The folder with the sectors of `composed`. Its `segmentum.json` belongs there too.
+    pub composed_dir: Option<Utf8PathBuf>,
+    /// What the last compose / load / save says about itself, good or bad.
+    pub result: Option<Result<String, String>>,
     /// Bumped on every dispatch / cancel; stale worker results are dropped.
     pub revision: u64,
     /// §SG4 transient "add link" form.
@@ -179,8 +183,9 @@ impl SegmentumState {
         output_dir: Utf8PathBuf,
     ) {
         self.revision = self.revision.wrapping_add(1);
-        self.error = None;
+        self.result = None;
         self.composed = None;
+        self.composed_dir = Some(output_dir.clone());
         if let Some(job) = self.job.take() {
             job.cancel();
         }
@@ -216,7 +221,7 @@ impl SegmentumState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    ComposeJobResult::Failed("compose worker disconnected".to_string()),
+                    ComposeJobResult::Failed(stopped("Composing", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             });
@@ -228,11 +233,16 @@ impl SegmentumState {
             }
             match result {
                 ComposeJobResult::Done(seg) => {
+                    self.result = Some(Ok(format!(
+                        "Composed. Sectors: {}, links: {}. Export it below to keep it and to \
+                         open it in the Viewer.",
+                        seg.children.len(),
+                        seg.inter_sector_links.len()
+                    )));
                     self.composed = Some(*seg);
-                    self.error = None;
                 }
                 ComposeJobResult::Failed(message) => {
-                    self.error = Some(message);
+                    self.result = Some(Err(message));
                 }
             }
             return true;
@@ -241,91 +251,57 @@ impl SegmentumState {
     }
 }
 
-/// Map a [`SegmentumProgress`] event onto a coarse 0.0..=1.0 completion
-/// fraction for the §SG2 progress bar. Per-child events spread evenly across
-/// the `total` children; `None` for events that carry no position so the bar
-/// holds its last value.
-fn progress_fraction(p: &SegmentumProgress) -> Option<f32> {
-    // `index` is 1-based; `within` is how far through that child the event sits.
-    let ratio = |index: usize, total: usize, within: f32| -> f32 {
-        if total == 0 {
-            0.0
-        } else {
-            (((index as f32) - 1.0).max(0.0) + within) / total as f32
+/// How far the run is (0.0..=1.0) and what it does, in words. `None` when `p` tells nothing new.
+fn progress_of(p: &SegmentumProgress) -> Option<(f32, String)> {
+    use SegmentumProgress as P;
+    // `within` is the done part of this sector. Most of its time goes into the system maps.
+    let (index, total, id, within, what) = match p {
+        P::ChildLoading {
+            index, total, id, ..
+        } => (index, total, id, 0.0, "reading its project…".into()),
+        P::ChildSectorProgress {
+            index,
+            total,
+            id,
+            event,
+        } => {
+            let within = 0.1 * preview_progress_fraction(event, Stage::LAST)?;
+            (index, total, id, within, "generating it…".into())
         }
+        P::ChildExporting {
+            index, total, id, ..
+        } => (index, total, id, 0.1, "writing its files…".into()),
+        P::ChildExportProgress {
+            index,
+            total,
+            id,
+            event:
+                ExportProgress::SystemMaps {
+                    current,
+                    total: maps,
+                },
+        } => {
+            let within = 0.2 + 0.8 * *current as f32 / *maps as f32;
+            (
+                index,
+                total,
+                id,
+                within,
+                format!("drawing its system maps… {current} of {maps}"),
+            )
+        }
+        P::Stitching { .. } => return Some((0.97, "Linking the sectors…".into())),
+        _ => return None,
     };
-    match p {
-        SegmentumProgress::Started { .. } => Some(0.0),
-        SegmentumProgress::ChildLoading { index, total, .. } => Some(ratio(*index, *total, 0.1)),
-        SegmentumProgress::ChildValidated { index, total, .. } => Some(ratio(*index, *total, 0.25)),
-        SegmentumProgress::ChildGenerating { index, total, .. } => Some(ratio(*index, *total, 0.4)),
-        SegmentumProgress::ChildSectorProgress { index, total, .. } => {
-            Some(ratio(*index, *total, 0.6))
-        }
-        SegmentumProgress::ChildInvariantsChecked { index, total, .. } => {
-            Some(ratio(*index, *total, 0.8))
-        }
-        SegmentumProgress::ChildExporting { index, total, .. } => Some(ratio(*index, *total, 0.9)),
-        SegmentumProgress::ChildComplete { index, total, .. } => Some(ratio(*index, *total, 1.0)),
-        SegmentumProgress::Stitching { .. } => Some(0.97),
-        SegmentumProgress::Complete { .. } => Some(1.0),
-        // `SegmentumProgress` is `#[non_exhaustive]`; hold the bar on anything new.
-        _ => None,
-    }
-}
-
-/// A short human label for the current §SG2 progress event ("load, validate,
-/// generate, invariant, export, stitch" per child), shown beside the progress
-/// bar.
-fn progress_label(p: &SegmentumProgress) -> String {
-    match p {
-        SegmentumProgress::Started { children, .. } => {
-            format!("starting — {children} child sector(s)")
-        }
-        SegmentumProgress::ChildLoading {
-            index, total, id, ..
-        } => format!("[{index}/{total}] loading '{id}'"),
-        SegmentumProgress::ChildValidated {
-            index,
-            total,
-            id,
-            warnings,
-        } => format!("[{index}/{total}] validated '{id}' ({warnings} warn)"),
-        SegmentumProgress::ChildGenerating {
-            index, total, id, ..
-        } => format!("[{index}/{total}] generating '{id}'"),
-        SegmentumProgress::ChildSectorProgress {
-            index, total, id, ..
-        } => format!("[{index}/{total}] generating '{id}'…"),
-        SegmentumProgress::ChildInvariantsChecked {
-            index, total, id, ..
-        } => format!("[{index}/{total}] invariants ok '{id}'"),
-        SegmentumProgress::ChildExporting {
-            index, total, id, ..
-        } => format!("[{index}/{total}] exporting '{id}'"),
-        SegmentumProgress::ChildComplete {
-            index,
-            total,
-            id,
-            systems,
-            worlds,
-            routes,
-        } => format!("[{index}/{total}] '{id}' done ({systems}s/{worlds}w/{routes}r)"),
-        SegmentumProgress::Stitching { children } => {
-            format!("stitching {children} child sector(s)")
-        }
-        SegmentumProgress::Complete {
-            children,
-            links,
-            systems,
-            ..
-        } => format!("done — {children} children, {links} links, {systems} systems"),
-        _ => "working…".to_string(),
-    }
+    let done = 0.95 * (*index as f32 - 1.0 + within) / *total as f32;
+    Some((done, format!("Sector {index} of {total}, {id}: {what}")))
 }
 
 #[cfg(test)]
 mod tests {
+    use sectorforge::config::OutputFormat;
+    use sectorforge::segmentum::ChildEntry;
+
     use super::*;
 
     #[test]
@@ -338,25 +314,37 @@ mod tests {
     }
 
     #[test]
-    fn progress_fraction_is_monotonic_within_a_child() {
-        let load = progress_fraction(&SegmentumProgress::ChildLoading {
-            index: 1,
-            total: 2,
+    fn composing_reports_every_step_and_goes_forward() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        let example = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/m42_project");
+        let mut child = crate::builder::open_project(&example).unwrap();
+        child.config.generation.system_count = 3;
+        child.config.outputs.formats = vec![OutputFormat::Bitmap];
+        child.config.outputs.bitmap.system_scale = 1;
+        crate::builder::save_project_as(&mut child, &dir.join("child")).unwrap();
+        let mut file = SegmentumState::blank_file("seg", "Seg", "stitch-1");
+        file.children.push(ChildEntry {
             id: "a".into(),
-            project: "p".into(),
-        })
-        .unwrap();
-        let done = progress_fraction(&SegmentumProgress::ChildComplete {
-            index: 1,
-            total: 2,
-            id: "a".into(),
-            systems: 1,
-            worlds: 1,
-            routes: 1,
-        })
-        .unwrap();
-        assert!(load < done, "load {load} should precede complete {done}");
-        assert!((0.0..=1.0).contains(&done));
+            project: "child".into(),
+            column: 0,
+            row: 0,
+            seed: None,
+            title: None,
+        });
+
+        let (mut said, out) = (Vec::new(), dir.join("out"));
+        let on_progress = |p| said.extend(progress_of(&p));
+        sectorforge::compose_segmentum_with_progress(&file, dir, &out, on_progress).unwrap();
+        let done = [
+            "Sector 1 of 1, a: reading its project…",
+            "Sector 1 of 1, a: generating it…",
+            "Sector 1 of 1, a: drawing its system maps… 1 of 3",
+            "Sector 1 of 1, a: drawing its system maps… 3 of 3",
+            "Linking the sectors…",
+        ]
+        .map(|step| said.iter().find(|(_, what)| what == step).expect(step).0);
+        assert!(done.is_sorted_by(|a, b| a < b), "{done:?}");
     }
 
     #[test]

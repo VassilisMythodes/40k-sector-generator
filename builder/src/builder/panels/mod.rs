@@ -159,6 +159,9 @@ pub mod world;
 pub mod worlds_editor;
 
 #[cfg(test)]
+mod low_window_test;
+
+#[cfg(test)]
 mod tests {
     use super::keep_list_open;
 
