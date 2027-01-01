@@ -19,7 +19,7 @@ use egui::{Color32, FontId, RichText, TextStyle};
 
 use sectorforge_gui_core::{palette, ui_kit};
 
-use crate::builder::project_io;
+use crate::builder::project_io::{self, CatalogReloadError::Parse};
 use crate::builder::state::{validate_toml, OpenTomlBuffer};
 use crate::builder::{BuilderState, ModalKind};
 
@@ -51,12 +51,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.add_space(2.0);
 
     // §PF2: a fresh tree click opens (or re-focuses) the file as an editor tab.
-    ensure_selected_open(state);
+    if let Err(why) = ensure_selected_open(state) {
+        ui.colored_label(palette::danger(), why);
+    }
 
     if state.toml_editor.open.is_empty() {
         ui_kit::placeholder(
             ui,
-            "No file open — click a .toml in the Project tree above to edit it.",
+            "No file open — click a .toml in the Project tree to edit it.",
         );
         return;
     }
@@ -68,29 +70,29 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
 
 /// §PF2: when [`BuilderState::selected_file`] points at a `.toml` that is not
 /// yet open, read it from disk and install it as the active tab.
-fn ensure_selected_open(state: &mut BuilderState) {
+fn ensure_selected_open(state: &mut BuilderState) -> Result<(), String> {
     let Some(sel) = state.selected_file.clone() else {
-        return;
+        return Ok(());
     };
     let rel = sel.as_str().to_string();
     if !is_toml(&rel) {
-        return;
+        return Ok(());
     }
     if state.toml_editor.open.contains_key(&rel) {
         state.toml_editor.active = Some(rel);
-        return;
+        return Ok(());
     }
     let Some(root) = state.project_path.clone() else {
-        return;
+        return Ok(());
     };
-    let abs = root.join(&rel);
-    if let Ok(text) = sectorforge::fs::read_to_string(&abs) {
-        state
-            .toml_editor
-            .open
-            .insert(rel.clone(), OpenTomlBuffer::new(text));
-        state.toml_editor.active = Some(rel);
-    }
+    let text = sectorforge::fs::read_to_string(root.join(&rel))
+        .map_err(|e| format!("{rel} cannot be opened: {e}"))?;
+    state
+        .toml_editor
+        .open
+        .insert(rel.clone(), OpenTomlBuffer::new(text));
+    state.toml_editor.active = Some(rel);
+    Ok(())
 }
 
 /// §PF2 / §PF4: the strip of open-file tabs, each with a dirty `●` marker, an
@@ -166,7 +168,7 @@ fn editor_body(ui: &mut egui::Ui, state: &mut BuilderState) {
 
     let mut do_save = false;
     let mut do_revert = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(&active)
                 .monospace()
@@ -245,9 +247,9 @@ fn editor_body(ui: &mut egui::Ui, state: &mut BuilderState) {
     }
 }
 
-/// §PF5 / §PF6: write one open buffer back to disk atomically, then reflect it
-/// into the in-memory catalog. Refuses to write a file that does not parse so a
-/// broken config never lands on disk.
+/// §PF5 / §PF6: reflect one open buffer into the in-memory catalog, then write
+/// it back to disk atomically. Refuses a text that does not parse so a broken
+/// config never lands on disk.
 pub fn save_one(state: &mut BuilderState, rel: &str) -> Result<(), String> {
     let root = state
         .project_path
@@ -263,15 +265,15 @@ pub fn save_one(state: &mut BuilderState, rel: &str) -> Result<(), String> {
         return Err(format!("invalid TOML — fix before saving: {msg}"));
     }
 
+    // Keep the typed catalogs in sync with the hand edit. First, because a file that
+    // they cannot read would keep the project from opening, and the next save of the
+    // project would replace it.
+    project_io::reload_catalog(state, rel, &text).map_err(|Parse { message, .. }| {
+        format!("cannot be read — fix before saving: {message}")
+    })?;
+
     let abs = root.join(rel);
     project_io::atomic_write(&abs, text.as_bytes()).map_err(|e| e.to_string())?;
-
-    // Keep the typed catalogs in sync with the hand edit. A reload failure is
-    // non-fatal (the bytes are already safely on disk) but is surfaced in the
-    // status bar so a mismatch never passes silently.
-    if let Err(e) = project_io::reload_catalog(state, rel, &text) {
-        state.feedback.last_catalog_error = Some(e.to_string());
-    }
     if let Some(b) = state.toml_editor.open.get_mut(rel) {
         b.mark_saved();
         b.revalidate();
@@ -283,8 +285,7 @@ pub fn save_one(state: &mut BuilderState, rel: &str) -> Result<(), String> {
 
 /// §PF5: "Save all". Flushes every dirty editor buffer (validating each), then
 /// runs the full `save_project` pass so catalog-derived files and the sector
-/// JSON are persisted too. Finally re-reads each still-open buffer so the
-/// editor mirrors the canonical post-save bytes.
+/// JSON are persisted too.
 pub fn save_all(state: &mut BuilderState) -> Result<(), String> {
     let dirty: Vec<String> = state
         .toml_editor
@@ -294,30 +295,9 @@ pub fn save_all(state: &mut BuilderState) -> Result<(), String> {
         .map(|(k, _)| k.clone())
         .collect();
     for rel in &dirty {
-        save_one(state, rel)?;
+        save_one(state, rel).map_err(|e| format!("{rel}: {e}"))?;
     }
-    project_io::save_project(state).map_err(|e| e.to_string())?;
-    resync_open_buffers(state);
-    Ok(())
-}
-
-/// Re-read every open buffer from disk and reset its dirty/validation state.
-/// Used after [`save_all`] because `save_project` re-serialises the catalog
-/// files (formatting may differ from the user's hand layout).
-fn resync_open_buffers(state: &mut BuilderState) {
-    let Some(root) = state.project_path.clone() else {
-        return;
-    };
-    let rels: Vec<String> = state.toml_editor.open.keys().cloned().collect();
-    for rel in rels {
-        let abs = root.join(&rel);
-        if let Ok(text) = sectorforge::fs::read_to_string(&abs) {
-            if let Some(b) = state.toml_editor.open.get_mut(&rel) {
-                *b = OpenTomlBuffer::new(text);
-            }
-        }
-        state.dirty_files.remove(&rel);
-    }
+    project_io::save_project(state).map_err(|e| e.to_string())
 }
 
 // ── Syntax highlighting ──────────────────────────────────────────────────────
@@ -328,12 +308,18 @@ fn resync_open_buffers(state: &mut BuilderState) {
 fn highlight(text: &str, style: &egui::Style) -> LayoutJob {
     let font = TextStyle::Monospace.resolve(style);
     let normal = style.visuals.text_color();
+    let readable = |r, g, b| {
+        palette::readable_on(
+            Color32::from_rgb(r, g, b),
+            &[style.visuals.extreme_bg_color],
+        )
+    };
     let palette = Palette {
-        comment: Color32::from_rgb(106, 153, 85),
-        header: Color32::from_rgb(86, 156, 214),
-        key: Color32::from_rgb(156, 220, 254),
-        string: Color32::from_rgb(206, 145, 120),
-        punct: Color32::from_gray(150),
+        comment: readable(106, 153, 85),
+        header: readable(86, 156, 214),
+        key: readable(156, 220, 254),
+        string: readable(206, 145, 120),
+        punct: readable(150, 150, 150),
         normal,
     };
 
@@ -436,6 +422,43 @@ mod tests {
     fn file_name_takes_leaf() {
         assert_eq!(file_name("data/worlds/worlds.toml"), "worlds.toml");
         assert_eq!(file_name("sectorforge.toml"), "sectorforge.toml");
+    }
+
+    #[test]
+    fn no_save_loses_an_open_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = camino::Utf8PathBuf::from_path_buf(dir.path().into()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        state.config.inputs.relations = Some("relations.toml".into());
+        state.data_catalogs.relations = Some(Default::default());
+        project_io::save_project_as(&mut state, &root).unwrap();
+        state.selected_file = Some("relations.toml".into());
+        ensure_selected_open(&mut state).unwrap();
+
+        // TOML, but nothing that the program can read.
+        let wrong = "[relations]\nfeed_conflict = \"maybe\"\n";
+        let open = state.toml_editor.open.get_mut("relations.toml").unwrap();
+        open.buffer = wrong.into();
+        assert!(save_all(&mut state).is_err());
+        assert!(project_io::open_project(&root).is_ok());
+        // The Save for the panels does not take the text for saved.
+        project_io::save_project(&mut state).unwrap();
+        assert_eq!(state.toml_editor.open["relations.toml"].buffer, wrong);
+        assert!(state.has_unsaved_changes());
+
+        let right = "# by hand\n[relations]\nfeed_conflict = false\n";
+        let open = state.toml_editor.open.get_mut("relations.toml").unwrap();
+        open.buffer = right.into();
+        save_all(&mut state).unwrap();
+        assert_eq!(state.toml_editor.open["relations.toml"].buffer, right);
+        assert!(!state.has_unsaved_changes());
+
+        // A later change in a panel is in the open text, too.
+        let relations = state.data_catalogs.relations.as_mut().unwrap();
+        relations.feed_conflict = true;
+        project_io::save_project(&mut state).unwrap();
+        let text = &state.toml_editor.open["relations.toml"].buffer;
+        assert!(text.contains("feed_conflict = true"), "{text}");
     }
 
     #[test]

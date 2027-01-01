@@ -31,7 +31,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             None => ui.label(mono("project: (unsaved)").color(palette::warning())),
         };
         ui.separator();
-        if state.dirty {
+        if state.has_unsaved_changes() {
             ui.label(mono("● dirty").color(palette::warning()));
         } else {
             ui.label(mono("clean").color(palette::success()));

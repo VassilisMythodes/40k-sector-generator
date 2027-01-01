@@ -17,6 +17,7 @@ use egui::{Color32, RichText};
 use sectorforge::search::{Constraint, SearchProgress, WishesFile};
 use sectorforge::worlds::WorldType;
 use sectorforge_gui_core::card;
+use sectorforge_gui_core::modal;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
@@ -555,10 +556,11 @@ fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
 
 /// The popup [`ModalKind::ApplySeed`](crate::builder::ModalKind::ApplySeed).
 pub fn show_applying(ui: &mut egui::Ui, state: &mut BuilderState, seed: &str, commit: bool) {
+    let keys = modal::Keys::new(ui);
     let progress = state.search.applying.as_ref().map_or(1.0, |j| j.progress());
     ui.label(format!("Generating the sector of seed `{seed}`…"));
     ui.add(egui::ProgressBar::new(progress).show_percentage());
-    if ui.button("Cancel").clicked() {
+    if keys.cancel(&ui.button("Cancel")) {
         if let Some(job) = state.search.applying.take() {
             job.cancel();
         }

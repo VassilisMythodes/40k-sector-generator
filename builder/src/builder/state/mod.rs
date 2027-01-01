@@ -278,8 +278,8 @@ pub struct BuilderState {
     pub(crate) region_grow: RegionGrowState,
     /// §SUB2: live `target_systems_per_subsector` for the recluster button.
     /// Defaults to [`sectorforge::subsectors::DEFAULT_TARGET_SYSTEMS_PER_SUBSECTOR`].
-    /// Folded into the [`MapViewCache`] digest so changes invalidate the cache
-    /// and the renderer rebuilds with the new clustering.
+    /// Feeds the [`MapViewCache`], like the two override tables below: whoever
+    /// changes one of them clears that cache.
     pub(crate) subsector_target_systems: u32,
     /// §SUB3: per-system manual reassignment table. After the lib runs
     /// `build_subsectors`, the panel reapplies these overrides so manual moves

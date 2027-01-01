@@ -490,12 +490,12 @@ pub struct TickLogEntry {
     pub visible_after: Option<FactionId>,
 }
 
-/// §S2 cache backing the MAP panel renderer. `digest` is a BLAKE3 hex string
-/// over the slice of `GeneratedSector` (systems, routes, regions) that drives
-/// the subsector clustering + per-hex lookup tables. The panel rebuilds the
-/// cache when the live digest no longer matches.
+/// §S2 cache behind the MAP and SUBSECTORS tabs: the subsector clustering and
+/// the per-hex lookup tables. Rebuilt once `sector` is not the live sector any
+/// more: while a `Weak` points at it, `Arc::make_mut` gives every edit a new
+/// address, so no change can be missed.
 pub struct MapViewCache {
-    pub digest: String,
+    pub sector: std::sync::Weak<sectorforge::sector_model::GeneratedSector>,
     pub subsectors: Vec<sectorforge::subsectors::Subsector>,
     pub lookup: sectorforge_gui_core::sector_view::SectorMapCache,
 }

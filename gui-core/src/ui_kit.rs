@@ -78,6 +78,7 @@ fn gilt_rule(ui: &mut Ui) {
 /// Same framed box as [`section`], but the body collapses. Drop-in replacement
 /// for the bare `CollapsingHeader` pattern. `id_source` disambiguates headers
 /// that share a title within a panel. Returns the body's value when open.
+/// [`open_section`] opens it from elsewhere.
 pub fn collapsing_section<R>(
     ui: &mut Ui,
     id_source: impl std::hash::Hash,
@@ -85,15 +86,35 @@ pub fn collapsing_section<R>(
     default_open: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
+    let asked = asked_for(&id_source);
+    let scroll_here = ui.data_mut(|d| d.remove_temp::<bool>(asked));
     frame(ui, design::SPACE_SM)
         .show(ui, |ui| {
-            egui::CollapsingHeader::new(RichText::new(title).strong())
+            let section = egui::CollapsingHeader::new(RichText::new(title).strong())
                 .id_salt(id_source)
                 .default_open(default_open)
-                .show(ui, add)
-                .body_returned
+                .open(scroll_here.map(|_| true))
+                .show(ui, add);
+            if scroll_here == Some(true) {
+                section.header_response.scroll_to_me(Some(egui::Align::TOP));
+            }
+            section.body_returned
         })
         .inner
+}
+
+/// Opens the [`collapsing_section`]s with these ids, one inside the other, and
+/// scrolls to the last one, as soon as they are drawn. For a button on another tab
+/// that leads there.
+pub fn open_section(ctx: &egui::Context, path: &[&str]) {
+    for (i, id_source) in path.iter().enumerate() {
+        let scroll_here = i + 1 == path.len();
+        ctx.data_mut(|d| d.insert_temp(asked_for(id_source), scroll_here));
+    }
+}
+
+fn asked_for(id_source: &impl std::hash::Hash) -> egui::Id {
+    egui::Id::new(("open_section", id_source))
 }
 
 // ── tier-3: field row ───────────────────────────────────────────────────────
@@ -197,7 +218,8 @@ pub fn kv(ui: &mut Ui, k: &str, v: &str) {
                 egui::Label::new(RichText::new(k).color(palette::chrome_text_dim()).size(DIM))
                     .selectable(false),
             );
-            ui.label(RichText::new(v).color(palette::chrome_text()).size(DIM));
+            let value = RichText::new(v).color(palette::chrome_text()).size(DIM);
+            ui.add(egui::Label::new(value).wrap());
         })
         .response;
 

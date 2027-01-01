@@ -8,15 +8,17 @@
 use crate::builder::command::BuilderCommand;
 use crate::builder::state::{PendingBulkRename, PendingPlace, PendingRegionRename, PendingRename};
 use crate::builder::{BuilderState, ModalKind};
+use sectorforge_gui_core::modal::Keys;
 
 /// Centred fixed window with an `ok` / Cancel button row, shared by these
-/// dialogs and `system_map`'s world rename. `body` draws the prompt and returns
-/// whether `ok` is enabled. Returns `(commit, close)`.
+/// dialogs and `system_map`'s world rename. `body` draws the prompt, gives its
+/// text field to [`Keys::first_field`] and returns whether `ok` is enabled.
+/// Returns `(commit, close)`.
 pub(in crate::builder::panels) fn prompt_window(
     ctx: &egui::Context,
     title: &str,
     ok: &str,
-    body: impl FnOnce(&mut egui::Ui) -> bool,
+    body: impl FnOnce(&mut egui::Ui, &Keys) -> bool,
 ) -> (bool, bool) {
     let (mut commit, mut close) = (false, false);
     egui::Window::new(title)
@@ -24,13 +26,25 @@ pub(in crate::builder::panels) fn prompt_window(
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
-            let ok_enabled = body(ui);
+            ui.data_mut(|d| d.insert_temp(prompt_id(), ui.layer_id()));
+            let keys = Keys::new(ui);
+            let ok_enabled = body(ui, &keys);
             ui.horizontal(|ui| {
-                commit = ui.add_enabled(ok_enabled, egui::Button::new(ok)).clicked();
-                close = ui.button("Cancel").clicked() || commit;
+                commit = keys.ok(&ui.add_enabled(ok_enabled, egui::Button::new(ok)));
+                close = keys.cancel(&ui.button("Cancel")) || commit;
             });
         });
     (commit, close)
+}
+
+/// Whether the last picture showed one of these windows.
+pub(in crate::builder::panels) fn prompt_is_open(ctx: &egui::Context) -> bool {
+    let last = ctx.data(|d| d.get_temp::<egui::LayerId>(prompt_id()));
+    last.is_some_and(|window| ctx.memory(|m| m.areas().visible_last_frame(&window)))
+}
+
+fn prompt_id() -> egui::Id {
+    egui::Id::new("prompt_window")
 }
 
 pub(super) fn show_place_dialog(ctx: &egui::Context, state: &mut BuilderState) {
@@ -38,10 +52,10 @@ pub(super) fn show_place_dialog(ctx: &egui::Context, state: &mut BuilderState) {
         return;
     };
     let mut name = pending.name.clone();
-    let (commit, close) = prompt_window(ctx, "Place system", "Place", |ui| {
+    let (commit, close) = prompt_window(ctx, "Place system", "Place", |ui, keys| {
         ui.label(format!("hex ({}, {})", pending.coord.q, pending.coord.r));
-        ui.text_edit_singleline(&mut name);
-        true
+        keys.first_field(&ui.text_edit_singleline(&mut name));
+        !name.trim().is_empty()
     });
     if commit {
         let cmd = BuilderCommand::AddSystem {
@@ -68,10 +82,10 @@ pub(super) fn show_rename_dialog(ctx: &egui::Context, state: &mut BuilderState) 
         return;
     };
     let mut text = pending.text.clone();
-    let (commit, close) = prompt_window(ctx, "Rename system", "Rename", |ui| {
+    let (commit, close) = prompt_window(ctx, "Rename system", "Rename", |ui, keys| {
         ui.label(pending.id.to_string());
-        ui.text_edit_singleline(&mut text);
-        true
+        keys.first_field(&ui.text_edit_singleline(&mut text));
+        !text.trim().is_empty()
     });
     if commit {
         let from = state
@@ -110,10 +124,10 @@ pub(super) fn show_bulk_rename_dialog(ctx: &egui::Context, state: &mut BuilderSt
     };
     let n = state.selection.systems.len();
     let mut pattern = pending.pattern.clone();
-    let (commit, close) = prompt_window(ctx, "Bulk rename selection", "Rename", |ui| {
+    let (commit, close) = prompt_window(ctx, "Bulk rename selection", "Rename", |ui, keys| {
         ui.label(format!("{n} system(s) selected"));
         ui.label("Pattern — `{n}` = sequence, `{id}` = system id, `{name}` = current name");
-        ui.text_edit_singleline(&mut pattern);
+        keys.first_field(&ui.text_edit_singleline(&mut pattern));
         true
     });
     if commit {
@@ -140,9 +154,9 @@ pub(super) fn show_region_rename_dialog(ctx: &egui::Context, state: &mut Builder
         .map(|r| r.name.clone())
         .unwrap_or_default();
     let mut text = pending.text.clone();
-    let (commit, close) = prompt_window(ctx, "Rename region", "Rename", |ui| {
+    let (commit, close) = prompt_window(ctx, "Rename region", "Rename", |ui, keys| {
         ui.label(format!("region: {} — current: {}", pending.region, before));
-        ui.text_edit_singleline(&mut text);
+        keys.first_field(&ui.text_edit_singleline(&mut text));
         !text.trim().is_empty() && text != before
     });
     if commit {
@@ -169,7 +183,7 @@ pub(super) fn show_collision_dialog(ctx: &egui::Context, state: &mut BuilderStat
     let Some(pending) = state.drag.pending_collision.clone() else {
         return;
     };
-    let (swap, close) = prompt_window(ctx, "Hex occupied", "Swap", |ui| {
+    let (swap, close) = prompt_window(ctx, "Hex occupied", "Swap", |ui, _| {
         ui.label(format!(
             "Hex ({},{}) is held by {}.",
             pending.target.q, pending.target.r, pending.occupant

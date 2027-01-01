@@ -10,7 +10,7 @@
 use egui::RichText;
 
 use sectorforge_gui_core::ui_kit::labeled;
-use sectorforge_gui_core::{dialogs, palette};
+use sectorforge_gui_core::{dialogs, modal, palette};
 
 use crate::builder::project_io::{new_project, NewProjectOptions};
 use crate::builder::{BuilderError, BuilderState, ModalKind};
@@ -39,6 +39,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     let mut error = error;
     let mut close = false;
     let mut create = false;
+    let keys = modal::Keys::new(ui);
 
     ui.heading("New project");
     ui.add_space(4.0);
@@ -69,10 +70,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         "Project id",
         "Short folder-safe name for the project. Lowercase, no spaces — used for the project folder and files.",
         |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut name)
-                    .hint_text("e.g. my-sector")
-                    .desired_width(200.0),
+            keys.first_field(
+                &ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .hint_text("e.g. my-sector")
+                        .desired_width(200.0),
+                ),
             );
         },
     );
@@ -139,11 +142,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if ui
+        let create_button = ui
             .button(dialogs::CREATE_LABEL)
-            .on_hover_text("Create the project in a new folder and open it")
-            .clicked()
-        {
+            .on_hover_text("Create the project in a new folder and open it");
+        if keys.ok(&create_button) {
             if let Some(parent) = dialogs::new_project_parent("New project folder") {
                 let opts = NewProjectOptions {
                     dest: parent.join(&name),
@@ -167,11 +169,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
                 }
             }
         }
-        if ui
+        let cancel = ui
             .button("Cancel")
-            .on_hover_text("Close without creating a project")
-            .clicked()
-        {
+            .on_hover_text("Close without creating a project");
+        if keys.cancel(&cancel) {
             close = true;
         }
     });

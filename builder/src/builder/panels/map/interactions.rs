@@ -392,6 +392,11 @@ pub(super) fn paint_region_preview(state: &mut BuilderState, hex: HexCoord, eras
     let Some(id) = state.selection.region_id.clone() else {
         return;
     };
+    // The pointer stays on a hex for many pictures, and only the first one changes it.
+    let painted = (state.sector.regions.iter()).any(|r| r.id == id && r.hexes.contains(&hex));
+    if painted != erase {
+        return;
+    }
     let _ = if erase {
         state.erase_region_hex(&id, hex)
     } else {
