@@ -17,9 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use sectorforge::input::ProjectInput;
 use sectorforge::sector_model::GeneratedSector;
-use sectorforge::{SectorError, SectorProgress};
+use sectorforge::{SectorError, Stage};
 
-use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
+
+use super::state::iterative_gen::preview_progress_fraction;
 
 use super::project_io::size_fault;
 
@@ -34,7 +36,7 @@ pub enum PreviewJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for PreviewJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!("preview panicked: {message}")))
+        Some(Self::Failed(stopped("The generator", &message)))
     }
 }
 
@@ -149,7 +151,7 @@ impl PreviewState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    PreviewJobResult::Failed("preview worker disconnected".to_string()),
+                    PreviewJobResult::Failed(stopped("The generator", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             });
@@ -179,7 +181,11 @@ impl Job for PreviewJob {
         }
         let result = sectorforge::generate_sector_with_progress_and_cancel(
             self.input,
-            |event| job_ctx.set_progress(preview_progress(&event)),
+            |event| {
+                if let Some(f) = preview_progress_fraction(&event, Stage::LAST) {
+                    job_ctx.set_progress(f);
+                }
+            },
             || job_ctx.is_cancelled(),
         );
         match result {
@@ -187,34 +193,6 @@ impl Job for PreviewJob {
             Err(SectorError::GenerationCancelled) => PreviewJobResult::Cancelled,
             Err(err) => PreviewJobResult::Failed(format!("preview failed: {err}")),
         }
-    }
-}
-
-fn preview_progress(event: &SectorProgress) -> f32 {
-    use SectorProgress::*;
-    match event {
-        WorldPoolBuilt { .. } => 0.05,
-        SystemsPlaced { .. } => 0.10,
-        RegionsBuilt { .. } => 0.12,
-        SystemBuilt { current, total, .. } => 0.12 + fraction(*current, *total) * 0.28,
-        FactionsAssigned { .. } | FactionsAggregated { .. } => 0.42,
-        RoutesGenerated { .. }
-        | RegionEffectsApplied { .. }
-        | HiddenRoutesApplied { .. }
-        | RouteControlsDerived { .. } => 0.55,
-        RouteControlsProgress { current, total } => 0.45 + fraction(*current, *total) * 0.08,
-        SystemStateDerived { current, total } => 0.55 + fraction(*current, *total) * 0.10,
-        ManifestBuilt { .. } => 0.66,
-        Complete { .. } => 1.0,
-        _ => 0.70,
-    }
-}
-
-fn fraction(current: usize, total: usize) -> f32 {
-    if total == 0 {
-        0.0
-    } else {
-        current as f32 / total as f32
     }
 }
 

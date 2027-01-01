@@ -22,7 +22,7 @@ use sectorforge::search::{
     run_search_with_progress, Constraint, RegionKindName, SearchOutcome, SearchProgress,
     StanceName, SystemStateName, WishesFile,
 };
-use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
 
 use super::preview::PreviewJobResult;
 
@@ -35,7 +35,7 @@ pub enum SearchJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for SearchJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!("search panicked: {message}")))
+        Some(Self::Failed(stopped("The search", &message)))
     }
 }
 
@@ -86,6 +86,8 @@ pub struct SearchState {
     /// §SR3 the sector of a found seed being generated, see
     /// [`BuilderState::start_search_seed`](crate::builder::BuilderState::start_search_seed).
     pub applying: Option<JobHandle<PreviewJobResult>>,
+    /// Whether the user agreed that this sector takes the place of unsaved work.
+    pub may_replace: bool,
     /// Human-readable error from the most recent failed run.
     pub error: Option<String>,
     /// Bumped on every dispatch / cancel; stale worker results are dropped.
@@ -136,7 +138,7 @@ impl SearchState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    SearchJobResult::Failed("search worker disconnected".to_string()),
+                    SearchJobResult::Failed(stopped("The search", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             });

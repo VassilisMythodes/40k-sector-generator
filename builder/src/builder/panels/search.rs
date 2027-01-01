@@ -4,8 +4,8 @@
 //!   * §SR1 a form widget per constraint kind in `sectorforge::search`.
 //!   * §SR2 an off-thread run with a live progress bar (tried / passed /
 //!     best-miss), backed by [`crate::builder::search_run::SearchState`].
-//!   * §SR3 the outcome panel: winning seed (Apply) + top-N near misses
-//!     (View + Apply).
+//!   * §SR3 the outcome list: winning seed + top-N near misses, each with
+//!     View and Apply.
 //!   * §SR4 `base_seed` / `budget` / `report_top` editors.
 //!   * §SR5 a live faction-id existence preflight, shown before the run (the
 //!     library re-checks it inside `run_search`).
@@ -114,19 +114,30 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         .as_ref()
         .map_or(1, |w| w.search.budget.max(1));
 
-    show_search_settings(ui, state, &project_seed);
-    show_constraint_list(ui, state, &factions);
-    let preflight_unknown = preflight_unknown_ids(state, &known);
+    // The wishes and the search side by side, each with its own scrolling.
+    egui::SidePanel::left("search_wishes")
+        .resizable(true)
+        .default_width(420.0)
+        .width_range(360.0..=560.0)
+        .show_inside(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("search_wishes_scroll")
+                .auto_shrink([false; 2])
+                .stick_to_bottom(true) // a new wish goes to the end of the list
+                .show(ui, |ui| {
+                    show_search_settings(ui, state, &project_seed);
+                    show_constraint_list(ui, state, &factions);
+                });
+        });
 
-    show_run_controls(ui, state, &preflight_unknown, budget_hint);
-
-    // §SR3: outcome panel.
-    if let Some(err) = state.search.error.clone() {
-        ui.separator();
-        ui.colored_label(palette::danger(), err);
-    }
-
-    show_outcome(ui, state);
+    egui::CentralPanel::default().show_inside(ui, |ui| {
+        let preflight_unknown = preflight_unknown_ids(state, &known);
+        show_run_controls(ui, state, &preflight_unknown, budget_hint);
+        if let Some(err) = &state.search.error {
+            ui.colored_label(palette::danger(), err);
+        }
+        show_outcome(ui, state);
+    });
 }
 
 // ── §SR4 search settings ─────────────────────────────────────────────────────
@@ -159,10 +170,8 @@ fn show_search_settings(ui: &mut egui::Ui, state: &mut BuilderState, project_see
                             .desired_width(160.0),
                     );
                 } else {
-                    ui.label(
-                        RichText::new(format!("(project: {project_seed})"))
-                            .color(Color32::DARK_GRAY),
-                    );
+                    let seed = RichText::new(format!("(project: {project_seed})"));
+                    ui.add(egui::Label::new(seed.color(Color32::DARK_GRAY)).truncate());
                 }
             },
         );
@@ -294,7 +303,6 @@ fn show_run_controls(
     preflight_unknown: &[String],
     budget_hint: u32,
 ) {
-    ui.separator();
     if !preflight_unknown.is_empty() {
         ui.colored_label(
             palette::danger(),
@@ -359,195 +367,111 @@ fn show_run_controls(
     }
 }
 
-// ── §SR3 outcome (§COLUMNS master-detail) ────────────────────────────────────
+// ── §SR3 outcome ─────────────────────────────────────────────────────────────
 
-/// §COLUMNS — renders the §SR3 outcome as master-detail: the candidate roster
-/// (winner + near misses) pins to a left rail, the selected hit's full
-/// constraint breakdown + Apply/View controls fill the central pane. Which hit
-/// is shown is pure view state, so it lives in an `ui.data` temp keyed to the
-/// outcome's `base_seed` (no `SearchState` field exists for it). Apply/View are
-/// likewise threaded out through a temp and run after the split closes so the
-/// model edit isn't held across the rail/detail `&mut state` borrows.
+/// §SR3: the winner and the near misses in one list. The selected one shows its buttons and
+/// its requirements below its row, so that they fit beside the wishes in a narrow window too.
+/// Which one is selected is view state, kept in `ui.data` under the outcome's `base_seed`.
 fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
     let Some(outcome) = state.search.outcome.clone() else {
         return;
     };
     ui.separator();
     ui.heading("Results");
-    ui.label(
-        RichText::new(format!(
-            "base `{}` · budget {} · evaluated {}",
-            outcome.base_seed, outcome.budget, outcome.candidates_evaluated
-        ))
-        .monospace(),
-    );
+    ui.label(format!(
+        "Tried {} of {} seeds, starting from “{}”.",
+        outcome.candidates_evaluated, outcome.budget, outcome.base_seed
+    ));
     for e in &outcome.preflight_errors {
         ui.colored_label(palette::danger(), e);
     }
+    if outcome.winning.is_none() && outcome.preflight_errors.is_empty() {
+        ui.colored_label(
+            palette::warning(),
+            "No seed meets every requirement. Try more seeds, or ask for less.",
+        );
+    }
 
-    // Default the selection to the winner, else the first near miss. The temp
-    // is re-seeded whenever the stored selection no longer matches a row in the
-    // current outcome (e.g. a fresh search produced a different candidate set).
+    let hits = || outcome.winning.iter().chain(&outcome.near_misses);
     let sel_id = egui::Id::new(("sr_selected_seed", outcome.base_seed.as_str()));
-    let valid = |seed: &str| -> bool {
-        outcome.winning.as_ref().is_some_and(|w| w.seed == seed)
-            || outcome.near_misses.iter().any(|c| c.seed == seed)
-    };
-    let default_seed = outcome
-        .winning
-        .as_ref()
-        .map(|w| w.seed.clone())
-        .or_else(|| outcome.near_misses.first().map(|c| c.seed.clone()));
-    let mut selected: Option<String> = ui.data_mut(|d| d.get_temp::<String>(sel_id));
-    if selected.as_deref().map(&valid) != Some(true) {
-        selected = default_seed.clone();
-    }
-
-    if outcome.winning.is_none() && outcome.near_misses.is_empty() {
-        if outcome.preflight_errors.is_empty() {
-            ui.add_space(6.0);
-            ui.colored_label(
-                palette::warning(),
-                "No seed satisfied every constraint within the budget.",
-            );
-        }
-        return;
-    }
-
-    // Left rail: candidate roster. Right pane: selected-hit detail. The list
-    // closure runs fully (setting the selection temp) before the detail closure,
-    // so each may borrow `&mut state`-free `ui.data` in turn.
-    egui::SidePanel::left("search_results")
-        .resizable(true)
-        .default_width(260.0)
-        .width_range(180.0..=460.0)
-        .show_inside(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false; 2])
-                .show(ui, |ui| {
-                    if let Some(win) = &outcome.winning {
-                        let sel = selected.as_deref() == Some(win.seed.as_str());
-                        let (resp, _) =
-                            card::selectable_plate(ui, ("search_winner", &win.seed), sel, |ui| {
-                                ui.label(
-                                    RichText::new(format!("★ WINNER #{} · {}", win.n, win.seed))
-                                        .monospace()
-                                        .color(palette::success()),
-                                );
-                            });
-                        if resp.clicked() {
-                            selected = Some(win.seed.clone());
-                        }
-                    }
-                    if !outcome.near_misses.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(format!("Near misses ({})", outcome.near_misses.len()))
-                                .strong(),
-                        );
-                        for cand in &outcome.near_misses {
-                            let sel = selected.as_deref() == Some(cand.seed.as_str());
-                            let (resp, _) = card::selectable_plate(
-                                ui,
-                                ("search_miss", &cand.seed),
-                                sel,
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "#{} · {} · miss {:.3}",
-                                            cand.n, cand.seed, cand.total_miss
-                                        ))
-                                        .monospace(),
-                                    );
-                                },
-                            );
-                            if resp.clicked() {
-                                selected = Some(cand.seed.clone());
-                            }
-                        }
-                    }
-                });
-            if let Some(seed) = &selected {
-                ui.data_mut(|d| d.insert_temp(sel_id, seed.clone()));
-            }
-        });
+    let selected = ui
+        .data(|d| d.get_temp::<String>(sel_id))
+        .filter(|seed| hits().any(|c| c.seed == *seed))
+        .or_else(|| hits().next().map(|c| c.seed.clone()));
 
     let mut apply_seed: Option<String> = None;
     let mut view_seed: Option<String> = None;
-    egui::CentralPanel::default().show_inside(ui, |ui| {
-        let Some(seed) = selected.clone() else {
-            ui_kit::placeholder(ui, "Select a candidate from the roster on the left.");
-            return;
-        };
-        let Some(cand) = outcome
-            .winning
-            .iter()
-            .chain(outcome.near_misses.iter())
-            .find(|c| c.seed == seed)
-        else {
-            ui_kit::placeholder(ui, "That candidate is no longer in the current results.");
-            return;
-        };
-        let is_winner = outcome.winning.as_ref().is_some_and(|w| w.seed == seed);
-        egui::ScrollArea::vertical()
-            .auto_shrink([false; 2])
-            .show(ui, |ui| {
-                if is_winner {
-                    ui.colored_label(
-                        palette::success(),
-                        format!("WINNER — candidate #{} · seed `{}`", cand.n, cand.seed),
-                    );
-                } else {
-                    ui.colored_label(
-                        palette::warning(),
-                        format!(
-                            "Near miss — candidate #{} · seed `{}` · total miss {:.3}",
-                            cand.n, cand.seed, cand.total_miss
-                        ),
-                    );
+    egui::ScrollArea::vertical()
+        .id_salt("search_results")
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            for (i, cand) in hits().enumerate() {
+                let is_winner = i == 0 && outcome.winning.is_some();
+                if i == usize::from(outcome.winning.is_some()) {
+                    ui.strong(format!("Near misses ({})", outcome.near_misses.len()));
                 }
-                ui.horizontal(|ui| {
-                    if ui
-                        .button("✅  Apply seed")
-                        .on_hover_text(
-                            "Regenerate the sector from this seed and switch to the map (clears undo history)",
-                        )
-                        .clicked()
-                    {
-                        apply_seed = Some(cand.seed.clone());
-                    }
-                    if ui
-                        .button("👁  View on map")
-                        .on_hover_text("Preview this seed on the map without saving over your project")
-                        .clicked()
-                    {
-                        view_seed = Some(cand.seed.clone());
+                let (row, color) = if is_winner {
+                    let row = format!("★ WINNER #{} · {}", cand.n, cand.seed);
+                    (row, palette::success())
+                } else {
+                    let row = format!("#{} · {} · miss {:.3}", cand.n, cand.seed, cand.total_miss);
+                    (row, palette::chrome_text())
+                };
+                let open = selected.as_ref() == Some(&cand.seed);
+                let (plate, _) =
+                    card::selectable_plate(ui, ("search_hit", &cand.seed), open, |ui| {
+                        ui.label(RichText::new(row).monospace().color(color));
+                    });
+                if plate.clicked() {
+                    ui.data_mut(|d| d.insert_temp(sel_id, cand.seed.clone()));
+                }
+                if !open {
+                    continue;
+                }
+                ui.indent(("search_hit_detail", &cand.seed), |ui| {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button("✅  Apply seed")
+                            .on_hover_text(
+                                "Regenerate the sector from this seed and switch to the map (clears undo history)",
+                            )
+                            .clicked()
+                        {
+                            apply_seed = Some(cand.seed.clone());
+                        }
+                        if ui
+                            .button("👁  View on map")
+                            .on_hover_text("Show this seed on the map in place of your sector. The saved project stays as it is until you save.")
+                            .clicked()
+                        {
+                            view_seed = Some(cand.seed.clone());
+                        }
+                    });
+                    for c in &cand.constraints {
+                        let (mark, col) = if c.passed {
+                            ("✔", palette::success())
+                        } else {
+                            ("✖", palette::danger())
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "{mark} {} · obs {} · req {}",
+                                c.label, c.observed, c.required
+                            ))
+                            .monospace()
+                            .color(col),
+                        );
                     }
                 });
-                ui.separator();
-                for c in &cand.constraints {
-                    let (mark, col) = if c.passed {
-                        ("✔", palette::success())
-                    } else {
-                        ("✖", palette::danger())
-                    };
-                    ui.label(
-                        RichText::new(format!(
-                            "{mark} {} · obs {} · req {}",
-                            c.label, c.observed, c.required
-                        ))
-                        .monospace()
-                        .color(col),
-                    );
-                }
-            });
-    });
+            }
+        });
 
     // Apply / view regenerate the working sector from the chosen seed. Apply
     // commits (dirty + auto-save) and jumps to MAP; View is a non-destructive
     // look that leaves the project clean.
     let commit = apply_seed.is_some();
     if let Some(seed) = apply_seed.or(view_seed) {
+        state.search.may_replace = false;
         if let Err(e) = state.start_search_seed(ui.ctx(), &seed, commit) {
             state.search.error = Some(e.to_string());
         }
@@ -556,21 +480,31 @@ fn show_outcome(ui: &mut egui::Ui, state: &mut BuilderState) {
 
 /// The popup [`ModalKind::ApplySeed`](crate::builder::ModalKind::ApplySeed).
 pub fn show_applying(ui: &mut egui::Ui, state: &mut BuilderState, seed: &str, commit: bool) {
-    let progress = state.search.applying.as_ref().map_or(1.0, |j| j.progress());
-    ui.label(format!("Generating the sector of seed `{seed}`…"));
-    ui.add(egui::ProgressBar::new(progress).show_percentage());
-    if ui.button("Cancel").clicked() {
-        if let Some(job) = state.search.applying.take() {
-            job.cancel();
-        }
-        state.feedback.modal = None;
-    } else if let Some(result) = state.pump_search_seed(seed, commit) {
-        state.feedback.modal = None;
-        match result {
-            Ok(()) => state.active_tab = BuilderTab::Map,
-            Err(why) => state.search.error = Some(format!("seed `{seed}`: {why}")),
-        }
+    let ask = state.has_unsaved_changes() && !state.search.may_replace;
+    if ask {
+        ui.label(format!("The sector of seed “{seed}” will replace yours."));
+        ui.colored_label(palette::warning(), "Your unsaved changes will be lost.");
+    } else {
+        let progress = state.search.applying.as_ref().map_or(1.0, |j| j.progress());
+        ui.label(format!("Generating the sector of seed “{seed}”…"));
+        ui.add(egui::ProgressBar::new(progress).show_percentage());
     }
+    ui.horizontal(|ui| {
+        if ui.button("Cancel").clicked() {
+            if let Some(job) = state.search.applying.take() {
+                job.cancel();
+            }
+            state.feedback.modal = None;
+        } else if ask {
+            state.search.may_replace = widgets::danger_button(ui, "Replace my sector").clicked();
+        } else if let Some(result) = state.pump_search_seed(seed, commit) {
+            state.feedback.modal = None;
+            match result {
+                Ok(()) => state.active_tab = BuilderTab::Map,
+                Err(why) => state.search.error = Some(format!("Seed “{seed}”: {why}")),
+            }
+        }
+    });
     ui.ctx().request_repaint();
 }
 

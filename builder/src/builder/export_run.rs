@@ -1,5 +1,5 @@
 //! §EX1..§EX8 EXPORT runtime: the chosen output folder, the standalone-system
-//! export form, the cached `render-markdown` preview, and the last error.
+//! export form, the cached `render-markdown` preview, and the last result.
 //!
 //! The bundle and "Export everything" run as an [`ExportJob`]. A single overlay
 //! and the standalone system are written at once. The
@@ -20,14 +20,14 @@ use sectorforge::config::{AppConfig, OutputFormat};
 use sectorforge::sector_model::GeneratedSector;
 use sectorforge::{ExportProgress, SectorError};
 use sectorforge_gui_core::human_bytes;
-use sectorforge_gui_core::jobs::{start_job, Job, JobContext, JobHandle};
+use sectorforge_gui_core::jobs::{start_job, stopped, Job, JobContext, JobHandle};
 
 use super::DataCatalogs;
 
 /// Result the async bundle-export worker posts back over the channel.
 #[derive(Serialize, Deserialize)]
 pub enum ExportJobResult {
-    /// Export succeeded; carries the success message for the completion modal.
+    /// Export succeeded; carries the success message.
     Done(String),
     /// Export failed; carries the error message.
     Failed(String),
@@ -35,7 +35,7 @@ pub enum ExportJobResult {
 
 impl sectorforge_gui_core::jobs::FromJobPanic for ExportJobResult {
     fn from_job_panic(message: String) -> Option<Self> {
-        Some(Self::Failed(format!("export panicked: {message}")))
+        Some(Self::Failed(stopped("The export", &message)))
     }
 }
 
@@ -190,69 +190,74 @@ pub struct ExportJob {
     pub dir: Utf8PathBuf,
 }
 
-impl ExportJob {
-    /// Writes every overlay and returns how that went. One that fails does not stop the rest.
-    fn write_reports(&self, cats: &DataCatalogs, job_ctx: &JobContext) -> String {
-        let mut failures = Vec::new();
-        for overlay in OVERLAYS {
-            job_ctx.set_status(format!("writing {}…", overlay.label()));
-            let written = write_overlay(&self.sector, &self.config, cats, &self.dir, *overlay);
-            failures.extend(written.err().map(|e| format!("{}: {e}", overlay.label())));
-        }
-        let written = OVERLAYS.len() - failures.len();
-        match failures.first() {
-            None => format!("{written} overlay group(s)"),
-            Some(e) => format!("{written} overlay group(s); first overlay failure — {e}"),
-        }
-    }
-}
+/// The maps of the single systems take about this many times as long as one report or one
+/// format, whatever the size of the sector: the time of each grows with its systems.
+const SYSTEM_MAPS: f32 = 70.0;
 
 impl Job for ExportJob {
     const NAME: &'static str = "builder-export";
     type Output = ExportJobResult;
 
     fn run(self, job_ctx: &JobContext) -> ExportJobResult {
-        job_ctx.set_progress(0.02);
-        let reports = self.reports.as_ref();
-        let reports = reports.map(|cats| self.write_reports(cats, job_ctx));
-        job_ctx.set_status("writing sector.json…");
+        let Self { sector, config, .. } = &self;
+        let (outputs, dir) = (&config.outputs, &self.dir);
+        let maps = outputs.bitmap.render_systems && outputs.formats.contains(&OutputFormat::Bitmap);
+        let reports = self.reports.as_ref().map_or(0, |_| OVERLAYS.len());
+        let steps = (reports + outputs.formats.len()) as f32 + if maps { SYSTEM_MAPS } else { 0.0 };
+        let show = |done: f32| job_ctx.set_progress(done / steps.max(1.0));
+        let mut done = 0.0;
+
+        // A report that fails does not stop the rest.
+        let mut failures = Vec::new();
+        if let Some(cats) = &self.reports {
+            for (i, overlay) in OVERLAYS.iter().enumerate() {
+                let name = overlay.label();
+                job_ctx.set_status(format!("Writing report {} of {reports}: {name}…", i + 1));
+                let written = write_overlay(sector, config, cats, dir, *overlay);
+                failures.extend(written.err().map(|e| format!("{name}: {e}")));
+                done += 1.0;
+                show(done);
+            }
+        }
+
         let mut on_progress = |ev: ExportProgress| match ev {
             ExportProgress::FormatStarted { format } => {
-                job_ctx.set_status(format!("writing {format}…"));
+                job_ctx.set_status(format!("Writing {format}…"));
             }
             ExportProgress::JsonProgress { bytes_written } => {
-                job_ctx.set_progress(0.1);
-                job_ctx.set_status(format!(
-                    "writing sector.json… {}",
-                    human_bytes(bytes_written)
-                ));
+                job_ctx.set_status(format!("Writing json… {}", human_bytes(bytes_written)));
             }
             ExportProgress::PerSystemJson { current, total } => {
-                job_ctx.set_status(format!("per-system json {current}/{total}"));
+                job_ctx.set_status(format!("Writing one file per system… {current} of {total}"));
             }
-            ExportProgress::FormatComplete { format, bytes } => {
-                job_ctx.set_status(format!("wrote {format} ({})", human_bytes(bytes)));
+            ExportProgress::FormatComplete { .. } => {
+                done += 1.0;
+                show(done);
+            }
+            ExportProgress::SystemMaps { current, total } => {
+                job_ctx.set_status(format!("Drawing the system maps… {current} of {total}"));
+                show(done + SYSTEM_MAPS * current as f32 / total as f32);
             }
             _ => {}
         };
-        match sectorforge::export_sector_with_progress(
-            &self.sector,
-            &self.config.outputs,
-            &self.dir,
-            &mut on_progress,
-        ) {
-            Ok(()) => {
-                job_ctx.set_progress(1.0);
-                let formats = self.config.outputs.formats.iter();
-                let formats: Vec<_> = formats.map(OutputFormat::as_slug).collect();
-                let (formats, dir) = (formats.join(", "), &self.dir);
-                ExportJobResult::Done(match reports {
-                    None => format!("Wrote bundle ({formats}) to {dir}"),
-                    Some(n) => format!("Exported everything ({n} + bundle: {formats}) to {dir}"),
-                })
-            }
-            Err(e) => ExportJobResult::Failed(format!("Bundle export failed: {e}")),
+        if let Err(e) =
+            sectorforge::export_sector_with_progress(sector, outputs, dir, &mut on_progress)
+        {
+            return ExportJobResult::Failed(format!("The export failed: {e}"));
         }
+        job_ctx.set_progress(1.0);
+        if !failures.is_empty() {
+            let (n, why) = (failures.len(), failures.join("; "));
+            return ExportJobResult::Failed(format!(
+                "{n} of {reports} reports failed: {why}. Everything else is in {dir}"
+            ));
+        }
+        let formats = outputs.formats.iter().map(OutputFormat::as_slug);
+        let mut written: Vec<String> = formats.map(Into::into).collect();
+        if reports > 0 {
+            written.push(format!("{reports} reports"));
+        }
+        ExportJobResult::Done(format!("Exported to {dir}: {}", written.join(", ")))
     }
 }
 
@@ -279,12 +284,11 @@ pub struct ExportState {
     pub sys_index: usize,
     /// §EX5: also write `<id>.md` alongside `<id>.json`.
     pub sys_markdown: bool,
-    /// §EX6: cached `render_sector_markdown` of the live sector. `None` until
+    /// §EX6: the lines of `render_sector_markdown` of the live sector. `None` until
     /// the user clicks "Refresh preview".
-    pub md_preview: Option<String>,
-    /// Human-readable error from the most recent export / preview attempt.
-    /// Cleared on the next success.
-    pub error: Option<String>,
+    pub md_preview: Option<Vec<String>>,
+    /// What the last export says about itself, good or bad. It stays until the next one.
+    pub result: Option<Result<String, String>>,
     /// In-flight async bundle export. `Some` between dispatch and result drain.
     pub job: Option<JobHandle<ExportJobResult>>,
     /// Bumped on every dispatch / cancel; stale worker results are dropped.
@@ -301,7 +305,7 @@ impl Default for ExportState {
             sys_index: 1,
             sys_markdown: true,
             md_preview: None,
-            error: None,
+            result: None,
             job: None,
             revision: 0,
         }
@@ -334,7 +338,7 @@ impl ExportState {
     /// responsive during a large `sector.json` write. Cancels any prior job first.
     pub fn spawn_bundle(&mut self, ctx: &egui::Context, job: ExportJob) {
         self.revision = self.revision.wrapping_add(1);
-        self.error = None;
+        self.result = None;
         if let Some(job) = self.job.take() {
             job.cancel();
         }
@@ -356,10 +360,8 @@ impl ExportState {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Per-frame drain. Returns a fresh, current-revision result the tick it
-    /// lands (so the panel can pop the completion modal / surface the error), or
-    /// `None` while the worker is still running or no job exists.
-    pub fn pump(&mut self) -> Option<ExportJobResult> {
+    /// Per-frame drain: takes over the result of the job once it is there.
+    pub fn pump(&mut self) {
         let drained = self
             .job
             .as_ref()
@@ -367,20 +369,21 @@ impl ExportState {
                 Ok(result) => Some((job.revision, result)),
                 Err(TryRecvError::Disconnected) => Some((
                     job.revision,
-                    ExportJobResult::Failed("export worker disconnected".to_string()),
+                    ExportJobResult::Failed(stopped("The export", "it gave no result.")),
                 )),
                 Err(TryRecvError::Empty) => None,
             });
-        let (revision, result) = drained?;
+        let Some((revision, result)) = drained else {
+            return;
+        };
         self.job = None;
-        if revision != self.revision {
-            // A newer dispatch / cancel superseded this job; drop the result.
-            return None;
+        // A newer dispatch / cancel supersedes this job; drop the result.
+        if revision == self.revision {
+            self.result = Some(match result {
+                ExportJobResult::Done(message) => Ok(message),
+                ExportJobResult::Failed(message) => Err(message),
+            });
         }
-        if let ExportJobResult::Failed(message) = &result {
-            self.error = Some(message.clone());
-        }
-        Some(result)
     }
 }
 
@@ -435,6 +438,32 @@ mod tests {
         assert_eq!(s.sys_index, 1);
         assert!(s.sys_markdown);
         assert!(s.md_preview.is_none());
-        assert!(s.error.is_none());
+        assert!(s.result.is_none());
+    }
+
+    #[test]
+    fn a_report_that_fails_is_named_and_does_not_stop_the_rest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Utf8Path::from_path(tmp.path()).unwrap();
+        std::fs::create_dir(dir.join("hooks.md")).unwrap(); // so that this file cannot be written
+        let mut state = BuilderState::new_blank("ex", "Export Test", "seed-ex", 2, 2);
+        state.config.outputs.formats = vec![OutputFormat::Json, OutputFormat::Bitmap];
+        let mut sector = (*state.sector).clone();
+        let at = sectorforge::sector_model::HexCoord { q: 0, r: 0 };
+        sector.add_system(at, "Alone").unwrap();
+        let job = ExportJob {
+            sector: sector.into(),
+            config: state.config.clone(),
+            reports: Some(DataCatalogs::default()),
+            dir: dir.into(),
+        };
+        let job = start_job(ExportJob::NAME, 1, "test", &egui::Context::default(), job);
+        let ExportJobResult::Failed(why) = job.receiver.recv().unwrap() else {
+            panic!("the export hides a failure");
+        };
+        assert!(why.starts_with("1 of 12 reports failed: hooks: "), "{why}");
+        assert!(dir.join("analysis.json").is_file() && dir.join("sector.json").is_file());
+        assert_eq!(job.progress(), 1.0);
+        assert_eq!(job.status().unwrap(), "Drawing the system maps… 1 of 1");
     }
 }

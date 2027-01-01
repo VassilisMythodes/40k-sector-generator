@@ -94,6 +94,8 @@ pub enum ExportProgress {
     PerSystemJson { current: usize, total: usize },
     /// A format writer finished; `bytes` is its primary file size on disk.
     FormatComplete { format: OutputFormat, bytes: u64 },
+    /// The maps of the single systems, which follow the formats. They take far longer.
+    SystemMaps { current: usize, total: usize },
     /// All format writers finished.
     Complete,
 }
@@ -205,7 +207,13 @@ pub fn export_all_with_progress(
             faction_fill: bm.faction_fill,
             theme: map_theme,
         };
-        crate::system_map::write_system_maps(sector, output_dir, bm.system_scale, sys_opts)?;
+        crate::system_map::write_system_maps(
+            sector,
+            output_dir,
+            bm.system_scale,
+            sys_opts,
+            on_progress,
+        )?;
     }
 
     on_progress(ExportProgress::Complete);

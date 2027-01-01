@@ -20,8 +20,8 @@
 
 use egui::RichText;
 use sectorforge::random_sector::{self, SectorSize, MAX_CUSTOM_DIM};
-use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::ui_kit::{self, labeled};
+use sectorforge_gui_core::{dialogs, palette};
 
 use crate::builder::project_io::{free_folder, open_project};
 use crate::builder::random_run::RandomJobResult;
@@ -204,6 +204,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         },
     );
     ui.small("Leave the seed blank to mint a fresh random one (echoed in the project title).");
+    if let Some(work) = state.unsaved_work() {
+        let text = format!(
+            "Your {work} will be lost: the new sector takes the place of the open project. To \
+             keep them, cancel and save first."
+        );
+        ui.colored_label(palette::warning(), text);
+    }
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {

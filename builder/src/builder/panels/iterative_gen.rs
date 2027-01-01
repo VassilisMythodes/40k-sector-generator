@@ -6,12 +6,12 @@
 //!
 //! - a left **step rail** ([`GenStep::ALL`]): current highlighted, accepted
 //!   steps checked, downstream steps disabled until reached;
-//! - a central **knob form** for the current step (§5 maps each step to its
+//! - beside it a **knob form** for the current step (§5 maps each step to its
 //!   config fields) whose widgets read/write `session.config.*` **directly**
 //!   (transient) — every edit is followed by [`BuilderState::note_config_edit`]
 //!   (or [`BuilderState::set_grid_dim`] for the square grid field) so the DAG is
 //!   invalidated and the preview re-runs;
-//! - a central **live preview** via the shared [`SectorView`] widget, fed from
+//! - in the rest a **live preview** via the shared [`SectorView`] widget, fed from
 //!   `session.preview` (the partial [`GeneratedSector`] produced by
 //!   [`sectorforge::generate_prefix`]); and
 //! - a bottom **action bar**: 🎲 re-roll · ◀ back · ▶ next · ✔ commit · ✖ cancel.
@@ -75,10 +75,11 @@ use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::sector_view::{SectorGeom, SectorView};
 use sectorforge_gui_core::ui_kit::{self, labeled};
+use sectorforge_gui_core::widgets;
 
 use crate::builder::project_io::free_folder;
 use crate::builder::state::GenStep;
-use crate::builder::BuilderState;
+use crate::builder::{BuilderState, ModalKind};
 
 /// Phase P entry point. Renders the iterative-generation wizard when a session
 /// is active; otherwise shows a short placeholder explaining how to start one.
@@ -98,8 +99,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.heading("Iterative sector");
     ui.label(
         RichText::new(
-            "Walk the generator one step at a time — size, placement, regions, contents, \
-             factions, routes, finalize. Tune the knobs and re-roll each step, then commit.",
+            "Build a sector one step at a time and watch it grow. “Commit…” saves it as a new \
+             project and opens that in place of this one.",
         )
         .color(palette::chrome_text_dim()),
     );
@@ -111,9 +112,22 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
 
     egui::SidePanel::left("iterative_gen_rail")
         .resizable(true)
-        .default_width(280.0)
-        .width_range(220.0..=360.0)
+        .default_width(190.0)
+        .width_range(180.0..=300.0)
         .show_inside(ui, |ui| show_step_rail(ui, state));
+
+    // The form and the preview side by side, each with its own scrolling.
+    egui::SidePanel::left("iterative_gen_form")
+        .resizable(true)
+        .default_width(380.0)
+        .width_range(340.0..=560.0)
+        .show_inside(ui, |ui| {
+            let step = state.iterative_gen.as_ref().map(|s| s.current_step);
+            egui::ScrollArea::vertical()
+                .id_salt(("iterative_gen_form", step))
+                .auto_shrink([false; 2])
+                .show(ui, |ui| show_step_form(ui, state));
+        });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
         // Surface a failed prefix run (recorded by `pump_prefix`).
@@ -121,14 +135,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             ui.colored_label(palette::danger(), format!("⚠ {err}"));
             ui.add_space(2.0);
         }
-        // A long form scrolls, so that the preview keeps its share of a low window.
-        let step = state.iterative_gen.as_ref().map(|s| s.current_step);
-        egui::ScrollArea::vertical()
-            .id_salt(("iterative_gen_form", step))
-            .auto_shrink([false, true])
-            .max_height((ui.available_height() - 240.0).max(100.0))
-            .show(ui, |ui| show_step_form(ui, state));
-        ui.separator();
         show_preview(ui, state);
     });
 }
@@ -233,37 +239,26 @@ fn show_step_rail(ui: &mut Ui, state: &mut BuilderState) {
     }
 }
 
-/// Short per-step hint shown on the rail hover and above the form, including the
-/// documented preview-cutoff nuance for the early structural steps.
+/// Short per-step hint shown on the rail hover and above the form.
 fn step_hint(step: GenStep) -> &'static str {
     match step {
-        GenStep::Size => {
-            "Sector size (square) and root seed. No engine run — the grid is empty until \
-             you place systems."
-        }
-        GenStep::Placement => {
-            "Where star systems sit. Preview renders through System contents so the placed \
-             systems are visible; re-roll moves only placement (and everything downstream)."
-        }
+        GenStep::Size => "How large the sector is, and the seed it grows from.",
+        GenStep::Placement => "How many star systems there are, and where.",
         GenStep::Regions => {
-            "Warp regions seed anomaly hexes that bias world selection, so they run before \
-             System contents. Tune them here (an in-memory patch over data/routes/regions.toml); \
-             preview renders through System contents; re-roll moves only regions (and everything downstream)."
+            "Warp storms, calm corridors and other areas of the map. They influence which worlds \
+             appear, so they come before the systems."
         }
         GenStep::Systems => "Worlds per system, features, and star-colour bias.",
         GenStep::Factions => {
-            "Build and edit the faction roster, then assign it to worlds. Re-roll re-assigns the \
-             current roster without changing it."
+            "The factions that share the worlds. The list starts empty. A re-roll gives the same \
+             factions other worlds."
         }
         GenStep::Routes => "Warp routes: density, distance, and connectivity.",
-        GenStep::Finalize => {
-            "Overlays through the chronicle (relations, economy, history). Run the full prefix \
-             before committing."
-        }
+        GenStep::Finalize => "The relations, the economy and the history of the whole sector.",
     }
 }
 
-// ── step knob form (central, top) ─────────────────────────────────────────────
+// ── step knob form ────────────────────────────────────────────────────────────
 
 fn show_step_form(ui: &mut Ui, state: &mut BuilderState) {
     let Some(step) = state.iterative_gen.as_ref().map(|s| s.current_step) else {
@@ -288,12 +283,6 @@ fn show_step_form(ui: &mut Ui, state: &mut BuilderState) {
 /// Size & seed. **Invariant #4:** one grid-dimension field bound to *both* width
 /// and height via [`BuilderState::set_grid_dim`]; never write width/height apart.
 fn show_size_form(ui: &mut Ui, state: &mut BuilderState) {
-    ui.colored_label(
-        palette::warning(),
-        "◧ Sectors are always square — one dimension drives both width and height.",
-    );
-    ui.add_space(2.0);
-
     // Read the current dim out, edit a local, then route the change through
     // `set_grid_dim` (which writes both sides + re-runs the preview).
     let mut dim = state
@@ -332,7 +321,7 @@ fn show_size_form(ui: &mut Ui, state: &mut BuilderState) {
         ui,
         "Seed",
         "Root seed every stage is keyed from (schema: seed). Same seed + same knobs = the \
-         same sector. Use 🎲 below to mint a fresh one.",
+         same sector. “New seed” below makes a fresh one.",
         |ui| {
             seed_changed = ui
                 .add(egui::TextEdit::singleline(&mut seed).hint_text("root seed"))
@@ -349,8 +338,8 @@ fn show_size_form(ui: &mut Ui, state: &mut BuilderState) {
 
     ui.add_space(4.0);
     ui.small(
-        "Tip: 🎲 Re-roll this step mints a brand-new seed and re-rolls every knob; editing the \
-         seed by hand keeps the rest of your knobs.",
+        "“New seed” also draws new settings for every step. A seed that you type keeps your \
+         settings.",
     );
 }
 
@@ -359,13 +348,18 @@ fn show_placement_form(ui: &mut Ui, state: &mut BuilderState) {
     let mut changed = false;
     if let Some(session) = state.iterative_gen.as_mut() {
         let gen = &mut session.config.generation;
+        let hexes = (gen.sector_width * gen.sector_height) as usize;
         labeled(
             ui,
             "Star systems",
             "How many star systems to place (schema: system_count).",
             |ui| {
                 changed |= ui
-                    .add(egui::DragValue::new(&mut gen.system_count).range(0..=2000))
+                    .add(
+                        egui::DragValue::new(&mut gen.system_count)
+                            .range(0..=hexes)
+                            .clamp_existing_to_range(false),
+                    )
                     .changed();
             },
         );
@@ -419,14 +413,6 @@ fn show_placement_form(ui: &mut Ui, state: &mut BuilderState) {
 /// add / remove conditions and tune each; an empty pool falls back to the engine's
 /// built-in conditions, so it stays byte-identical to the legacy path.
 fn show_regions_form(ui: &mut Ui, state: &mut BuilderState) {
-    ui.colored_label(
-        palette::warning(),
-        "Warp regions come from a separate file (data/routes/regions.toml). Edits here are an \
-         in-memory patch for this wizard only — applied to the preview now and persisted into the \
-         new project on Commit; the original file is untouched until then.",
-    );
-    ui.add_space(4.0);
-
     // The *effective* config the preview is using: the session override patch if
     // the user has touched it, otherwise the project catalog, otherwise defaults.
     // Edits below operate on a local copy of this, then commit it wholesale into
@@ -496,7 +482,7 @@ fn show_regions_form(ui: &mut Ui, state: &mut BuilderState) {
     // row loop borrows it.
     let mut remove_idx: Option<usize> = None;
     for (i, entry) in cfg.conditions.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui_kit::combo(("iter_region_cfg_kind", i), entry.kind.label()).show_ui(ui, |ui| {
                 for k in RegionConditionKind::ALL {
                     if ui.selectable_label(entry.kind == *k, k.label()).clicked() {
@@ -675,15 +661,6 @@ fn show_systems_form(ui: &mut Ui, state: &mut BuilderState) {
 /// glyph / presence-preference fields stay in the richer FACTIONS tab; this step
 /// covers the identity + assignment-weight surface.
 fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
-    ui.colored_label(
-        palette::warning(),
-        "Build the faction roster one faction at a time — the list starts empty. “Add from \
-         catalogue” picks from the hierarchical pool; “Custom faction” authors your own. Edits are \
-         an in-memory patch for this wizard: assigned to worlds in the preview now and persisted \
-         into the new project on Commit; the source faction file is untouched until then.",
-    );
-    ui.add_space(4.0);
-
     // The wizard's working roster is authoritative and lives in the session's
     // transient `catalogs_override.factions` (started empty at launch). Edit a
     // local copy, then write it back wholesale on change. NOTE: deliberately no
@@ -705,7 +682,7 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
     let picker_id = ui.make_persistent_id("iter_faction_picker");
     let mut picker: FactionPickerUi = ui.data(|d| d.get_temp(picker_id)).unwrap_or_default();
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .button("➕  Add from catalogue")
             .on_hover_text("Pick a faction from the hierarchical pool (faction → branch → force)")
@@ -723,10 +700,8 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
             changed = true;
             picker.open = false;
         }
-        ui.label(
-            RichText::new(format!("{} in roster", file.factions.len()))
-                .color(palette::chrome_text_dim()),
-        );
+        let count = RichText::new(format!("{} in roster", file.factions.len()));
+        ui.add(egui::Label::new(count.color(palette::chrome_text_dim())).extend());
     });
 
     if picker.open {
@@ -753,7 +728,7 @@ fn show_factions_form(ui: &mut Ui, state: &mut BuilderState) {
     }
     let mut op: Option<RowOp> = None;
     // Auto-expand each card while the roster is small; collapse once it grows so
-    // the list (and the preview below it) stays navigable.
+    // the list stays navigable.
     let auto_open = file.factions.len() <= 4;
 
     for (idx, fac) in file.factions.iter_mut().enumerate() {
@@ -998,7 +973,7 @@ fn faction_palette_picker(
         .unwrap_or(&[]);
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Catalogue").strong());
             ui.add(
                 egui::TextEdit::singleline(&mut picker.search)
@@ -1260,24 +1235,12 @@ fn show_routes_form(ui: &mut Ui, state: &mut BuilderState) {
         state.note_config_edit(ui.ctx(), GenStep::Routes);
     }
     ui.add_space(4.0);
-    ui.small(
-        "Note: route selection is currently deterministic given the systems + these knobs, so \
-         re-roll only changes routes once the knobs change.",
-    );
+    ui.small("A re-roll changes nothing here: the same systems and settings give the same routes.");
 }
 
 /// Finalize & overlays — advanced knobs
 /// ([`sectorforge::config::RelationsGenerationConfig`]).
 fn show_finalize_form(ui: &mut Ui, state: &mut BuilderState) {
-    ui.label(
-        RichText::new(
-            "These run after the structural sector: relations, economy, and the chronicle. \
-             Commit runs the full prefix.",
-        )
-        .color(palette::chrome_text_dim()),
-    );
-    ui.add_space(4.0);
-
     let mut changed = false;
     if let Some(session) = state.iterative_gen.as_mut() {
         let relations = &mut session.config.generation.relations;
@@ -1298,28 +1261,21 @@ fn show_finalize_form(ui: &mut Ui, state: &mut BuilderState) {
     }
 }
 
-// ── live preview (central, bottom) ────────────────────────────────────────────
+// ── live preview ──────────────────────────────────────────────────────────────
 
 fn show_preview(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Preview").strong());
         if let Some(session) = state.iterative_gen.as_ref() {
             if session.is_running() {
-                // Real per-stage fill (was a constant 0.5, so it looked frozen)
-                // plus an inline percentage so it's obvious the engine is working.
-                ui.add(
-                    egui::ProgressBar::new(session.fraction())
-                        .desired_width(220.0)
-                        .show_percentage()
-                        .animate(true),
-                );
                 let detail = session
                     .status_text()
                     .unwrap_or_else(|| "Starting…".to_string());
-                ui.label(
-                    RichText::new(detail)
-                        .small()
-                        .color(palette::chrome_text_dim()),
+                let text = format!("{:.0}%  {detail}", session.fraction() * 100.0);
+                ui.add(
+                    egui::ProgressBar::new(session.fraction())
+                        .text(text)
+                        .animate(true),
                 );
                 // Keep the frame loop spinning so the bar animates + the result
                 // is pumped next frame.
@@ -1407,7 +1363,7 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
             )
         };
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             // 🎲 Re-roll this step. Disabled while a prefix run is in flight.
             let reroll_label = if current == GenStep::Size {
                 "🎲  New seed"
@@ -1448,7 +1404,11 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
                 .on_hover_text("Run the full sector and save it as a new project")
                 .clicked()
             {
-                commit(state, ui);
+                if state.unsaved_work().is_some() {
+                    state.feedback.modal = Some(ModalKind::CommitIterative); // asks first
+                } else {
+                    commit(state, ui);
+                }
             }
 
             if ui
@@ -1507,18 +1467,33 @@ fn commit(state: &mut BuilderState, ui: &mut Ui) {
     }
 
     // Full-run → write → reopen: `show_committing` finishes this in a later frame.
+    state.feedback.modal = None;
     state.feedback.last_command_error = state.commit_new_project(ui.ctx()).err();
     ui.ctx().request_repaint();
 }
 
-/// The popup [`ModalKind::CommitIterative`](crate::builder::ModalKind::CommitIterative).
+/// The popup [`ModalKind::CommitIterative`]: asks before a commit drops unsaved changes, then
+/// shows how far it is.
 pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
     ui.ctx().request_repaint();
-    // The panel behind the popup may have collected the result.
-    let Some(session) = state.iterative_gen.as_mut().filter(|s| s.committing) else {
+    let Some(session) = state.iterative_gen.as_mut() else {
         state.feedback.modal = None;
         return;
     };
+    if !session.committing {
+        ui.label("The new sector will take the place of the open project.");
+        if let Some(work) = state.unsaved_work() {
+            ui.colored_label(palette::warning(), format!("Your {work} will be lost."));
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Cancel").clicked() {
+                state.feedback.modal = None;
+            } else if widgets::danger_button(ui, "Replace my sector").clicked() {
+                commit(state, ui);
+            }
+        });
+        return;
+    }
     ui.label("Generating the whole sector and saving it as a new project…");
     ui.add(egui::ProgressBar::new(session.fraction()).show_percentage());
     if ui.button("Cancel").clicked() {
@@ -1526,8 +1501,8 @@ pub fn show_committing(ui: &mut Ui, state: &mut BuilderState) {
         session.dest = None;
         state.cancel_prefix();
         state.feedback.modal = None;
-    } else if state.pump_prefix() {
-        state.feedback.modal = None;
+    } else {
+        state.pump_prefix();
     }
 }
 

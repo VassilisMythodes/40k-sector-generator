@@ -33,7 +33,7 @@ use crate::sector_model::{GeneratedSector, RouteStability, RouteType};
 // ── Config ───────────────────────────────────────────────────────────────────
 
 /// On-disk `segmentum.toml` schema.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SegmentumFile {
     pub segmentum: SegmentumConfig,
     #[serde(default)]
@@ -42,7 +42,7 @@ pub struct SegmentumFile {
     pub children: Vec<ChildEntry>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SegmentumConfig {
     pub id: String,
     pub title: String,
@@ -77,7 +77,7 @@ enum_slug!(FactionMode {
     Independent => "independent",
 }, display);
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct StitchConfig {
     /// Maximum inter-sector warp links emitted for each adjacent child pair.
     #[serde(default = "default_max_links")]
@@ -122,7 +122,7 @@ fn default_link_stability() -> RouteStability {
     RouteStability::Unstable
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ChildEntry {
     /// Identifier used in the super-manifest, output dir name, and stitch
     /// discriminator. Must be unique across children. `[a-zA-Z0-9_-]+`.
@@ -180,7 +180,7 @@ pub struct SegmentumChild {
     pub route_count: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InterSectorLink {
     pub id: String,
     pub from_child_id: String,
@@ -277,6 +277,12 @@ pub enum SegmentumProgress {
         total: usize,
         id: String,
         output_dir: String,
+    },
+    ChildExportProgress {
+        index: usize,
+        total: usize,
+        id: String,
+        event: super::ExportProgress,
     },
     ChildComplete {
         index: usize,
@@ -443,7 +449,14 @@ where
             id: child.id.clone(),
             output_dir: child_out.to_string(),
         });
-        crate::export_sector(&sector, &output_cfg, &child_out)?;
+        crate::export_sector_with_progress(&sector, &output_cfg, &child_out, |event| {
+            progress(SegmentumProgress::ChildExportProgress {
+                index,
+                total: total_children,
+                id: child_id.clone(),
+                event,
+            });
+        })?;
 
         let digest = digest_sector(&sector)?;
         let sector_systems = sector.manifest.system_count;

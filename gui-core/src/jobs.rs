@@ -89,8 +89,14 @@ pub fn run_received_job<J: Job>(input: &[u8]) -> Vec<u8> {
 /// release fallback.
 pub trait FromJobPanic: Sized {
     /// Build a failure value from a worker panic message, or `None` if this type
-    /// can't represent one.
+    /// can't represent one. [`stopped`] makes the message fit for the window.
     fn from_job_panic(message: String) -> Option<Self>;
+}
+
+/// What the window says about work that ended without a result. `what` begins the sentence.
+#[must_use]
+pub fn stopped(what: &str, why: &str) -> String {
+    format!("{what} stopped before it was done. Try it again. The reason: {why}")
 }
 
 /// Bare payloads used by smoke tests and trivial jobs can't carry a failure, so
@@ -198,8 +204,7 @@ where
 /// `Err`, or a panic hook's [`std::panic::PanicHookInfo::payload`]). Panic
 /// payloads are almost always `&str` (from `panic!("literal")`) or `String`
 /// (from `panic!("{}", x)` / `.expect(format!(...))`); anything else degrades to
-/// a placeholder. Shared with [`crate::diagnostics`]'s crash-note writer.
-#[cfg(not(target_arch = "wasm32"))]
+/// a placeholder. Shared with [`crate::diagnostics`].
 pub(crate) fn panic_message(payload: &dyn std::any::Any) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
@@ -215,11 +220,6 @@ pub struct JobContext {
     status: Arc<Mutex<Option<String>>>,
     cancelled: Arc<AtomicBool>,
     ui_ctx: egui::Context,
-    /// Rounded percent (0..=100) at which we last asked egui to repaint from a
-    /// progress tick. We only repaint when this advances, so a tight worker loop
-    /// (or several parallel workers) can't drive the UI redraw every tick.
-    /// Atomic so `JobContext` stays `Sync` — parallel runners share `&JobContext`.
-    last_repaint_pct: AtomicU32,
 }
 
 impl JobContext {
@@ -229,7 +229,6 @@ impl JobContext {
             status: Arc::default(),
             cancelled: Arc::default(),
             ui_ctx,
-            last_repaint_pct: AtomicU32::new(u32::MAX),
         }
     }
 
@@ -243,15 +242,18 @@ impl JobContext {
         self.ui_ctx.request_repaint();
     }
 
+    /// Moves the bar forward to `p`. It never goes back: a lower `p` changes nothing.
     pub fn set_progress(&self, p: f32) {
-        self.progress.store(p.to_bits(), Ordering::Relaxed);
+        // Numbers from 0 to 1 are in the same order as their bits.
+        let bits = p.clamp(0.0, 1.0).to_bits();
+        let before = self.progress.fetch_max(bits, Ordering::Relaxed);
         // Throttle repaints to once per advancing whole percent: a worker can
         // call this in a tight loop (and parallel runners share one JobContext),
         // and egui would otherwise redraw every tick. At most ~101 repaints per
         // job; the terminal `request_repaint()` in `spawn_job` always flushes the
         // final state, so throttling here can't leave the UI stuck short of 100%.
-        let pct = (p.clamp(0.0, 1.0) * 100.0) as u32;
-        if self.last_repaint_pct.swap(pct, Ordering::Relaxed) != pct {
+        let percent = |bits| (f32::from_bits(bits) * 100.0) as u32;
+        if percent(bits) > percent(before) {
             self.show();
         }
     }
@@ -295,6 +297,7 @@ mod tests {
         let (progressed_tx, progressed_rx) = std::sync::mpsc::channel();
         let handle = spawn_job("progress-job", 1, "progress", ctx, move |jc| {
             jc.set_progress(0.42);
+            jc.set_progress(0.1); // a later phase that counts from the start again
             progressed_tx.send(()).unwrap(); // progress is now stored
             checked_rx.recv_timeout(Duration::from_secs(2)).unwrap(); // hold until main reads
             "done"

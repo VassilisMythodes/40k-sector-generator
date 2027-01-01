@@ -18,7 +18,10 @@ pub fn start(canvas: HtmlCanvasElement, args: Vec<String>) -> Result<String, Str
     let args = std::iter::once("sectorforge-builder".to_string()).chain(args);
     let cli = crate::Cli::try_parse_from(args).map_err(|e| e.to_string())?;
     web::start(canvas, crate::open(&cli)?, |app| web::Status {
-        unsaved: app.workspace.iter().any(|(_, s)| s.has_unsaved_changes()),
+        unsaved: app
+            .workspace
+            .iter()
+            .any(|(_, s)| s.unsaved_work().is_some()),
         project: app.workspace.active().open_folder(),
     });
     Ok(crate::TITLE.into())
