@@ -40,9 +40,9 @@ Viewer, and download or delete it.
 
 ### What is different from the desktop
 
-- **Speed.** A page is slower than the desktop. On one busy PC a 48 x 48 sector took 9 seconds in
-  place of 3, and an 80 x 80 sector 51 in place of 39. The seed search uses one processor core on a
-  page and took about eight times as long.
+- **Speed.** A page is slower than the desktop. On one PC with other programs running, a 48 x 48
+  sector took 1.6 seconds in place of 1.1, and an 80 x 80 sector 4 seconds in place of 2.8. The seed
+  search uses one processor core on a page: 1,000 seeds took 32 to 52 seconds in place of 3.
 - **Memory.** A page can use 4 GB at most. A map picture above about 130 megapixels is refused: a
   48 x 48 sector works at scale 5, a 64 x 64 sector at scale 4. SVG has no such limit. Neither a
   `.toml` file above 8 MB nor any file of about 2 GB can be opened. If other work runs out of memory,
@@ -58,8 +58,8 @@ Viewer, and download or delete it.
 - **Development options.** `--screenshot` and the profiling tools exist only on the desktop.
 
 The page needs a browser from 2023 or newer. It is tested in Chrome and Firefox, and Edge behaves
-like Chrome. Safari has not been tried. The first visit loads about 2.2 MB for the Generator, 3.5 MB
-for the Viewer and 5 MB for the Builder.
+like Chrome. Safari has not been tried. The first visit loads about 2.4 MB for the Generator, 3.6 MB
+for the Viewer and 5.3 MB for the Builder.
 
 ## 2. Before you start
 

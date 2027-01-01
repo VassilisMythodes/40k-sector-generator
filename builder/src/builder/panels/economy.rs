@@ -169,7 +169,7 @@ fn show_header_actions(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         if ui
             .button("↺  Re-derive economy")
-            .on_hover_text("Recompute every world and system figure from the current map and economy settings. Values that you set before this project was opened are replaced too.")
+            .on_hover_text("Recompute every world and system figure from the current map and economy settings. Figures that you set by hand stay, except those that an older version of this program has saved.")
             .clicked()
         {
             state.recompute_economy();
