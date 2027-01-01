@@ -155,7 +155,7 @@ pub use generation::SectorProgress;
 pub use generation::{generate_prefix, RerollNonces, Stage};
 pub use input::{ProjectCatalogs, ProjectInput};
 pub use invariants::{InvariantReport, InvariantViolation};
-pub use sector_model::mutation::MutationError;
+pub use sector_model::mutation::{Links, MutationError};
 pub use sector_model::{GeneratedSector, GeneratedSystem, HexCoord, SystemGlyph};
 pub use segmentum::{
     compose as compose_segmentum, compose_with_progress as compose_segmentum_with_progress,

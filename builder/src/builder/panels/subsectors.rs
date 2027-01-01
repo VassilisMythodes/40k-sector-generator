@@ -149,7 +149,7 @@ pub(crate) fn catch_build_subsectors(
         Ok(Ok(subs)) => Ok(subs),
         Ok(Err(e)) => Err(e.to_string()),
         Err(payload) => Err(format!(
-            "subsectors panicked: {}",
+            "they could not be made. The reason: {}",
             panic_msg(payload.as_ref())
         )),
     }

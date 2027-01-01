@@ -58,6 +58,11 @@ fn require_sector(app: &App, ctx: &egui::Context) -> Option<Arc<GeneratedSector>
     sector
 }
 
+/// Whether Escape closes the windows now. An open list takes the key for itself.
+fn escape(ctx: &egui::Context) -> bool {
+    !ctx.memory(|m| m.any_popup_open()) && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+}
+
 /// Each place that calls this keeps its own scroll position.
 #[track_caller]
 fn page(ctx: &egui::Context, body: impl FnOnce(&mut egui::Ui)) {
@@ -247,11 +252,12 @@ impl eframe::App for App {
 
         self.handle_export_job();
         self.handle_generate_job();
-        self.handle_save_key(ctx);
         self.ask_before_closing(ctx);
 
         layout::draw_top_bar(self, ctx);
         layout::draw_main_view(self, ctx);
+        // After the fields, because one of them can take over what was typed in it only now.
+        self.handle_save_key(ctx);
 
         self.draw_preset_gallery(ctx);
         self.draw_export_dialog(ctx);
@@ -273,6 +279,10 @@ impl App {
         }
         self.synced_revision = self.editor.revision;
         if let Some(sec) = &self.editor.sector {
+            self.sector_selected
+                .take_if(|id| sec.get_system(id).is_none());
+            self.sector_selected_route
+                .take_if(|id| sec.routes.iter().all(|r| r.id != *id));
             self.sector = Some(Arc::new(sec.clone()));
             let (subs, sub_err) = Self::build_display_subsectors(sec);
             self.subsectors = subs;

@@ -80,7 +80,7 @@ impl App {
             Err(payload) => (
                 Vec::new(),
                 Some(format!(
-                    "subsectors panicked: {}",
+                    "The map has no subsectors, because they could not be made. The reason: {}",
                     panic_msg(payload.as_ref())
                 )),
             ),

@@ -14,7 +14,8 @@ impl App {
                 editor::editor_toolbar(ui, &mut self.editor);
             });
 
-        SidePanel::right("edit_inspector")
+        // Each tab keeps its own width, because their content is not equally wide.
+        SidePanel::right(format!("edit_inspector {:?}", self.editor.tab))
             .resizable(true)
             .default_width(360.0)
             .min_width(300.0)
@@ -80,10 +81,12 @@ impl App {
                         editor::show_map(ui, &mut self.editor)
                     }
                     _ => {
-                        ui.label(
-                            RichText::new("(switch to MAP tab to view the hex grid)")
-                                .color(palette::chrome_text_dim()),
-                        );
+                        egui::Frame::none().inner_margin(14.0).show(ui, |ui| {
+                            ui.label(
+                                RichText::new("(switch to MAP tab to view the hex grid)")
+                                    .color(palette::chrome_text_dim()),
+                            );
+                        });
                     }
                 });
             });
@@ -101,7 +104,7 @@ impl App {
         if !self.preset_gallery.open {
             return;
         }
-        let mut open = true;
+        let mut open = !super::escape(ctx);
         egui::Window::new(RichText::new("NEW").strong())
             .open(&mut open)
             .collapsible(false)
@@ -190,9 +193,12 @@ impl App {
 mod tests {
     use super::*;
     use crate::editor::state::{Selection, Tab};
+    use crate::editor::ui_helpers::{feed, key};
     use crate::editor::{draw, find};
     use crate::system_view::SystemSelection;
+    use egui::Key;
     use sectorforge::sector_model::{empty_faction, empty_route, empty_sector, HexCoord};
+    use serde_json::json;
 
     /// An open sector with the system `sys-0001`.
     fn app() -> App {
@@ -247,6 +253,52 @@ mod tests {
             app.draw_system_layout(ctx, &id, SystemSelection::None);
         });
         assert_eq!(positions(), 7 + 2 + 1); // and the picture of the system
+    }
+
+    /// The lines of ROUTES are twice as wide as the other tabs.
+    #[test]
+    fn a_tab_is_as_wide_as_if_it_came_first() {
+        let mut app = app();
+        let sector = app.editor.sector.as_mut().unwrap();
+        let id = sector.systems[0].id.clone();
+        sector.routes = vec![empty_route(id.clone(), id)];
+        let mut left = |first| {
+            let mut tabs = [first, first, Tab::Factions, Tab::Factions].into_iter();
+            let (texts, _) = draw([1366.0, 650.0], |ctx| {
+                app.editor.tab = tabs.next().unwrap();
+                app.draw_edit_layout(ctx);
+            });
+            find(&texts, "FACTIONS (0)").pos.x
+        };
+        assert_eq!(left(Tab::Routes), left(Tab::Factions));
+    }
+
+    #[test]
+    fn escape_closes_the_windows() {
+        let mut app = app();
+        let mut sector = app.editor.sector.clone().unwrap();
+        let region = json!([{
+            "id": "r", "name": "R", "kind": "warp_storm", "hexes": [], "centre": {"q": 0, "r": 0},
+        }]);
+        sector.regions = serde_json::from_value(region).unwrap();
+        app.sector_selected_region = Some("r".into());
+        app.preset_gallery.open = true;
+        app.pending_export = Some(crate::app::PendingExport::SectorPng);
+        let mut open = |keys: &[egui::Event]| {
+            feed(keys, |ctx| {
+                app.draw_region_popup(ctx, &sector);
+                app.draw_preset_gallery(ctx);
+                app.draw_export_dialog(ctx);
+            });
+            let region = app.sector_selected_region.is_some();
+            [
+                region,
+                app.preset_gallery.open,
+                app.pending_export.is_some(),
+            ]
+        };
+        assert_eq!(open(&[key(Key::Tab), key(Key::A)]), [true; 3]);
+        assert_eq!(open(&[key(Key::Tab), key(Key::Escape)]), [false; 3]);
     }
 
     /// On the map they would cover the first hexes, and scroll out of view with it.

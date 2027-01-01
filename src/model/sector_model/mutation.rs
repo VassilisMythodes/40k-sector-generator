@@ -6,17 +6,20 @@
 //!
 //! See `docs/BUILDER_REQS.txt` §D3 and §49 for the contract.
 
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use thiserror::Error;
 
 use crate::conflict::ConflictState;
-use crate::history::{HistoryEntityKind, HistoryEntityRef};
+use crate::economy::TakenRows;
+use crate::history::{HistoryAnchor, HistoryEntityKind, HistoryEvent};
 use crate::ids::{route_id, system_id, world_id, FactionId, RouteId, SystemId, WorldId};
 use crate::intel::SystemIntel;
 use crate::regions::{RegionConditionKind, WarpRegion};
 use crate::sector_model::{
-    GeneratedRoute, GeneratedStar, GeneratedWorld, HexCoord, RouteStability, RouteType, SystemKind,
+    GeneratedFaction, GeneratedRoute, GeneratedStar, GeneratedSystem, GeneratedWorld, HexCoord,
+    RouteStability, RouteType, SystemKind,
 };
 
 use super::GeneratedSector;
@@ -38,15 +41,117 @@ pub enum MutationError {
     CoordOutOfBounds(HexCoord, u32, u32),
     #[error("coord occupied: ({q},{r})", q = .0.q, r = .0.r)]
     CoordOccupied(HexCoord),
-    #[error("duplicate route between {0} and {1}")]
+    #[error("a route between {0} and {1} already exists")]
     DuplicateRoute(String, String),
-    #[error("route endpoints must differ ({0})")]
-    SelfRoute(String),
+    #[error("a route needs two different systems")]
+    SelfRoute,
+    #[error("a faction needs an id that no other faction has")]
+    FactionIdTaken,
     #[error("history event index out of range: {0}")]
     EventNotFound(usize),
 }
 
+/// What the figures and the chronicle said about a removed system, world or route.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Links {
+    economy: TakenRows,
+    reach: Vec<(FactionId, SystemId, f32)>,
+    /// Events as they were, each with its place.
+    events: Vec<(usize, HistoryEvent)>,
+}
+
+/// The lists of systems and worlds of each faction (0), sub-faction (1) and force (2), with its id.
+type Homes<'a> = (
+    usize,
+    &'a FactionId,
+    &'a mut Vec<SystemId>,
+    &'a mut Vec<WorldId>,
+);
+
+fn homes(factions: &mut [GeneratedFaction]) -> Vec<Homes<'_>> {
+    let mut homes = Vec::new();
+    for f in factions {
+        homes.push((0, &f.id, &mut f.system_presence, &mut f.world_presence));
+        for s in &mut f.subfactions {
+            homes.push((1, &s.id, &mut s.system_presence, &mut s.world_presence));
+            for f in &mut s.forces {
+                homes.push((2, &f.id, &mut f.system_presence, &mut f.world_presence));
+            }
+        }
+    }
+    homes
+}
+
+/// Gives `id` its new number.
+fn follow<T: AsRef<str> + From<String>>(id: &mut T, new_ids: &BTreeMap<String, String>) {
+    if let Some(new) = new_ids.get(id.as_ref()) {
+        *id = new.clone().into();
+    }
+}
+
 impl GeneratedSector {
+    /// Takes everything that names one of `gone` out of the rest of the sector. The chronicle
+    /// keeps its events, without the link.
+    fn unlink(&mut self, gone: &BTreeSet<&str>) -> Links {
+        let is_gone = |id: &str| gone.contains(id);
+        for (_, _, systems, worlds) in homes(&mut self.factions) {
+            systems.retain(|s| !is_gone(s));
+            worlds.retain(|w| !is_gone(w));
+        }
+        let mut links = Links {
+            economy: Arc::make_mut(&mut self.economy).take_out(is_gone),
+            ..Links::default()
+        };
+        for (faction, systems) in &mut Arc::make_mut(&mut self.power_projection).by_faction {
+            let taken = gone.iter().filter_map(|id| systems.remove_entry(*id));
+            let taken = taken.map(|(system, reach)| (faction.clone(), system, reach));
+            links.reach.extend(taken);
+        }
+        for (i, event) in self.chronicle.events.iter_mut().enumerate() {
+            use HistoryAnchor as A;
+            let anchor = match &event.anchor {
+                A::System { system_id } | A::World { system_id, .. } if is_gone(system_id) => {
+                    Some(A::Sector)
+                }
+                A::World {
+                    system_id,
+                    world_id,
+                } if is_gone(world_id) => Some(A::System {
+                    system_id: system_id.clone(),
+                }),
+                A::Route {
+                    route_id,
+                    from_system_id: from,
+                    to_system_id: to,
+                } if is_gone(route_id) || is_gone(from) || is_gone(to) => Some(A::Sector),
+                _ => None,
+            };
+            if anchor.is_some() || event.entities.iter().any(|e| is_gone(&e.id)) {
+                links.events.push((i, event.clone()));
+                event.entities.retain(|e| !is_gone(&e.id));
+                event.anchor = anchor.unwrap_or_else(|| event.anchor.clone());
+            }
+        }
+        links
+    }
+
+    /// Puts back what the removal of a system, world or route has taken out of the figures and
+    /// the chronicle, for an undo.
+    pub fn relink(&mut self, links: &Links) {
+        Arc::make_mut(&mut self.economy).put_back(&links.economy);
+        let reach = Arc::make_mut(&mut self.power_projection);
+        for (faction, system, value) in &links.reach {
+            let systems = reach.by_faction.entry(faction.clone()).or_default();
+            systems.insert(system.clone(), *value);
+        }
+        for (i, event) in &links.events {
+            let now = self.chronicle.events.get_mut(*i);
+            if let Some(now) = now.filter(|now| now.id == event.id) {
+                now.clone_from(event);
+            }
+        }
+    }
+
     // ── System mutations ────────────────────────────────────────────────────
 
     /// Insert a new `SystemKind::Star` system (no star body) at `coord` with
@@ -88,27 +193,23 @@ impl GeneratedSector {
         Ok(id)
     }
 
-    /// Remove a system + all its worlds + all routes touching it + faction
-    /// presence references.
-    pub fn remove_system(&mut self, id: &SystemId) -> Result<(), MutationError> {
+    /// Remove a system + all its worlds + all routes touching it + everything that names them.
+    pub fn remove_system(&mut self, id: &SystemId) -> Result<Links, MutationError> {
         let pos = self
             .systems
             .iter()
             .position(|s| s.id == *id)
             .ok_or_else(|| MutationError::SystemNotFound(id.to_string()))?;
         let removed = self.systems.remove(pos);
-        let world_ids: Vec<WorldId> = removed.worlds.iter().map(|w| w.id.clone()).collect();
-
-        self.routes
-            .retain(|r| r.from_system_id != *id && r.to_system_id != *id);
-        for f in &mut self.factions {
-            f.system_presence.retain(|s| s != id);
-            f.world_presence.retain(|w| !world_ids.contains(w));
-        }
+        let touches = |r: &mut GeneratedRoute| r.from_system_id == *id || r.to_system_id == *id;
+        let routes: Vec<_> = self.routes.extract_if(.., touches).collect();
+        let worlds = removed.worlds.iter().map(|w| w.id.as_str());
+        let gone = worlds.chain(routes.iter().map(|r| r.id.as_str()));
+        let links = self.unlink(&gone.chain([id.as_str()]).collect());
         self.manifest.system_count = self.systems.len();
         self.manifest.world_count = self.systems.iter().map(|s| s.worlds.len()).sum();
         self.manifest.route_count = self.routes.len();
-        Ok(())
+        Ok(links)
     }
 
     /// `CoordOutOfBounds` unless `coord` lies on the sector grid.
@@ -244,23 +345,33 @@ impl GeneratedSector {
         Ok(wid)
     }
 
-    pub fn remove_world(&mut self, id: &WorldId) -> Result<(), MutationError> {
-        let mut removed = false;
-        for sys in &mut self.systems {
-            if let Some(pos) = sys.worlds.iter().position(|w| w.id == *id) {
-                sys.worlds.remove(pos);
-                removed = true;
-                break;
+    /// Remove a world + everything that names it. Whoever was only on this world of the system has
+    /// left the system too.
+    pub fn remove_world(&mut self, id: &WorldId) -> Result<Links, MutationError> {
+        let place = |s: &GeneratedSystem| s.worlds.iter().position(|w| w.id == *id);
+        let mut systems = self.systems.iter_mut();
+        let (sys, pos) = systems
+            .find_map(|s| place(s).map(|pos| (s, pos)))
+            .ok_or_else(|| MutationError::WorldNotFound(id.to_string()))?;
+        let removed = sys.worlds.remove(pos);
+        let owners = |w: &GeneratedWorld| -> BTreeSet<(usize, FactionId)> {
+            let ids = w.factions.iter().flat_map(|p| {
+                let (sub, force) = (p.subfaction_id.as_ref(), p.force_id.as_ref());
+                [Some(&p.faction_id), sub, force].into_iter().enumerate()
+            });
+            let known = ids.filter_map(|(level, id)| Some((level, id?.clone())));
+            known.collect()
+        };
+        let stay: BTreeSet<_> = sys.worlds.iter().flat_map(owners).collect();
+        let (left, system) = (&owners(&removed) - &stay, sys.id.clone());
+        for (level, owner, systems, _) in homes(&mut self.factions) {
+            if left.contains(&(level, owner.clone())) {
+                systems.retain(|s| *s != system);
             }
         }
-        if !removed {
-            return Err(MutationError::WorldNotFound(id.to_string()));
-        }
-        for f in &mut self.factions {
-            f.world_presence.retain(|w| w != id);
-        }
+        let links = self.unlink(&BTreeSet::from([id.as_str()]));
         self.manifest.world_count = self.systems.iter().map(|s| s.worlds.len()).sum();
-        Ok(())
+        Ok(links)
     }
 
     // ── Route mutations ─────────────────────────────────────────────────────
@@ -272,27 +383,8 @@ impl GeneratedSector {
         route_type: RouteType,
         stability: RouteStability,
     ) -> Result<RouteId, MutationError> {
-        if from == to {
-            return Err(MutationError::SelfRoute(from.to_string()));
-        }
-        let from_sys = self
-            .systems
-            .iter()
-            .find(|s| s.id == *from)
-            .ok_or_else(|| MutationError::SystemNotFound(from.to_string()))?;
-        let to_sys = self
-            .systems
-            .iter()
-            .find(|s| s.id == *to)
-            .ok_or_else(|| MutationError::SystemNotFound(to.to_string()))?;
+        let distance = self.check_ends(from, to, None)?;
         let id = route_id(from, to);
-        if self.routes.iter().any(|r| r.id == id) {
-            return Err(MutationError::DuplicateRoute(
-                from.to_string(),
-                to.to_string(),
-            ));
-        }
-        let distance = super::hex_distance(from_sys.coord, to_sys.coord);
         self.routes.push(GeneratedRoute {
             id: id.clone(),
             from_system_id: from.clone(),
@@ -307,7 +399,58 @@ impl GeneratedSector {
         Ok(id)
     }
 
-    pub fn remove_route(&mut self, id: &RouteId) -> Result<(), MutationError> {
+    /// Gives the route at `index` other ends. What was said about the old route goes.
+    pub fn move_route(
+        &mut self,
+        index: usize,
+        from: &SystemId,
+        to: &SystemId,
+    ) -> Result<(), MutationError> {
+        let distance = self.check_ends(from, to, Some(index))?;
+        let Some(route) = self.routes.get_mut(index) else {
+            return Err(MutationError::RouteNotFound(index.to_string()));
+        };
+        if route.from_system_id == *from && route.to_system_id == *to {
+            return Ok(());
+        }
+        let old = std::mem::replace(&mut route.id, route_id(from, to));
+        (route.from_system_id, route.to_system_id) = (from.clone(), to.clone());
+        route.distance = distance;
+        self.unlink(&BTreeSet::from([old.as_str()]));
+        Ok(())
+    }
+
+    /// The distance of a route from `from` to `to`, if there may be one. `at` is its place when it
+    /// exists already.
+    fn check_ends(
+        &self,
+        from: &SystemId,
+        to: &SystemId,
+        at: Option<usize>,
+    ) -> Result<u32, MutationError> {
+        if from == to {
+            return Err(MutationError::SelfRoute);
+        }
+        let system = |id: &SystemId| {
+            self.get_system(id)
+                .ok_or_else(|| MutationError::SystemNotFound(id.to_string()))
+        };
+        let (from, to) = (system(from)?, system(to)?);
+        // Not by the id of the route, because hidden lanes have an ending of their own.
+        let same = |r: &GeneratedRoute| {
+            let ends = (&r.from_system_id, &r.to_system_id);
+            ends == (&from.id, &to.id) || ends == (&to.id, &from.id)
+        };
+        let mut others = self.routes.iter().enumerate();
+        if others.any(|(i, r)| Some(i) != at && same(r)) {
+            let (from, to) = (from.name.to_string(), to.name.to_string());
+            return Err(MutationError::DuplicateRoute(from, to));
+        }
+        Ok(super::hex_distance(from.coord, to.coord))
+    }
+
+    /// Remove a route + everything that names it.
+    pub fn remove_route(&mut self, id: &RouteId) -> Result<Links, MutationError> {
         let pos = self
             .routes
             .iter()
@@ -315,7 +458,7 @@ impl GeneratedSector {
             .ok_or_else(|| MutationError::RouteNotFound(id.to_string()))?;
         self.routes.remove(pos);
         self.manifest.route_count = self.routes.len();
-        Ok(())
+        Ok(self.unlink(&BTreeSet::from([id.as_str()])))
     }
 
     // ── Faction mutations ───────────────────────────────────────────────────
@@ -327,70 +470,118 @@ impl GeneratedSector {
             return Err(MutationError::FactionNotFound(index.to_string()));
         }
         let id = self.factions.remove(index).id;
-        if self.factions.iter().any(|f| f.id == id) {
-            return Ok(());
+        if self.factions.iter().all(|f| f.id != id) {
+            self.replace_faction(&id, None);
         }
-        let clear = |role: &mut Option<FactionId>| {
-            role.take_if(|f| *f == id);
+        Ok(())
+    }
+
+    /// Give the faction at `index` another id, also in everything that names it. While another
+    /// faction has the old id too, only the faction itself changes.
+    pub fn set_faction_id(&mut self, index: usize, id: FactionId) -> Result<(), MutationError> {
+        if id.is_empty() || self.factions.iter().any(|f| f.id == id) {
+            return Err(MutationError::FactionIdTaken);
+        }
+        let faction = self.factions.get_mut(index);
+        let faction = faction.ok_or_else(|| MutationError::FactionNotFound(index.to_string()))?;
+        let old = std::mem::replace(&mut faction.id, id.clone());
+        if self.factions.iter().all(|f| f.id != old) {
+            self.replace_faction(&old, Some(&id));
+        }
+        Ok(())
+    }
+
+    /// Put `new` wherever `id` is named, or take the mention out.
+    fn replace_faction(&mut self, id: &FactionId, new: Option<&FactionId>) {
+        let put = |role: &mut Option<FactionId>| {
+            if role.as_ref() == Some(id) {
+                *role = new.cloned();
+            }
         };
-        let clear_state = |conflict: &mut ConflictState, intel: &mut SystemIntel| {
-            clear(&mut conflict.attacker);
-            clear(&mut conflict.defender);
-            clear(&mut conflict.visible_controller);
-            intel.by_observer.remove(id.as_str());
+        let keep = |f: &mut FactionId| {
+            let named = *f == *id;
+            if let (true, Some(new)) = (named, new) {
+                *f = new.clone();
+            }
+            !named || new.is_some()
+        };
+        let put_state = |conflict: &mut ConflictState, intel: &mut SystemIntel| {
+            put(&mut conflict.attacker);
+            put(&mut conflict.defender);
+            put(&mut conflict.visible_controller);
+            if let (Some(view), Some(new)) = (intel.by_observer.remove(id.as_str()), new) {
+                intel.by_observer.insert(new.to_string(), view);
+            }
             for view in intel.by_observer.values_mut() {
-                view.suspected_presences.retain(|p| p.faction_id != id);
+                let seen = &mut view.suspected_presences;
+                seen.retain_mut(|p| keep(&mut p.faction_id));
             }
         };
         for sys in &mut self.systems {
-            sys.primary_factions.retain(|f| *f != id);
-            sys.archetype.imperial_co_sovereigns.retain(|f| *f != id);
-            sys.orbital_assets.retain(|a| a.faction_id != id);
-            let is_gone = |side: &Option<FactionId>| side.as_ref() == Some(&id);
+            sys.primary_factions.retain_mut(keep);
+            sys.archetype.imperial_co_sovereigns.retain_mut(keep);
+            sys.orbital_assets.retain_mut(|a| keep(&mut a.faction_id));
+            let is_gone = |side: &Option<FactionId>| new.is_none() && side.as_ref() == Some(id);
             if is_gone(&sys.blockade.blockader) || is_gone(&sys.blockade.besieged) {
                 sys.blockade = Default::default();
             }
+            put(&mut sys.blockade.blockader);
+            put(&mut sys.blockade.besieged);
             let control = &mut sys.control;
-            control.top_factions.retain(|f| f.faction_id != id);
-            clear(&mut control.dominant);
-            clear(&mut control.sovereign);
-            clear(&mut control.orbital_controller);
-            clear(&mut control.economic_hegemon);
-            clear(&mut control.hidden_master);
-            clear_state(&mut sys.conflict, &mut sys.intel);
+            control.top_factions.retain_mut(|f| keep(&mut f.faction_id));
+            put(&mut control.dominant);
+            put(&mut control.sovereign);
+            put(&mut control.orbital_controller);
+            put(&mut control.economic_hegemon);
+            put(&mut control.hidden_master);
+            put_state(&mut sys.conflict, &mut sys.intel);
             for world in &mut sys.worlds {
-                world.factions.retain(|f| f.faction_id != id);
-                world.claims.retain(|c| c.faction_id != id);
+                world.factions.retain_mut(|f| keep(&mut f.faction_id));
+                world.claims.retain_mut(|c| keep(&mut c.faction_id));
                 let control = &mut world.control;
-                clear(&mut control.dominant);
-                clear(&mut control.sovereign);
-                clear(&mut control.occupier);
-                clear(&mut control.economic_hegemon);
-                clear(&mut control.popular_authority);
-                clear(&mut control.hidden_master);
+                put(&mut control.dominant);
+                put(&mut control.sovereign);
+                put(&mut control.occupier);
+                put(&mut control.economic_hegemon);
+                put(&mut control.popular_authority);
+                put(&mut control.hidden_master);
                 for region in &mut world.regions {
-                    clear(&mut region.dominant);
+                    put(&mut region.dominant);
                 }
-                clear_state(&mut world.conflict, &mut world.intel);
+                put_state(&mut world.conflict, &mut world.intel);
             }
         }
         for route in &mut self.routes {
-            route.controls.retain(|c| c.faction_id != id);
+            route.controls.retain_mut(|c| keep(&mut c.faction_id));
         }
         for event in &mut self.chronicle.events {
-            event.factions.retain(|f| *f != id);
-            let is_link = |e: &HistoryEntityRef| e.kind == HistoryEntityKind::Faction && id == e.id;
-            event.entities.retain(|e| !is_link(e));
+            event.factions.retain_mut(keep);
+            event.entities.retain_mut(|e| {
+                let named = e.kind == HistoryEntityKind::Faction && *id == e.id;
+                if let (true, Some(new)) = (named, new) {
+                    e.id = new.to_string();
+                }
+                !named || new.is_some()
+            });
         }
-        let relations = Arc::make_mut(&mut self.relations);
-        relations.pairs.retain(|p| p.a != id && p.b != id);
-        Arc::make_mut(&mut self.power_projection)
-            .by_faction
-            .remove(&id);
+        let pairs = &mut Arc::make_mut(&mut self.relations).pairs;
+        pairs.retain_mut(|p| {
+            let (to, back) = (&mut p.a_to_b, &mut p.b_to_a);
+            let ways = [&mut to.from, &mut to.to, &mut back.from, &mut back.to];
+            keep(&mut p.a) && keep(&mut p.b) && ways.into_iter().all(keep)
+        });
+        // A pair is looked up with the smaller id first.
+        for pair in pairs.iter_mut().filter(|p| p.a > p.b) {
+            std::mem::swap(&mut pair.a, &mut pair.b);
+            std::mem::swap(&mut pair.a_to_b, &mut pair.b_to_a);
+        }
+        let reach = &mut Arc::make_mut(&mut self.power_projection).by_faction;
+        if let (Some(systems), Some(new)) = (reach.remove(id), new) {
+            reach.insert(new.clone(), systems);
+        }
         if !self.influence_field.cells.is_empty() {
             self.influence_field = crate::influence_field::build(self).into();
         }
-        Ok(())
     }
 
     // ── Region mutations ────────────────────────────────────────────────────
@@ -550,26 +741,79 @@ impl GeneratedSector {
             return;
         }
 
-        for route in &mut self.routes {
-            if let Some(new_from) = sys_map.get(route.from_system_id.as_str()) {
-                route.from_system_id = SystemId::new(new_from.clone());
-            }
-            if let Some(new_to) = sys_map.get(route.to_system_id.as_str()) {
-                route.to_system_id = SystemId::new(new_to.clone());
-            }
-            route.id = route_id(&route.from_system_id, &route.to_system_id);
+        let mut ids = world_map.clone();
+        for (old, new) in &sys_map {
+            ids.insert(old.clone(), new.clone());
+            ids.insert(format!("subsector-{old}"), format!("subsector-{new}"));
         }
-
-        for faction in &mut self.factions {
-            for sys_id in &mut faction.system_presence {
-                if let Some(new_id) = sys_map.get(sys_id.as_str()) {
-                    *sys_id = SystemId::new(new_id.clone());
+        for route in &mut self.routes {
+            let old = route_id(&route.from_system_id, &route.to_system_id);
+            follow(&mut route.from_system_id, &ids);
+            follow(&mut route.to_system_id, &ids);
+            // Hidden lanes have an ending of their own.
+            let ending = route.id.strip_prefix(old.as_str()).unwrap_or_default();
+            let new = route_id(&route.from_system_id, &route.to_system_id);
+            let new = format!("{new}{ending}");
+            ids.insert(route.id.to_string(), new.clone());
+            route.id = new.into();
+        }
+        for (_, _, systems, worlds) in homes(&mut self.factions) {
+            systems.iter_mut().for_each(|id| follow(id, &ids));
+            worlds.iter_mut().for_each(|id| follow(id, &ids));
+        }
+        let economy = Arc::make_mut(&mut self.economy);
+        for w in &mut economy.worlds {
+            follow(&mut w.system_id, &ids);
+            follow(&mut w.world_id, &ids);
+        }
+        for s in &mut economy.systems {
+            follow(&mut s.system_id, &ids);
+        }
+        for r in &mut economy.routes {
+            follow(&mut r.route_id, &ids);
+            follow(&mut r.from_system_id, &ids);
+            follow(&mut r.to_system_id, &ids);
+        }
+        for e in &mut economy.dependency_edges {
+            e.route_id.iter_mut().for_each(|id| follow(id, &ids));
+            follow(&mut e.from_system_id, &ids);
+            follow(&mut e.to_system_id, &ids);
+        }
+        let reach = &mut Arc::make_mut(&mut self.power_projection).by_faction;
+        for systems in reach.values_mut() {
+            let renumbered = std::mem::take(systems).into_iter().map(|(mut id, value)| {
+                follow(&mut id, &ids);
+                (id, value)
+            });
+            *systems = renumbered.collect();
+        }
+        for event in &mut self.chronicle.events {
+            match &mut event.anchor {
+                HistoryAnchor::System { system_id } => follow(system_id, &ids),
+                HistoryAnchor::World {
+                    system_id,
+                    world_id,
+                } => {
+                    follow(system_id, &ids);
+                    follow(world_id, &ids);
                 }
+                HistoryAnchor::Route {
+                    route_id,
+                    from_system_id,
+                    to_system_id,
+                } => {
+                    follow(route_id, &ids);
+                    follow(from_system_id, &ids);
+                    follow(to_system_id, &ids);
+                }
+                HistoryAnchor::Subsector { subsector_id } => follow(subsector_id, &ids),
+                _ => {}
             }
-            for wid in &mut faction.world_presence {
-                if let Some(new_id) = world_map.get(wid.as_str()) {
-                    *wid = WorldId::new(new_id.clone());
-                }
+            for entity in &mut event.entities {
+                follow(&mut entity.id, &ids);
+            }
+            for c in &mut event.consequences {
+                c.entity_id.iter_mut().for_each(|id| follow(id, &ids));
             }
         }
 
@@ -585,6 +829,7 @@ impl GeneratedSector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::relations::FactionRelation;
     use crate::sector_model::{GeneratedFaction, HexCoord};
 
     fn empty() -> GeneratedSector {
@@ -607,6 +852,31 @@ mod tests {
         s.add_system(HexCoord { q: 1, r: 1 }, "A").unwrap();
         let err = s.add_system(HexCoord { q: 1, r: 1 }, "B");
         assert!(matches!(err, Err(MutationError::CoordOccupied(_))));
+    }
+
+    #[test]
+    fn two_systems_have_one_route_at_most() {
+        let mut s = empty();
+        let mut add = |q, name| s.add_system(HexCoord { q, r: 0 }, name).unwrap();
+        let (a, b, c) = (add(0, "A"), add(1, "B"), add(4, "C"));
+        let (kind, stability) = (RouteType::SmugglingLane, RouteStability::Stable);
+        s.add_route(&a, &b, kind, stability).unwrap();
+        s.add_route(&b, &c, kind, stability).unwrap();
+        s.routes[0].id = "route-sys-0001-sys-0002-smuggling".into();
+
+        let twice = s.add_route(&b, &a, RouteType::ChartedPassage, stability);
+        let text = twice.unwrap_err().to_string();
+        assert_eq!(text, "a route between B and A already exists");
+        assert!(s.add_route(&a, &a, kind, stability).is_err());
+        assert!(s.move_route(0, &c, &b).is_err());
+        assert!(s.move_route(0, &b, &b).is_err());
+        assert_eq!((&s.routes[0].to_system_id, s.routes.len()), (&b, 2));
+
+        s.move_route(0, &a, &c).unwrap();
+        assert_eq!(
+            (&s.routes[0].id, s.routes[0].distance),
+            (&route_id(&a, &c), 4)
+        );
     }
 
     #[test]
@@ -785,11 +1055,88 @@ mod tests {
         }
     }
 
+    fn generated() -> GeneratedSector {
+        let project = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/m42_project");
+        crate::generate_sector(crate::load_project(project).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn what_is_removed_is_named_nowhere_until_its_links_come_back() {
+        let figures = |s: &GeneratedSector| {
+            serde_json::to_value((&s.economy, &s.power_projection, &s.chronicle)).unwrap()
+        };
+        let check = |s: &GeneratedSector, before: &GeneratedSector, id: &str, links: &Links| {
+            assert!(names(&figures(before), id), "{id}");
+            assert!(!names(&serde_json::to_value(s).unwrap(), id), "{id}");
+            let report = crate::validate_sector(s);
+            assert!(report.ok, "{:?}", report.violations);
+            for f in &s.factions {
+                let here = |w: &GeneratedWorld| w.factions.iter().any(|p| p.faction_id == f.id);
+                let systems = s.systems.iter().filter(|x| x.worlds.iter().any(here));
+                assert!(f.system_presence.iter().eq(systems.map(|x| &x.id)), "{id}");
+            }
+            let ore = s.economy.worlds.iter().map(|w| w.vector.ore);
+            assert!((s.economy.sector_balance.ore - ore.sum::<f32>()).abs() < 0.1);
+            let mut s = s.clone();
+            s.relink(links);
+            assert!(figures(&s) == figures(before), "{id}");
+        };
+        let mut s = generated();
+        let system = s.routes[0].from_system_id.clone();
+        let route = s.routes[0].id.clone();
+        let before = s.clone();
+        let links = s.remove_route(&route).unwrap();
+        check(&s, &before, &route, &links);
+
+        let worlds = s.get_system(&system).unwrap().worlds.clone();
+        for world in &worlds[1..] {
+            let before = s.clone();
+            let links = s.remove_world(&world.id).unwrap();
+            check(&s, &before, &world.id, &links);
+        }
+        let before = s.clone();
+        let links = s.remove_system(&system).unwrap();
+        check(&s, &before, &system, &links);
+        check(&s, &before, &worlds[0].id, &links);
+    }
+
+    #[test]
+    fn new_numbers_reach_all_that_names_a_system_or_a_world() {
+        // Without what does not follow: no one looks a system up by these ids and texts.
+        let text = |s: &GeneratedSector| {
+            let mut s = s.clone();
+            s.id_history.clear();
+            for sys in &mut s.systems {
+                sys.index = 0;
+                sys.orbital_assets.clear();
+            }
+            for event in &mut s.chronicle.events {
+                (event.id, event.summary, event.narrative) = Default::default();
+            }
+            serde_json::to_string_pretty(&s).unwrap()
+        };
+        let mut s = generated();
+        let first = s.systems[0].id.clone();
+        s.remove_system(&first).unwrap();
+        let before = text(&s);
+        let (systems, _) = s.reindex_ids(false);
+
+        let mut parts = before.split("sys-");
+        let mut want = parts.next().unwrap().to_string();
+        for part in parts {
+            let (number, rest) = part.split_at(4);
+            let id = format!("sys-{number}");
+            want += systems.get(&id).unwrap_or(&id);
+            want += rest;
+        }
+        let is = text(&s);
+        let wrong = want.lines().zip(is.lines()).find(|(want, is)| want != is);
+        assert!(want == is, "{wrong:?}");
+    }
+
     #[test]
     fn a_removed_faction_is_named_nowhere() {
-        let project = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/m42_project");
-        let input = crate::load_project(project).unwrap();
-        let mut s = crate::generate_sector(input).unwrap();
+        let mut s = generated();
         let (events, relations) = (s.chronicle.events.len(), s.relations.pairs.len());
 
         // Two factions with one id: what names it means the other one now.
@@ -801,10 +1148,47 @@ mod tests {
             s.remove_faction(0).unwrap();
             let json = serde_json::to_value(&s).unwrap();
             assert!(!names(&json, faction.id.as_str()), "{}", faction.id);
+            let mut blockades = s.systems.iter().map(|sys| &sys.blockade);
+            assert!(blockades
+                .all(|b| b.is_default() || (b.blockader.is_some() && b.besieged.is_some())));
             let report = crate::validate_sector(&s);
             assert!(report.ok, "{:?}", report.violations);
         }
         assert_eq!(s.chronicle.events.len(), events);
         assert!(s.remove_faction(0).is_err());
+    }
+
+    #[test]
+    fn a_new_id_of_a_faction_reaches_all_that_names_it() {
+        let json = |s: &GeneratedSector| serde_json::to_value(s).unwrap();
+        let mut s = generated();
+        // The id of a faction is often the name of its kind too.
+        s.factions.iter_mut().for_each(|f| f.kind = "k".into());
+        let ids = s.factions.iter().map(|f| f.id.clone()).collect();
+        s.systems[0].archetype.imperial_co_sovereigns = ids;
+        let before = json(&s);
+        let other = s.factions[1].id.clone();
+        assert!(s.set_faction_id(0, other).is_err());
+        assert!(s.set_faction_id(0, "".into()).is_err());
+
+        for i in 0..s.factions.len() {
+            let faction = s.factions[i].clone();
+            s.set_faction_id(i, "m".into()).unwrap();
+            let in_order = |p: &FactionRelation| p.a < p.b && p.a == p.a_to_b.from;
+            assert!(s.relations.pairs.iter().all(in_order));
+            let report = crate::validate_sector(&s);
+            assert!(report.ok, "{:?}", report.violations);
+            // A sub-faction can have the id of its faction. That one stays.
+            let shared = faction.subfactions.iter().any(|sub| sub.id == faction.id);
+            assert!(shared || !names(&json(&s), &faction.id), "{}", faction.id);
+            s.set_faction_id(i, faction.id).unwrap();
+            assert!(json(&s) == before);
+        }
+
+        // Two factions with one id: what names it still means the other one.
+        s.factions.push(s.factions[0].clone());
+        s.set_faction_id(s.factions.len() - 1, "m".into()).unwrap();
+        s.factions.pop();
+        assert!(json(&s) == before);
     }
 }

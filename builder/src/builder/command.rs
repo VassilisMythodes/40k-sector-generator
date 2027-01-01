@@ -23,7 +23,7 @@ use sectorforge::sector_model::{
 };
 use sectorforge::stability::StabilityState;
 use sectorforge::surface_region::SurfaceRegion;
-use sectorforge::MutationError;
+use sectorforge::{Links, MutationError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -104,7 +104,7 @@ pub enum BuilderCommand {
     RemoveSystem {
         id: SystemId,
         /// Filled by `apply` so `revert` can restore the removed entity.
-        before: Option<Box<GeneratedSystem>>,
+        before: Option<Box<(GeneratedSystem, Links)>>,
         /// Routes removed alongside the system. Used by `revert`.
         removed_routes: Vec<GeneratedRoute>,
     },
@@ -140,7 +140,7 @@ pub enum BuilderCommand {
     },
     RemoveWorld {
         world: WorldId,
-        before: Option<Box<GeneratedWorld>>,
+        before: Option<Box<(GeneratedWorld, Links)>>,
         parent_system: Option<SystemId>,
         parent_position: Option<usize>,
     },
@@ -153,7 +153,7 @@ pub enum BuilderCommand {
     },
     RemoveRoute {
         id: RouteId,
-        before: Option<Box<GeneratedRoute>>,
+        before: Option<Box<(GeneratedRoute, Links)>>,
     },
     ReplaceRoutes {
         before: Vec<GeneratedRoute>,
@@ -675,9 +675,8 @@ impl BuilderCommand {
                     .filter(|r| r.from_system_id == *id || r.to_system_id == *id)
                     .cloned()
                     .collect();
-                sector.remove_system(id)?;
-                update_presence(&mut sector.factions, &[&sys], &[]);
-                *before = Some(Box::new(sys));
+                let links = sector.remove_system(id)?;
+                *before = Some(Box::new((sys, links)));
                 Ok(())
             }
             // D4: `move_system`/`swap_systems` refresh route `distance` (which is
@@ -735,13 +734,11 @@ impl BuilderCommand {
                 let holds = |s: &&GeneratedSystem| s.worlds.iter().any(|w| w.id == *world);
                 let old = sector.systems.iter().find(holds).cloned();
                 let old = old.ok_or_else(|| MutationError::WorldNotFound(world.to_string()))?;
-                sector.remove_world(world)?;
+                let links = sector.remove_world(world)?;
                 let pos = old.worlds.iter().position(|w| w.id == *world);
-                *before = pos.map(|pos| Box::new(old.worlds[pos].clone()));
+                *before = pos.map(|pos| Box::new((old.worlds[pos].clone(), links)));
                 *parent_system = Some(old.id.clone());
                 *parent_position = pos;
-                let now = sector.systems.iter().find(|s| s.id == old.id);
-                update_presence(&mut sector.factions, &[&old], now.as_slice());
                 Ok(())
             }
             Self::AddRoute {
@@ -771,8 +768,8 @@ impl BuilderCommand {
                     .find(|r| r.id == *id)
                     .cloned()
                     .ok_or_else(|| MutationError::RouteNotFound(id.to_string()))?;
-                sector.remove_route(id)?;
-                *before = Some(Box::new(r));
+                let links = sector.remove_route(id)?;
+                *before = Some(Box::new((r, links)));
                 Ok(())
             }
             Self::ReplaceRoutes { before, after } => {
@@ -1083,9 +1080,10 @@ impl BuilderCommand {
                 removed_routes,
                 ..
             } => {
-                if let Some(sys) = before {
-                    sector.systems.push((**sys).clone());
+                if let Some((sys, links)) = before.as_deref() {
+                    sector.systems.push(sys.clone());
                     update_presence(&mut sector.factions, &[], &[sys]);
+                    sector.relink(links);
                     count_systems_and_worlds(sector);
                 }
                 for r in removed_routes {
@@ -1127,13 +1125,14 @@ impl BuilderCommand {
                 parent_position,
                 ..
             } => {
-                if let (Some(world), Some(sys_id), Some(pos)) =
-                    (before, parent_system, parent_position)
+                if let (Some((world, links)), Some(sys_id), Some(pos)) =
+                    (before.as_deref(), parent_system, parent_position)
                 {
                     if let Some(sys) = sector.systems.iter_mut().find(|s| s.id == *sys_id) {
                         let insert_at = (*pos).min(sys.worlds.len());
-                        sys.worlds.insert(insert_at, (**world).clone());
+                        sys.worlds.insert(insert_at, world.clone());
                         update_presence(&mut sector.factions, &[], &[sys]);
+                        sector.relink(links);
                         count_systems_and_worlds(sector);
                     }
                 }
@@ -1146,8 +1145,9 @@ impl BuilderCommand {
                 Ok(())
             }
             Self::RemoveRoute { before, .. } => {
-                if let Some(r) = before {
-                    sector.routes.push((**r).clone());
+                if let Some((r, links)) = before.as_deref() {
+                    sector.routes.push(r.clone());
+                    sector.relink(links);
                     sector.manifest.route_count = sector.routes.len();
                 }
                 Ok(())

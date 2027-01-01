@@ -1,5 +1,5 @@
 use crate::{palette, App};
-use egui::{Color32, RichText, ScrollArea};
+use egui::{RichText, ScrollArea};
 
 pub fn ui(app: &mut App, ctx: &egui::Context) {
     let Some(sector) = super::require_sector(app, ctx) else {
@@ -39,10 +39,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                     for r in sector.regions.iter() {
                         ui.label(RichText::new(&r.id));
                         ui.label(RichText::new(&r.name));
-                        ui.label(
-                            // Data-viz: region-kind hue, not a UI status color (AREA_F F5).
-                            RichText::new(r.kind.label()).color(Color32::from_rgb(220, 160, 60)),
-                        );
+                        ui.label(RichText::new(r.kind.label()).color(palette::warning()));
                         ui.label(RichText::new(r.hexes.len().to_string()));
                         ui.label(RichText::new(format!("({},{})", r.centre.q, r.centre.r)));
                         // The last column gets the rest of the width.

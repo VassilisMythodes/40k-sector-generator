@@ -149,8 +149,7 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
         dirty |= sector.move_system(&sys_id, coord).is_ok();
     }
     if let Some(world_id) = delete_world {
-        let _ = sector.remove_world(&world_id);
-        dirty = true;
+        state.delete_world(&world_id);
     }
     if let Some(idx) = select_world {
         state.selection = Selection::World {
@@ -159,14 +158,7 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
         };
     }
     if delete_system {
-        // F11: route the delete through the shared `remove_system`, which also
-        // scrubs the system + its worlds from every faction's
-        // system_presence/world_presence (this hand-rolled path previously pruned
-        // only system_presence — the same orphaned-presence bug as the map panel).
-        let _ = sector.remove_system(&sys_id);
-        state.selection = Selection::None;
-        state.mark_dirty();
-        return;
+        state.delete_system(&sys_id);
     }
     if dirty {
         state.mark_dirty();
@@ -241,5 +233,27 @@ mod tests {
         });
 
         assert_eq!(still_named, Some(0));
+    }
+
+    #[test]
+    fn nothing_is_deleted_without_a_yes() {
+        let mut sector = empty_sector("s", "S", "s", 8, 8);
+        let system = sector.add_system(HexCoord { q: 0, r: 0 }, "One").unwrap();
+        sector.add_world_to_system(&system, "World").unwrap();
+        let deletes = |confirm| {
+            (1..20).any(|n| {
+                let mut state = EditorState::default();
+                state.set_sector(sector.clone(), None);
+                state.selection = Selection::System(system.clone());
+                state.confirm = confirm;
+                press(n, |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| show_system_inspector(ui, &mut state));
+                });
+                state.sector.unwrap().all_worlds().next().is_none()
+            })
+        };
+        assert!(deletes(|_| true));
+        assert!(!deletes(|_| false));
     }
 }

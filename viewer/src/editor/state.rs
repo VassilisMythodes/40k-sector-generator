@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use sectorforge::ids::{FactionId, SystemId};
-use sectorforge::sector_model::{GeneratedSector, HexCoord, SystemKind};
+use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
+use sectorforge::sector_model::{GeneratedRoute, GeneratedSector, HexCoord, SystemKind};
+use sectorforge::MutationError;
 use sectorforge_gui_core::dialogs;
 
 use crate::sector_view::SectorMapCache;
@@ -157,6 +158,11 @@ impl Default for EditorState {
     }
 }
 
+/// Asks before something goes for good, because the Viewer has no undo.
+pub(crate) fn may_delete(confirm: fn(&str) -> bool, what: &str) -> bool {
+    confirm(&format!("Delete {what}? This cannot be undone."))
+}
+
 impl EditorState {
     pub(crate) fn set_sector(&mut self, sector: GeneratedSector, source_path: Option<String>) {
         self.sector = Some(sector);
@@ -177,12 +183,108 @@ impl EditorState {
         // Sector mutated — drop the stale editor map render cache (AREA_F F4).
         self.map_cache = None;
     }
+
+    /// Notes that the sector has changed, or says why it has not.
+    pub(crate) fn finish<T>(&mut self, edit: Result<T, MutationError>) {
+        match edit {
+            Ok(_) => self.mark_dirty(),
+            Err(e) => self.dialog = Dialog::Message(format!("Nothing changed: {e}.")),
+        }
+    }
+
+    /// Deletes a system, unless the user wants to keep it.
+    pub(crate) fn delete_system(&mut self, id: &SystemId) -> bool {
+        let Some(sector) = self.sector.as_mut() else {
+            return false;
+        };
+        let Some(sys) = sector.get_system(id) else {
+            return false;
+        };
+        let touches = |r: &&GeneratedRoute| r.from_system_id == *id || r.to_system_id == *id;
+        let what = format!(
+            "the system {} with its worlds ({}) and routes ({})",
+            sys.name,
+            sys.worlds.len(),
+            sector.routes.iter().filter(touches).count()
+        );
+        if !may_delete(self.confirm, &what) || sector.remove_system(id).is_err() {
+            return false;
+        }
+        if let Selection::System(s) | Selection::World { system_id: s, .. } = &self.selection {
+            if s == id {
+                self.selection = Selection::None;
+            }
+        }
+        self.route_pick = None; // it counts the routes
+        self.pending_route_start = None;
+        self.mark_dirty();
+        true
+    }
+
+    /// Deletes a world, unless the user wants to keep it.
+    pub(crate) fn delete_world(&mut self, id: &WorldId) -> bool {
+        let Some(sector) = self.sector.as_mut() else {
+            return false;
+        };
+        let Some(world) = sector.get_world(id) else {
+            return false;
+        };
+        let what = format!("the world {}", world.name);
+        if !may_delete(self.confirm, &what) || sector.remove_world(id).is_err() {
+            return false;
+        }
+        if let Selection::World { system_id, .. } = &self.selection {
+            self.selection = Selection::System(system_id.clone());
+        }
+        self.mark_dirty();
+        true
+    }
+
+    /// Deletes a route, unless the user wants to keep it.
+    pub(crate) fn delete_route(&mut self, id: &RouteId) -> bool {
+        let Some(sector) = self.sector.as_mut() else {
+            return false;
+        };
+        let Some(at) = sector.routes.iter().position(|r| r.id == *id) else {
+            return false;
+        };
+        let name = |id| sector.get_system(id).map_or("?", |s| &*s.name);
+        let route = &sector.routes[at];
+        let (from, to) = (name(&route.from_system_id), name(&route.to_system_id));
+        let what = format!("the route between {from} and {to}");
+        if !may_delete(self.confirm, &what) || sector.remove_route(id).is_err() {
+            return false;
+        }
+        self.route_pick = match self.route_pick {
+            Some((i, _)) if i == at => None,
+            Some((i, end)) if i > at => Some((i - 1, end)),
+            other => other,
+        };
+        self.mark_dirty();
+        true
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sectorforge::sector_model::empty_sector;
+    use sectorforge::sector_model::{empty_route, empty_sector};
+
+    #[test]
+    fn a_waiting_pick_stays_with_its_route() {
+        let mut sector = empty_sector("a", "A", "s", 8, 8);
+        sector.routes = vec![empty_route("a".into(), "b".into()); 3];
+        for (route, id) in sector.routes.iter_mut().zip(["r1", "r2", "r3"]) {
+            route.id = id.into();
+        }
+        let mut st = EditorState::default();
+        st.set_sector(sector, None);
+        st.route_pick = Some((2, RouteEndpoint::To));
+        assert!(st.delete_route(&"r1".into()));
+        assert!(matches!(st.route_pick, Some((1, RouteEndpoint::To))));
+        assert!(st.delete_route(&"r3".into()));
+        assert!(st.route_pick.is_none());
+    }
 
     // Gap 227: `set_sector` clears dirty, bumps revision (wrapping_add(1)), drops
     // the map cache, and resets transient editor state (selection/tab/dialog/

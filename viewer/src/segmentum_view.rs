@@ -311,7 +311,7 @@ fn super_map(
         palette::paint_rect_stroke(
             ui,
             rect,
-            child_rect,
+            child_rect.shrink(0.5), // the line needs room inside the picture
             2.0,
             Stroke::new(
                 if active { 2.0 } else { 1.0 },
@@ -384,6 +384,7 @@ fn super_map(
         }
     }
 
+    let mut labels: Vec<Rect> = Vec::new();
     for link in &bundle.segmentum.inter_sector_links {
         let a = centers.get(&(link.from_child_id.clone(), link.from_system_id.clone()));
         let b = centers.get(&(link.to_child_id.clone(), link.to_system_id.clone()));
@@ -411,14 +412,20 @@ fn super_map(
                 mode,
             ),
         );
-        let mid = Pos2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        let font = FontId::monospace(9.5);
+        let size = ui.fonts(|f| {
+            f.layout_no_wrap(link.id.clone(), font.clone(), color)
+                .size()
+        });
+        let place = label_place(a, b, size, &labels);
+        labels.push(place);
         palette::paint_text(
             ui,
             rect,
-            mid,
+            place.center(),
             Align2::CENTER_CENTER,
             &link.id,
-            FontId::monospace(9.5),
+            font,
             if selected {
                 palette::TEXT
             } else {
@@ -446,6 +453,13 @@ fn super_map(
     }
 
     None
+}
+
+/// The place for the label of the line from `a` to `b`: its middle, or where no other label is.
+fn label_place(a: Pos2, b: Pos2, size: Vec2, others: &[Rect]) -> Rect {
+    let places = [0.5, 0.35, 0.65, 0.2, 0.8].map(|t| Rect::from_center_size(a.lerp(b, t), size));
+    let free = |place: &&Rect| !others.iter().any(|other| other.intersects(**place));
+    *places.iter().find(free).unwrap_or(&places[0])
 }
 
 fn scaled_system_pos(meta: &SegmentumChild, q: i32, r: i32, plot: Rect) -> Pos2 {
@@ -859,5 +873,16 @@ mod tests {
         // The lines of a card stand below each other.
         let x = |label| find(&texts, label).pos.x;
         assert!(x("OPEN MAP") - x("0 sys  0 worlds  0 routes") < 20.0);
+    }
+
+    #[test]
+    fn labels_of_crossing_links_stand_apart() {
+        let mut taken = Vec::new();
+        for (from, to) in [(0.0, 200.0), (200.0, 0.0), (20.0, 180.0)] {
+            let (a, b) = (Pos2::new(from, 0.0), Pos2::new(to, 100.0));
+            let place = label_place(a, b, Vec2::new(40.0, 11.0), &taken);
+            assert!(!taken.iter().any(|other| place.intersects(*other)));
+            taken.push(place);
+        }
     }
 }

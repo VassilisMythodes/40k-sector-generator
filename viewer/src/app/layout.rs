@@ -23,8 +23,11 @@ pub(crate) fn draw_top_bar(app: &mut App, ctx: &egui::Context) {
                 {
                     app.view = View::Sector;
                 }
+                let open = matches!(app.view, View::System { .. });
+                let system = egui::SelectableLabel::new(open, "SYSTEM");
                 if ui
-                    .selectable_label(matches!(app.view, View::System { .. }), "SYSTEM")
+                    .add_enabled(open || app.sector_selected.is_some(), system)
+                    .on_disabled_hover_text("Select a system on the SECTOR map first")
                     .clicked()
                 {
                     if let Some(id) = app.sector_selected.clone() {

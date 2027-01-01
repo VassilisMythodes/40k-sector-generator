@@ -128,7 +128,7 @@ impl App {
             self.sector_selected_subsector = None;
             return;
         };
-        let mut open = true;
+        let mut open = !super::escape(ctx);
         let title = format!("SUBSECTOR {} - {}", sub.label, sub.name);
         egui::Window::new(RichText::new(&title).strong())
             .open(&mut open)
@@ -155,7 +155,7 @@ impl App {
             self.sector_selected_region = None;
             return;
         };
-        let mut open = true;
+        let mut open = !super::escape(ctx);
         let title = format!("REGION - {}", region.name);
         egui::Window::new(RichText::new(&title).strong())
             .open(&mut open)
@@ -168,11 +168,7 @@ impl App {
                 ScrollArea::vertical().show(ui, |ui| {
                     ui.label(RichText::new(&region.name).strong().size(18.0));
                     ui.add_space(4.0);
-                    ui.label(
-                        // Data-viz: region-kind hue, not a UI status color (AREA_F F5).
-                        RichText::new(region.kind.label())
-                            .color(egui::Color32::from_rgb(220, 160, 60)),
-                    );
+                    ui.label(RichText::new(region.kind.label()).color(palette::warning()));
                     ui.add_space(8.0);
                     ui.add(
                         egui::Label::new(
@@ -456,16 +452,7 @@ impl App {
             self.export_status = "select a system first".into();
             return;
         };
-        let Some(sector) = self.editor.sector.as_mut() else {
-            self.export_status = "no sector loaded".into();
-            return;
-        };
-        // F11: the cascade (drop routes touching the system + scrub it and its
-        // worlds from every faction's system_presence/world_presence + refresh
-        // manifest counts) lives once in `GeneratedSector::remove_system`.
-        if sector.remove_system(&id).is_err() {
-            self.export_status = "selected system not found".into();
-            self.sector_selected = None;
+        if !self.editor.delete_system(&id) {
             return;
         }
         self.sector_selected = None;
@@ -502,11 +489,6 @@ impl App {
             self.export_status = "no sector loaded".into();
             return;
         };
-        let route_id = sectorforge::ids::route_id(&from, &to);
-        if sector.routes.iter().any(|r| r.id == route_id) {
-            self.export_status = format!("route {} already exists", route_id);
-            return;
-        }
         // F11: route construction (canonical id, endpoint validation, distance from
         // endpoint coords, manifest bump) lives once in `GeneratedSector::add_route`
         // — a default StableWarpLane/Stable lane, matching the old `empty_route`.
@@ -533,14 +515,7 @@ impl App {
             self.export_status = "select a route first".into();
             return;
         };
-        let Some(sector) = self.editor.sector.as_mut() else {
-            self.export_status = "no sector loaded".into();
-            return;
-        };
-        // F11: shared route removal (drops the route + refreshes the manifest count).
-        if sector.remove_route(&id).is_err() {
-            self.export_status = "selected route not found".into();
-            self.sector_selected_route = None;
+        if !self.editor.delete_route(&id) {
             return;
         }
         self.sector_selected_route = None;
@@ -694,6 +669,34 @@ mod tests {
         // selection cleared, dirty set
         assert!(app.sector_selected.is_none());
         assert!(app.editor.dirty);
+    }
+
+    #[test]
+    fn a_no_keeps_the_system_the_planet_and_the_route() {
+        let mut app = app_with_two_systems();
+        app.add_route_between(system_id(1), system_id(2));
+        app.sector_selected = Some(system_id(1));
+        app.editor.dirty = false;
+        app.editor.confirm = |_| false;
+
+        app.remove_selected_system();
+        app.remove_planet_from_system(&system_id(1), 1);
+        app.remove_selected_route();
+
+        let sector = app.editor.sector.as_ref().unwrap();
+        assert_eq!((sector.systems.len(), sector.all_worlds().count()), (2, 1));
+        assert_eq!(sector.routes.len(), 1);
+        assert!(!app.editor.dirty);
+    }
+
+    #[test]
+    fn what_the_editor_deletes_is_no_longer_selected() {
+        let mut app = app_with_two_systems();
+        app.add_route_between(system_id(1), system_id(2));
+        app.sector_selected = Some(system_id(1));
+        assert!(app.editor.delete_system(&system_id(1)));
+        app.sync_derived_sector();
+        assert!(app.sector_selected.is_none() && app.sector_selected_route.is_none());
     }
 
     /// With no system selected, `remove_selected_system` is a no-op: it sets a

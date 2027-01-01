@@ -4,14 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use egui::{RichText, Ui};
+use egui::{Key, RichText, Ui};
 
 use sectorforge::sector_model::empty_faction;
 
-use super::state::{EditorState, FactionSort};
+use super::state::{may_delete, EditorState, FactionSort};
 use super::ui_helpers::{
     combo_kv_id, combo_str_id, dim, field_height, label, rows_in_view, section, text_field,
-    text_field_id,
 };
 use crate::palette::{draw_faction_chip, faction_style};
 use sectorforge::ids::FactionId;
@@ -136,6 +135,7 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
     }
 
     let mut dirty = false;
+    let mut new_id = None;
     let mut remove: Option<usize> = None;
     let mut toggle_pin: Option<FactionId> = None;
 
@@ -176,8 +176,18 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
 
         ui.horizontal(|ui| {
             label(ui, "ID");
-            if text_field_id(ui, &mut fac.id, "faction_id").changed() {
-                dirty = true;
+            // Only when the field is left, because half an id can be that of another faction.
+            let typed = ui.id().with(("faction_id", i));
+            let id = ui.data_mut(|d| d.remove_temp::<String>(typed));
+            let mut id = id.unwrap_or_else(|| fac.id.to_string());
+            let field = text_field(ui, &mut id, "faction_id");
+            let pressed = |key| ui.input(|i| i.key_pressed(key));
+            let save = pressed(Key::S) && ui.input(|i| i.modifiers.command);
+            let left = field.lost_focus() && !pressed(Key::Escape);
+            if (left || save) && id.trim() != &*fac.id {
+                new_id = Some((i, FactionId::from(id.trim())));
+            } else if field.has_focus() {
+                ui.data_mut(|d| d.insert_temp(typed, id));
             }
         });
         ui.horizontal(|ui| {
@@ -257,11 +267,22 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
         ui.separator();
     }
 
+    let renamed = new_id.map(|(i, id)| {
+        let old = sector.factions[i].id.clone();
+        sector.set_faction_id(i, id.clone())?;
+        if state.faction_pinned.remove(&old) {
+            state.faction_pinned.insert(id);
+        }
+        Ok(())
+    });
     if let Some(i) = remove {
-        let id = sector.factions[i].id.clone();
-        let _ = sector.remove_faction(i); // `i` is a live index
-        state.faction_pinned.remove(&id);
-        dirty = true;
+        let (id, name) = (sector.factions[i].id.clone(), &sector.factions[i].name);
+        let what = format!("the faction {name} with its presence, claims and relations");
+        if may_delete(state.confirm, &what) {
+            let _ = sector.remove_faction(i); // `i` is a live index
+            state.faction_pinned.remove(&id);
+            dirty = true;
+        }
     }
     if let Some(id) = toggle_pin {
         if state.faction_pinned.contains(&id) {
@@ -281,6 +302,9 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
 
     if dirty {
         state.mark_dirty();
+    }
+    if let Some(renamed) = renamed {
+        state.finish(renamed);
     }
 }
 
@@ -310,6 +334,9 @@ fn filter_combo<'a, I: IntoIterator<Item = &'a String>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::state::Dialog;
+    use crate::editor::ui_helpers::{feed, key};
+    use egui::{Event, Modifiers};
 
     #[test]
     fn a_new_faction_gets_an_id_of_its_own() {
@@ -324,6 +351,40 @@ mod tests {
         let ids = state.sector.unwrap().factions;
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0].id, ids[1].id);
+    }
+
+    #[test]
+    fn a_new_id_counts_when_the_field_is_left() {
+        let after = |keys: &[Event]| {
+            let mut sector = sectorforge::sector_model::empty_sector("t", "T", "s", 8, 8);
+            sector.factions = ["ork", "or"].map(|id| empty_faction(&id.into())).to_vec();
+            let mut state = EditorState::default();
+            state.set_sector(sector, None);
+            state.faction_pinned.insert("ork".into());
+            // The filters, "x" and the star come before the id.
+            let keys = [&vec![key(Key::Tab); 6], keys].concat();
+            feed(&keys, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_factions(ui, &mut state));
+            });
+            let ids = state.sector.unwrap().factions;
+            let ids = ids.iter().map(|f| f.id.to_string()).collect::<Vec<_>>();
+            let pinned = state.faction_pinned.first().unwrap().to_string();
+            (ids, pinned, matches!(state.dialog, Dialog::Message(_)))
+        };
+        let is = |ids: [&str; 2], message| (ids.map(String::from).to_vec(), ids[0].into(), message);
+        let (s, tab) = (Event::Text("s".into()), key(Key::Tab));
+        assert_eq!(after(std::slice::from_ref(&s)), is(["ork", "or"], false));
+        assert_eq!(after(&[s.clone(), tab.clone()]), is(["orks", "or"], false));
+        let save = Event::Key {
+            key: Key::S,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        assert_eq!(after(&[s.clone(), save]), is(["orks", "or"], false));
+        assert_eq!(after(&[s, key(Key::Escape)]), is(["ork", "or"], false));
+        assert_eq!(after(&[key(Key::Backspace), tab]), is(["ork", "or"], true));
     }
 
     #[test]

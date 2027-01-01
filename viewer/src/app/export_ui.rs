@@ -11,11 +11,11 @@ use serde::{Deserialize, Serialize};
 use sectorforge::heatmap::HeatmapMode;
 use sectorforge::sector_model::{GeneratedSector, RouteViewMode};
 use sectorforge::{export, fs, map_theme, SectorError};
-use sectorforge_gui_core::dialogs;
+use sectorforge_gui_core::{dialogs, modal::Keys};
 
 use super::super::palette;
 use super::{App, ExportJobResult, PendingExport};
-use crate::jobs::{Job, JobContext};
+use crate::jobs::{FromJobPanic, Job, JobContext};
 
 const ALL_SYSTEM_PNG_JOB_ID: &str = "export-all-system-pngs";
 
@@ -183,6 +183,7 @@ impl App {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
+                let keys = Keys::new(ui);
                 ui.label(RichText::new("Resolution").color(palette::chrome_text_dim()));
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.export_scale, 1, RichText::new("720p"));
@@ -204,12 +205,8 @@ impl App {
                     });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("EXPORT")).clicked() {
-                        confirm = true;
-                    }
-                    if ui.button(RichText::new("CANCEL")).clicked() {
-                        cancel = true;
-                    }
+                    confirm = keys.ok(&ui.button(RichText::new("EXPORT")));
+                    cancel = keys.cancel(&ui.button(RichText::new("CANCEL")));
                 });
             });
         if confirm {
@@ -221,19 +218,19 @@ impl App {
     }
 
     pub(super) fn handle_export_job(&mut self) {
-        let completed =
-            self.export_job
-                .as_ref()
-                .and_then(|job| match job.receiver.try_recv() {
-                    Ok(result) => Some(result),
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) if job.is_cancelled() => {
-                        Some(ExportJobResult(format!("cancelled {}", job.description)))
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(ExportJobResult(
-                        format!("export failed: worker disconnected ({})", job.description),
-                    )),
-                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                });
+        let completed = self
+            .export_job
+            .as_ref()
+            .and_then(|job| match job.receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) if job.is_cancelled() => {
+                    Some(ExportJobResult(format!("cancelled {}", job.description)))
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    ExportJobResult::from_job_panic("it gave no result.".into())
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            });
         if let Some(result) = completed {
             self.export_status = result.into_status();
             self.export_job = None;
