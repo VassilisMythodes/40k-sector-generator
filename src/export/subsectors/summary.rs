@@ -9,27 +9,30 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::sector_model::{
     FactionInfluence, GeneratedRoute, GeneratedSector, GeneratedSystem, GeneratedWorld,
+    RouteStability,
 };
 use crate::worlds::{Population, TechLevel};
+use crate::FxMap;
 
 use super::{FactionControlSummary, ScoredId, Subsector, SubsectorSummary};
 
 // ── Ownership resolution (spec §10.4.1) ────────────────────────────────────────
 
 #[derive(Debug, Clone)]
-pub(super) struct SystemOwnership {
+struct SystemOwnership {
     /// Some(faction_id) when a faction has a clear lead; None = contested.
-    pub(super) owner: Option<crate::ids::FactionId>,
+    owner: Option<crate::ids::FactionId>,
     /// Per-faction owned-world counts within this system.
-    pub(super) owned_worlds_by_faction: BTreeMap<crate::ids::FactionId, Vec<crate::ids::WorldId>>,
+    owned_worlds_by_faction: BTreeMap<crate::ids::FactionId, Vec<crate::ids::WorldId>>,
     /// True if the system has at least one inhabited world.
-    pub(super) inhabited: bool,
+    inhabited: bool,
     /// Other factions that contributed signal but did not win ownership.
-    pub(super) contested_with: BTreeSet<crate::ids::FactionId>,
+    contested_with: BTreeSet<crate::ids::FactionId>,
 }
 
-pub(super) fn resolve_system_owners(
+fn resolve_system_owners(
     sector: &GeneratedSector,
+    words: &FxMap<&str, u8>,
 ) -> BTreeMap<crate::ids::SystemId, SystemOwnership> {
     let mut out = BTreeMap::new();
     for sys in &sector.systems {
@@ -68,8 +71,7 @@ pub(super) fn resolve_system_owners(
                     ownership_influence_weight(p.influence);
             }
             // Capital-like world bonus.
-            let capital_like = any_capital_like(w);
-            if capital_like {
+            if world_keywords(w, words) & CAPITAL != 0 {
                 if let Some(owner) = inferred_owner.as_ref() {
                     *scores.entry(owner.clone()).or_default() += 4;
                 }
@@ -159,24 +161,58 @@ fn influence_rank_inclusive(i: FactionInfluence) -> u8 {
 
 // ── Summary aggregation (spec §10) ─────────────────────────────────────────────
 
-pub(super) struct SummaryParams<'a> {
-    pub cell: &'a mut Subsector,
-    pub sys_by_id: &'a BTreeMap<&'a str, &'a GeneratedSystem>,
-    pub route_by_id: &'a BTreeMap<&'a str, &'a GeneratedRoute>,
-    pub route_degree: &'a BTreeMap<&'a str, u32>,
-    pub stable_route_degree: &'a BTreeMap<&'a str, u32>,
-    pub owners: &'a BTreeMap<crate::ids::SystemId, SystemOwnership>,
+/// What the scores of systems and worlds are made from, read once per sector.
+pub(super) struct Tables<'a> {
+    pub sys_by_id: BTreeMap<&'a str, &'a GeneratedSystem>,
+    route_by_id: BTreeMap<&'a str, &'a GeneratedRoute>,
+    pub route_degree: BTreeMap<&'a str, u32>,
+    stable_route_degree: BTreeMap<&'a str, u32>,
+    owners: BTreeMap<crate::ids::SystemId, SystemOwnership>,
+    /// The [`keywords`] of each tag and feature of the sector. Searching the same texts anew for
+    /// every world took most of the time in a large sector.
+    words: FxMap<&'a str, u8>,
 }
 
-pub(super) fn populate_summary(params: SummaryParams) {
-    let SummaryParams {
-        cell,
+impl<'a> Tables<'a> {
+    pub fn new(sector: &'a GeneratedSector) -> Self {
+        let mut route_degree: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut stable_route_degree: BTreeMap<&str, u32> = BTreeMap::new();
+        for r in &sector.routes {
+            for id in [r.from_system_id.as_str(), r.to_system_id.as_str()] {
+                *route_degree.entry(id).or_default() += 1;
+                if r.stability == RouteStability::Stable {
+                    *stable_route_degree.entry(id).or_default() += 1;
+                }
+            }
+        }
+        let mut words: FxMap<&str, u8> = FxMap::default();
+        for sys in &sector.systems {
+            let worlds = sys.worlds.iter();
+            let features = worlds.clone().flat_map(|w| &w.world.notable_features);
+            let tags = sys.tags.iter().chain(worlds.flat_map(|w| &w.tags));
+            for text in tags.map(|t| &**t).chain(features.map(|f| f.as_ref())) {
+                words.entry(text).or_insert_with(|| keywords(text));
+            }
+        }
+        Self {
+            sys_by_id: sector.systems.iter().map(|s| (s.id.as_str(), s)).collect(),
+            route_by_id: sector.routes.iter().map(|r| (r.id.as_str(), r)).collect(),
+            route_degree,
+            stable_route_degree,
+            owners: resolve_system_owners(sector, &words),
+            words,
+        }
+    }
+}
+
+pub(super) fn populate_summary(cell: &mut Subsector, tables: &Tables<'_>) {
+    let Tables {
         sys_by_id,
         route_by_id,
         route_degree,
-        stable_route_degree,
         owners,
-    } = params;
+        ..
+    } = tables;
     let mut summary = SubsectorSummary {
         system_count: cell.system_ids.len() as u32,
         internal_route_count: cell.route_ids_internal.len() as u32,
@@ -262,14 +298,8 @@ pub(super) fn populate_summary(params: SummaryParams) {
 
     // Primary and capital systems.
     summary.primary_system_id = pick_primary_system(cell, sys_by_id, route_degree);
-    let (cap_sys, cap_world) = pick_capital(
-        cell,
-        sys_by_id,
-        route_degree,
-        stable_route_degree,
-        owners,
-        summary.controlling_faction_id.as_deref(),
-    );
+    let (cap_sys, cap_world) =
+        pick_capital(cell, tables, summary.controlling_faction_id.as_deref());
     summary.subsector_capital_system_id = cap_sys;
     summary.subsector_capital_world_id = cap_world;
 
@@ -479,12 +509,17 @@ fn pick_primary_system(
 
 pub(super) fn pick_capital(
     cell: &Subsector,
-    sys_by_id: &BTreeMap<&str, &GeneratedSystem>,
-    route_degree: &BTreeMap<&str, u32>,
-    stable_route_degree: &BTreeMap<&str, u32>,
-    owners: &BTreeMap<crate::ids::SystemId, SystemOwnership>,
+    tables: &Tables<'_>,
     controlling_faction: Option<&str>,
 ) -> (Option<crate::ids::SystemId>, Option<crate::ids::WorldId>) {
+    let Tables {
+        sys_by_id,
+        route_degree,
+        stable_route_degree,
+        owners,
+        words,
+        ..
+    } = tables;
     struct Cand {
         sys_score: i32,
         world_score: i32,
@@ -537,10 +572,17 @@ pub(super) fn pick_capital(
             .map(|w| tech_rank(&w.world.tech_level))
             .max()
             .unwrap_or(0);
+        let system_tags = all_keywords(&sys.tags, words);
+        let said: Vec<u8> = sys
+            .worlds
+            .iter()
+            .map(|w| world_keywords(w, words))
+            .collect();
         let max_prosperity = sys
             .worlds
             .iter()
-            .map(|w| inferred_prosperity_rank(sys, w, deg, stable_deg))
+            .zip(&said)
+            .map(|(w, said)| inferred_prosperity_rank(w, said | system_tags, deg, stable_deg))
             .max()
             .unwrap_or(0);
         let inhabited_worlds = sys
@@ -551,8 +593,12 @@ pub(super) fn pick_capital(
 
         // Best world inside this system.
         let mut best_world: Option<(i32, &GeneratedWorld)> = None;
-        for w in sys.worlds.iter() {
-            let score = score_world_as_capital(sys, w, controlling_faction, stable_deg);
+        for (w, said) in sys.worlds.iter().zip(&said) {
+            let mut score = score_world_as_capital(w, controlling_faction, stable_deg);
+            score += inferred_prosperity_rank(w, said | system_tags, 0, stable_deg) * 7;
+            if said & CAPITAL != 0 {
+                score += 10;
+            }
             if best_world.map(|(s, _)| score > s).unwrap_or(true) {
                 best_world = Some((score, w));
             }
@@ -587,19 +633,8 @@ pub(super) fn pick_capital(
         if only_unstable {
             sys_score -= 3;
         }
-        let has_hazard = sys
-            .tags
-            .iter()
-            .chain(sys.worlds.iter().flat_map(|w| w.tags.iter()))
-            .any(|t| {
-                let l = t.to_ascii_lowercase();
-                l.contains("hazard")
-                    || l.contains("ruin")
-                    || l.contains("quarantine")
-                    || l.contains("blockade")
-                    || l.contains("war_zone")
-            });
-        if has_hazard {
+        let world_tags = sys.worlds.iter().map(|w| all_keywords(&w.tags, words));
+        if world_tags.fold(system_tags, |all, k| all | k) & HAZARD != 0 {
             sys_score -= 5;
         }
 
@@ -629,21 +664,15 @@ pub(super) fn pick_capital(
     }
 }
 
+/// The part that its tags and features do not change.
 fn score_world_as_capital(
-    sys: &GeneratedSystem,
     w: &GeneratedWorld,
     controlling_faction: Option<&str>,
     stable_deg: i32,
 ) -> i32 {
     let pop = population_rank(&w.world.population);
-    let prosperity = inferred_prosperity_rank(sys, w, 0, stable_deg);
     let tech = tech_rank(&w.world.tech_level);
-    let mut score = pop * 8 + prosperity * 7 + tech * 4;
-
-    let capital_like = any_capital_like(w);
-    if capital_like {
-        score += 10;
-    }
+    let mut score = pop * 8 + tech * 4;
     let gov = w.world.government.to_string();
     if matches!(
         gov.as_str(),
@@ -666,39 +695,20 @@ fn score_world_as_capital(
     score
 }
 
+/// `said` are the [`keywords`] of the world and of the tags of its system.
 fn inferred_prosperity_rank(
-    sys: &GeneratedSystem,
     w: &GeneratedWorld,
+    said: u8,
     route_degree: i32,
     stable_deg: i32,
 ) -> i32 {
     let pop = population_rank(&w.world.population);
     let tech = tech_rank(&w.world.tech_level);
-    let lower = |s: &str| s.to_ascii_lowercase();
     let mut bonus = 0;
-    let tokens = w
-        .tags
-        .iter()
-        .map(|t| t.as_ref())
-        .chain(w.world.notable_features.iter().map(|f| f.as_ref()))
-        .chain(sys.tags.iter().map(|t| t.as_ref()))
-        .map(lower)
-        .collect::<Vec<_>>();
-    if tokens.iter().any(|t| {
-        t.contains("trade")
-            || t.contains("market")
-            || t.contains("commerce")
-            || t.contains("port")
-            || t.contains("hub")
-    }) {
+    if said & TRADE != 0 {
         bonus += 1;
     }
-    if tokens.iter().any(|t| {
-        t.contains("industrial")
-            || t.contains("shipyard")
-            || t.contains("mining")
-            || t.contains("manufacturing")
-    }) {
+    if said & INDUSTRY != 0 {
         bonus += 1;
     }
     if route_degree >= 3 {
@@ -707,34 +717,46 @@ fn inferred_prosperity_rank(
     if stable_deg >= 1 {
         bonus += 1;
     }
-    let penalty = if tokens.iter().any(|t| {
-        t.contains("ruin")
-            || t.contains("hazard")
-            || t.contains("warzone")
-            || t.contains("war_zone")
-            || t.contains("quarantine")
-            || t.contains("blockade")
-    }) {
-        2
-    } else {
-        0
-    };
+    let penalty = if said & (HAZARD | WARZONE) != 0 { 2 } else { 0 };
     (pop + tech + bonus - penalty).clamp(0, 6)
 }
 
-/// Tag contains a "capital-like" keyword (system seat / admin world etc.).
-fn is_capital_like_tag(tag: &str) -> bool {
-    let l = tag.to_ascii_lowercase();
-    l.contains("capital") || l.contains("admin") || l.contains("bureaucratic") || l.contains("seat")
+const TRADE: u8 = 1;
+const INDUSTRY: u8 = 2;
+/// System seat, administration world and the like.
+const CAPITAL: u8 = 4;
+const HAZARD: u8 = 8;
+const WARZONE: u8 = 16;
+
+/// What the text of a tag or a feature says about its place, one bit for each kind of word.
+fn keywords(text: &str) -> u8 {
+    const WORDS: [(u8, &[&str]); 5] = [
+        (TRADE, &["trade", "market", "commerce", "port", "hub"]),
+        (
+            INDUSTRY,
+            &["industrial", "shipyard", "mining", "manufacturing"],
+        ),
+        (CAPITAL, &["capital", "admin", "bureaucratic", "seat"]),
+        (
+            HAZARD,
+            &["hazard", "ruin", "quarantine", "blockade", "war_zone"],
+        ),
+        (WARZONE, &["warzone"]),
+    ];
+    let text = text.to_ascii_lowercase();
+    WORDS
+        .iter()
+        .filter(|(_, words)| words.iter().any(|w| text.contains(w)))
+        .fold(0, |all, (bit, _)| all | bit)
 }
 
-/// Any of `w`'s tags or notable features matches `is_capital_like_tag`.
-fn any_capital_like(w: &GeneratedWorld) -> bool {
-    w.tags
-        .iter()
-        .map(|t| t.as_ref())
-        .chain(w.world.notable_features.iter().map(|f| f.as_ref()))
-        .any(is_capital_like_tag)
+fn all_keywords<T: AsRef<str>>(texts: &[T], words: &FxMap<&str, u8>) -> u8 {
+    texts.iter().fold(0, |all, t| all | words[t.as_ref()])
+}
+
+/// Of the tags and the features of a world.
+fn world_keywords(w: &GeneratedWorld, words: &FxMap<&str, u8>) -> u8 {
+    all_keywords(&w.tags, words) | all_keywords(&w.world.notable_features, words)
 }
 
 pub(crate) fn population_rank(value: &Population) -> i32 {

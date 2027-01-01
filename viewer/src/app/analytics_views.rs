@@ -96,7 +96,8 @@ impl App {
                         rows_in_view(ui, "events", field_height(ui), events.len(), |ui, i| {
                             let e = &events[i];
                             let is_selected = selected.as_deref() == Some(e.id.as_str());
-                            let label = format!("{}  {}  {}", e.date, e.kind, e.summary);
+                            let kind = super::words(e.kind);
+                            let label = format!("{}  {kind}  {}", e.date, e.summary);
                             if ui
                                 .selectable_label(is_selected, RichText::new(label))
                                 .on_hover_text(&e.summary)
@@ -132,8 +133,10 @@ impl App {
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new(format!(
-                                    "{} · {} · {:?}",
-                                    e.date, e.era_label, e.kind
+                                    "{} · {} · {}",
+                                    e.date,
+                                    e.era_label,
+                                    super::words(e.kind)
                                 ))
                                 .color(palette::chrome_text()),
                             );
@@ -149,8 +152,10 @@ impl App {
                                     let role = ent.role.as_deref().unwrap_or("");
                                     ui.label(
                                         RichText::new(format!(
-                                            "{:?}  {}  {}",
-                                            ent.kind, ent.id, role
+                                            "{}  {}  {}",
+                                            ent.kind,
+                                            ent.id,
+                                            super::words(role)
                                         ))
                                         .color(palette::chrome_text_dim()),
                                     );
@@ -166,8 +171,10 @@ impl App {
                                 for c in &e.consequences {
                                     ui.label(
                                         RichText::new(format!(
-                                            "{:?}  sev{}  {}",
-                                            c.kind, c.severity, c.description
+                                            "{}  severity {}  {}",
+                                            super::words(&c.kind),
+                                            c.severity,
+                                            c.description
                                         ))
                                         .color(palette::chrome_text_dim()),
                                     );

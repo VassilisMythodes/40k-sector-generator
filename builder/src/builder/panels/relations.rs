@@ -571,6 +571,23 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
 
     let pinned = ov_has_any_value(&ov);
     ui.horizontal_wrapped(|ui| {
+        // What is before a button must not change with the text that a click on it ends, or the
+        // click does not find it any more.
+        for faction in [&pair.0, &pair.1] {
+            if ui
+                .button(format!("Open {faction}  →"))
+                .on_hover_text("Jump to this faction in the Factions tab")
+                .clicked()
+            {
+                state.focus_entity(EntityRef::Faction(faction.clone()));
+            }
+        }
+        let badge = if pinned {
+            RichText::new("● override pinned").color(palette::success())
+        } else {
+            RichText::new("○ following the rules").color(palette::chrome_text_dim())
+        };
+        ui.label(badge);
         if pinned
             && ui
                 .button("🗑  Clear override")
@@ -582,27 +599,6 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
             remove_override(state, &pair);
             state.note_catalog_edit();
             after_catalog_commit(state);
-            return;
-        }
-        let badge = if pinned {
-            RichText::new("● override pinned").color(palette::success())
-        } else {
-            RichText::new("○ following the rules").color(palette::chrome_text_dim())
-        };
-        ui.label(badge);
-        if ui
-            .button(format!("Open {}  →", pair.0))
-            .on_hover_text("Jump to this faction in the Factions tab")
-            .clicked()
-        {
-            state.focus_entity(EntityRef::Faction(pair.0.clone()));
-        }
-        if ui
-            .button(format!("Open {}  →", pair.1))
-            .on_hover_text("Jump to this faction in the Factions tab")
-            .clicked()
-        {
-            state.focus_entity(EntityRef::Faction(pair.1.clone()));
         }
     });
 

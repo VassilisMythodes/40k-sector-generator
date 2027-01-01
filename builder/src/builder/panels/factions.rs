@@ -111,6 +111,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     egui::CentralPanel::default().show_inside(ui, |ui| {
         if let Some(idx) = selected_index(state) {
             show_inspector(ui, state, idx);
+        } else if let Some(id) = &state.selection.faction_id {
+            let text = format!("{id} is not in this list. Pick a faction on the left to edit it.");
+            ui_kit::placeholder(ui, &text);
         } else {
             ui_kit::placeholder(ui, "Pick a faction on the left to edit it.");
         }
@@ -193,7 +196,8 @@ fn show_summary(ui: &mut Ui, state: &mut BuilderState) {
         {
             add_new_row(state);
         }
-        if let Some(id) = state.selection.faction_id.clone() {
+        let selected = selected_index(state).and(state.selection.faction_id.clone());
+        if let Some(id) = selected {
             if ui
                 .button("🗐  Duplicate")
                 .on_hover_text("Copy the selected faction with a new id")
@@ -901,8 +905,11 @@ fn border_override(
 // ── presence link (F5) ──────────────────────────────────────────────────────
 
 fn presence_link(ui: &mut Ui, state: &mut BuilderState, draft: &FactionDef) {
-    let assigned_worlds = sector_world_count(state, &draft.id);
-    let assigned_systems = sector_system_count(state, &draft.id);
+    let factions = state.sector.factions.iter();
+    let mut forces = factions.flat_map(|f| f.subfactions.iter().flat_map(|s| &s.forces));
+    let force = forces.find(|f| f.id == draft.id);
+    let assigned_worlds = force.map_or(0, |f| f.world_presence.len());
+    let assigned_systems = force.map_or(0, |f| f.system_presence.len());
     ui.label(format!(
         "On the map: {assigned_systems} system(s), {assigned_worlds} world(s)."
     ));
@@ -914,26 +921,6 @@ fn presence_link(ui: &mut Ui, state: &mut BuilderState, draft: &FactionDef) {
         state.selection.faction_id = Some(draft.id.clone());
         state.focus_entity(EntityRef::Tab(BuilderTab::Control));
     }
-}
-
-fn sector_world_count(state: &BuilderState, id: &FactionId) -> usize {
-    state
-        .sector
-        .factions
-        .iter()
-        .find(|f| f.id == *id)
-        .map(|f| f.world_presence.len())
-        .unwrap_or(0)
-}
-
-fn sector_system_count(state: &BuilderState, id: &FactionId) -> usize {
-    state
-        .sector
-        .factions
-        .iter()
-        .find(|f| f.id == *id)
-        .map(|f| f.system_presence.len())
-        .unwrap_or(0)
 }
 
 // ── legend visibility (F7) ──────────────────────────────────────────────────
@@ -1055,18 +1042,19 @@ fn faction_name_for(state: &BuilderState, id: &FactionId) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
+/// The place of the selected entry, or of the first one when nothing is selected. A link names a
+/// faction of the sector, which is a group of entries here: then it is the first of the group.
 fn selected_index(state: &mut BuilderState) -> Option<usize> {
-    let file = state.data_catalogs.factions.as_ref()?;
-    if let Some(id) = &state.selection.faction_id {
-        if let Some((i, _)) = file.factions.iter().enumerate().find(|(_, f)| f.id == *id) {
-            return Some(i);
-        }
-    }
-    if let Some(f) = file.factions.first() {
-        state.selection.faction_id = Some(f.id.clone());
-        return Some(0);
-    }
-    None
+    let list = &state.data_catalogs.factions.as_ref()?.factions;
+    let at = match &state.selection.faction_id {
+        Some(id) => list
+            .iter()
+            .position(|f| f.id == *id)
+            .or_else(|| list.iter().position(|f| f.top_faction_id() == *id))?,
+        None => 0,
+    };
+    state.selection.faction_id = Some(list.get(at)?.id.clone());
+    Some(at)
 }
 
 fn add_new_row(state: &mut BuilderState) {

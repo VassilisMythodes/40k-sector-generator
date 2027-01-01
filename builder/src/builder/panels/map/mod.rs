@@ -411,7 +411,7 @@ fn show_map_inspector(ui: &mut egui::Ui, state: &mut BuilderState) {
 mod tests {
     use super::context_menu::{
         apply_sector_menu_action, menu_anchor_pivot, resolve_sector_context,
-        sector_menu_action_label, sector_menu_target_is_stale, OpenInTarget, SectorMenuAction,
+        sector_menu_target_is_stale, OpenInTarget, SectorMenuAction,
     };
     use super::interactions::{
         apply_partial_regen_anchor_click, apply_rect_select, handle_click, handle_drag_drop,
@@ -1535,68 +1535,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ctx_menu_telemetry_records_last_action_label() {
-        let mut state = blank(8, 8);
-        let id = state
-            .sector
-            .add_system(HexCoord { q: 1, r: 1 }, "Alpha")
-            .unwrap();
-        assert!(state.feedback.last_menu_action.is_none());
-        apply_sector_menu_action(&mut state, SectorMenuAction::FocusSystem { id });
-        assert_eq!(
-            state.feedback.last_menu_action.as_deref(),
-            Some("sector :: FOCUS SYSTEM"),
-        );
-    }
-
-    #[test]
-    fn ctx_menu_telemetry_label_covers_every_sector_variant() {
-        for (action, label) in [
-            (
-                SectorMenuAction::PlaceSystem {
-                    coord: HexCoord { q: 0, r: 0 },
-                },
-                "sector :: PLACE SYSTEM",
-            ),
-            (
-                SectorMenuAction::MultiClearSelection,
-                "multi :: CLEAR SELECTION",
-            ),
-            (
-                SectorMenuAction::FocusRoute {
-                    id: sectorforge::ids::route_id(
-                        &sectorforge::ids::system_id(1),
-                        &sectorforge::ids::system_id(2),
-                    ),
-                },
-                "route :: FOCUS",
-            ),
-            (
-                SectorMenuAction::FocusRegion {
-                    region: "reg-a".into(),
-                },
-                "region :: FOCUS",
-            ),
-        ] {
-            assert_eq!(sector_menu_action_label(&action), label);
-        }
-    }
-
-    #[test]
-    fn ctx_menu_telemetry_resets_through_session_round_trip() {
-        let mut state = blank(8, 8);
-        let id = state
-            .sector
-            .add_system(HexCoord { q: 1, r: 1 }, "Alpha")
-            .unwrap();
-        apply_sector_menu_action(&mut state, SectorMenuAction::FocusSystem { id });
-        assert!(state.feedback.last_menu_action.is_some());
-        let file = crate::builder::session::SessionFile::from_state(&state);
-        let restored = file.into_state();
-        assert!(restored.feedback.last_menu_action.is_none());
-    }
-
     // ── §CTX1 §10 edge-case tests ─────────────────────────────────────────
 
     #[test]
@@ -1746,10 +1684,6 @@ mod tests {
         assert!(closed);
         assert!(state.drag.pending_route_start.is_none());
         assert_eq!(state.map_view.tool, MapTool::Select);
-        assert_eq!(
-            state.feedback.last_menu_action.as_deref(),
-            Some("route :: CANCEL")
-        );
     }
 
     #[test]

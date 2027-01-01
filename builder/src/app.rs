@@ -226,6 +226,11 @@ impl BuilderApp {
         let state = self.workspace.active_mut();
         self.later = shortcuts::handle(ctx, state).or(self.later);
         project_io::drain_watcher_events(state);
+        // A deleted system is not selected any more.
+        let there = &state.index.systems;
+        let selection = &mut state.selection;
+        selection.systems.retain(|id| there.contains_key(id));
+        selection.system_id.take_if(|id| !there.contains_key(id));
         // Audit finding #8: if the user has left every catalog-edit tab while a
         // coalescing session is still open, settle it now so the burst lands as
         // one undo entry rather than waiting for a `begin_catalog_session` frame
@@ -699,6 +704,7 @@ mod tests {
         let id = (state.sector)
             .add_system(HexCoord { q: 0, r: 0 }, "Alpha")
             .unwrap();
+        state.index = crate::builder::index::BuilderIndex::rebuild(&state.sector);
         project_io::save_project_as(&mut state, root).unwrap();
         state.focus_entity(EntityRef::System(id));
         Screen::new(state, BuilderTab::System, [1366.0, 2000.0])
@@ -917,7 +923,9 @@ mod tests {
     #[test]
     fn each_tab_keeps_its_own_place_when_it_is_scrolled() {
         let screen = || {
-            let state = crate::builder::smoke_test::filled(None);
+            let mut state = crate::builder::smoke_test::filled(None);
+            // Else the status bar can say "not checked yet" in one of the two pictures only.
+            state.feedback.validation_debounce = std::time::Duration::ZERO;
             Screen::new(state, BuilderTab::Project, LAPTOP)
         };
         let open = |screen: &mut Screen, tab| -> Vec<Rect> {

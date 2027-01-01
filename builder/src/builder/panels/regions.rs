@@ -12,7 +12,7 @@
 //!       `REGION_HEX_OVERLAP`, `REGION_ISOLATES_SECTOR`.
 //! §REG7 ASCII glyph preview grid (`~ ^ = # *` + extended set).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{RichText, Ui};
 
@@ -20,7 +20,7 @@ use sectorforge::regions::{
     apply_route_effects, dominant_route_condition, seed_region, ConditionEntry,
     RegionConditionKind, RegionsConfig, WarpRegion,
 };
-use sectorforge::sector_model::HexCoord;
+use sectorforge::sector_model::{hex_distance, HexCoord};
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
@@ -158,7 +158,7 @@ fn show_region_picker(ui: &mut Ui, state: &mut BuilderState) {
         ui.label(RichText::new(format!("Regions ({})", state.sector.regions.len())).strong());
         if ui
             .button("➕  New region")
-            .on_hover_text("Add a region centred on the map and select it")
+            .on_hover_text("Add a region on the free hex nearest to the middle, and select it")
             .clicked()
         {
             let centre = default_new_centre(state);
@@ -200,13 +200,17 @@ fn show_region_picker(ui: &mut Ui, state: &mut BuilderState) {
     }
 }
 
+/// The hex nearest to the middle that no region has: two on one hex can not be exported.
 fn default_new_centre(state: &BuilderState) -> HexCoord {
-    let w = state.sector.width.max(1) as i32;
-    let h = state.sector.height.max(1) as i32;
-    HexCoord {
-        q: (w / 2).min(w - 1).max(0),
-        r: (h / 2).min(h - 1).max(0),
-    }
+    let (w, h) = (state.sector.width as i32, state.sector.height as i32);
+    let middle = HexCoord { q: w / 2, r: h / 2 };
+    let regions = state.sector.regions.iter();
+    let taken: BTreeSet<_> = regions.flat_map(|r| r.hexes.iter().copied()).collect();
+    (0..h)
+        .flat_map(|r| (0..w).map(move |q| HexCoord { q, r }))
+        .filter(|hex| !taken.contains(hex))
+        .min_by_key(|hex| hex_distance(*hex, middle))
+        .unwrap_or(middle)
 }
 
 fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
@@ -437,8 +441,27 @@ fn show_grow_seeded(ui: &mut Ui, state: &mut BuilderState) {
                         r.hexes = hexes;
                     });
                 } else {
-                    let new_id = state.add_region("Grown", state.region_grow.kind, centre);
-                    let _ = state.update_region(&new_id, |r| r.hexes = hexes);
+                    let grown = WarpRegion {
+                        id: state.next_region_id(),
+                        name: "Grown".into(),
+                        kind: state.region_grow.kind,
+                        hexes,
+                        centre,
+                    };
+                    state.selection.region_id = Some(grown.id.clone());
+                    let _ = state.run(BuilderCommand::Several(vec![
+                        BuilderCommand::AddRegion {
+                            id: grown.id.clone(),
+                            name: grown.name.clone(),
+                            kind: grown.kind,
+                            centre,
+                        },
+                        BuilderCommand::EditRegion {
+                            region: grown.id.clone(),
+                            before: None,
+                            after: Box::new(grown),
+                        },
+                    ]));
                 }
             }
         });
@@ -511,6 +534,7 @@ fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
                 if let Err(e) = state.run(BuilderCommand::ReplaceRoutes {
                     before: Vec::new(),
                     after,
+                    links: None,
                 }) {
                     state.feedback.modal = Some(crate::builder::state::ModalKind::Message(format!(
                         "Apply route effects failed: {e}"

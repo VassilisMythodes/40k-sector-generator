@@ -465,11 +465,10 @@ fn show_g3_g4_preview(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 pub(crate) fn apply_preview(state: &mut BuilderState) {
-    if state.apply_preview() {
-        state.feedback.modal = Some(ModalKind::Message(
-            "The preview is your sector now. Pinned systems were kept.".into(),
-        ));
-    }
+    state.feedback.modal = Some(ModalKind::Message(match state.apply_preview() {
+        Ok(()) => "The preview is your sector now. Pinned systems were kept.".into(),
+        Err(e) => format!("The preview was not applied: {e}."),
+    }));
 }
 
 // ── G5 ──────────────────────────────────────────────────────────────────────
@@ -741,9 +740,9 @@ mod tests {
     }
 
     #[test]
-    fn apply_preview_with_no_scratch_returns_false() {
+    fn apply_preview_with_no_scratch_is_refused() {
         let mut state = BuilderState::new_blank("t", "T", "seed", 4, 4);
-        assert!(!state.apply_preview());
+        assert!(state.apply_preview().is_err());
     }
 
     #[test]

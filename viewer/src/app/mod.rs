@@ -56,6 +56,11 @@ fn require_sector(app: &App, ctx: &egui::Context) -> Option<Arc<GeneratedSector>
     sector
 }
 
+/// A value such as `psyker_tithe` in words.
+fn words(value: impl std::fmt::Display) -> String {
+    value.to_string().replace('_', " ")
+}
+
 /// Whether Escape closes the windows now. An open list takes the key for itself.
 fn escape(ctx: &egui::Context) -> bool {
     !ctx.memory(|m| m.any_popup_open()) && ctx.input(|i| i.key_pressed(egui::Key::Escape))
@@ -740,6 +745,20 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_entry_says_so_in_every_view() {
+        use super::{layout, View};
+        use crate::editor::{draw, find};
+        let sector = sectorforge::sector_model::empty_sector("s", "S", "s", 8, 8);
+        let mut app = App::new(sector);
+        app.editor.dialog = crate::editor::state::Dialog::Message("Nothing changed".into());
+        for view in [View::Edit, View::Sector, View::Data] {
+            app.view = view;
+            let (texts, _) = draw([1366.0, 650.0], |ctx| layout::draw_main_view(&mut app, ctx));
+            find(&texts, "Nothing changed");
+        }
+    }
+
+    #[test]
     fn a_new_sector_in_edit_map_drops_the_snapshots() {
         let created = (1..60).find_map(|n| {
             let mut app = app_with_snapshot();
@@ -750,7 +769,7 @@ mod tests {
                 width: 8,
                 height: 8,
             };
-            crate::editor::press(n, |ctx| app.draw_edit_layout(ctx));
+            crate::editor::press(n, |ctx| app.draw_editor_dialog(ctx));
             let created = &*app.editor.sector.as_ref()?.id == "new";
             created.then_some(app)
         });

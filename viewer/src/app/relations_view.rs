@@ -3,7 +3,7 @@ use egui::{RichText, ScrollArea};
 use sectorforge::ids::FactionId;
 
 // VAPP-4: this view is an intentional read-only summary dump of the relation pairs
-// (public/secret attitude via `{:?}`). No filter/sort/selection is provided by design — it is a
+// (public/secret attitude). No filter/sort/selection is provided by design — it is a
 // glanceable diplomacy overview, not an editor. Leave behaviour as-is unless a feature is requested.
 pub fn ui(app: &mut App, ctx: &egui::Context) {
     let Some(sector) = super::require_sector(app, ctx) else {
@@ -36,8 +36,9 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} ↔ {}", name(&p.a), name(&p.b))));
                         ui.label(RichText::new(format!(
-                            "{:?}/{:?}",
-                            p.public_attitude, p.secret_attitude
+                            "{} / {}",
+                            p.public_attitude.label(),
+                            p.secret_attitude.label()
                         )));
                     });
                 }

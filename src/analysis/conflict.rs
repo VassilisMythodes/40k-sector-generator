@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::relations::Stance;
+use crate::ids::WorldId;
+use crate::relations::{RelationsMatrix, Stance};
 use crate::sector_model::{
     GeneratedSector, GeneratedSystem, GeneratedWorld, SystemControlSummary, SystemState,
 };
@@ -160,42 +161,61 @@ fn baseline_for_state(state: Option<SystemState>) -> u8 {
 /// * The public `visible_controller` only updates after the swap has held
 ///   for `HYSTERESIS_TICKS` ticks (§11.3).
 pub fn advance_sector(sector: &mut GeneratedSector) {
-    // §5 NEW2.md: if the project enabled `relations.feed_conflict`, the derived
-    // matrix mirrors the flag and we apply a stance-driven momentum/intensity
-    // bias before the standard tick logic. Read-only on the matrix.
-    let bias = sector.relations.feed_conflict;
-    // Cache canonical-pair stance lookups so the inner per-world bias call is
-    // O(log n) on map-of-maps instead of an O(n) linear scan over `pairs`.
-    // `pairs` already stores canonical (a <= b), so the lookup mirrors that.
     let relations = sector.relations.clone();
-    let stance_idx: BTreeMap<&str, BTreeMap<&str, Stance>> = if bias {
-        let mut idx: BTreeMap<&str, BTreeMap<&str, Stance>> = BTreeMap::new();
-        for p in &relations.pairs {
-            idx.entry(p.a.as_str())
-                .or_default()
-                .insert(p.b.as_str(), p.stance);
-        }
-        idx
-    } else {
-        BTreeMap::new()
-    };
+    let stances = stances(&relations);
     for sys in sector.systems.iter_mut() {
-        for w in &mut sys.worlds {
-            if bias {
-                apply_relations_bias(&mut w.conflict, &stance_idx);
-            }
-            advance_one(&mut w.conflict);
-        }
-        // Roll updated world conflict back into the system summary.
-        sys.conflict = derive_system_conflict(sys);
-        propagate_to_summary(&mut sys.control, &sys.conflict);
+        advance(sys, stances.as_ref(), None);
     }
 }
 
-fn apply_relations_bias(
-    c: &mut ConflictState,
-    stance_idx: &BTreeMap<&str, BTreeMap<&str, Stance>>,
+/// Advance one system by some ticks, like [`advance_sector`], or only the world `only` of it.
+pub fn advance_system(
+    sys: &mut GeneratedSystem,
+    relations: &RelationsMatrix,
+    only: Option<&WorldId>,
+    ticks: u32,
 ) {
+    let stances = stances(relations);
+    for _ in 0..ticks {
+        advance(sys, stances.as_ref(), only);
+    }
+}
+
+type Stances<'a> = BTreeMap<&'a str, BTreeMap<&'a str, Stance>>;
+
+/// §5 NEW2.md: if the project enabled `relations.feed_conflict`, the derived
+/// matrix mirrors the flag and we apply a stance-driven momentum/intensity
+/// bias before the standard tick logic. `pairs` already stores canonical
+/// (a <= b), so the lookup mirrors that.
+fn stances(relations: &RelationsMatrix) -> Option<Stances<'_>> {
+    if !relations.feed_conflict {
+        return None;
+    }
+    let mut idx = Stances::new();
+    for p in &relations.pairs {
+        idx.entry(p.a.as_str())
+            .or_default()
+            .insert(p.b.as_str(), p.stance);
+    }
+    Some(idx)
+}
+
+fn advance(sys: &mut GeneratedSystem, stances: Option<&Stances<'_>>, only: Option<&WorldId>) {
+    for w in &mut sys.worlds {
+        if only.is_some_and(|id| *id != w.id) {
+            continue;
+        }
+        if let Some(stances) = stances {
+            apply_relations_bias(&mut w.conflict, stances);
+        }
+        advance_one(&mut w.conflict);
+    }
+    // Roll updated world conflict back into the system summary.
+    sys.conflict = derive_system_conflict(sys);
+    propagate_to_summary(&mut sys.control, &sys.conflict);
+}
+
+fn apply_relations_bias(c: &mut ConflictState, stance_idx: &Stances<'_>) {
     let (Some(a), Some(d)) = (c.attacker.as_deref(), c.defender.as_deref()) else {
         return;
     };

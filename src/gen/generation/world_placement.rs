@@ -279,7 +279,9 @@ fn pick_world_name(
     }
 }
 
-pub(crate) fn tags_for_world(world: &WorldDto) -> Vec<Arc<str>> {
+/// The tags that come from the profile of a world.
+#[must_use]
+pub fn tags_for_world(world: &WorldDto) -> Vec<Arc<str>> {
     let snake = |s: &str| taxonomy::to_snake_case(s);
     let mut tags: Vec<Arc<str>> = vec![
         format!("world_type:{}", snake(&world.world_type.to_string())).into(),

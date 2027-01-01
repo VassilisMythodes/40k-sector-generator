@@ -59,30 +59,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         return;
     }
 
-    // Roster used for faction combos + the §SR5 preflight. The library accepts
-    // either a faction id or a kind, so the known set carries both.
-    let factions: Vec<String> = state
-        .data_catalogs
-        .factions
-        .as_ref()
-        .map(|f| {
-            f.factions
-                .iter()
-                .map(|d| d.id.as_str().to_string())
-                .collect()
-        })
+    // Roster used for faction combos + the §SR5 preflight.
+    let catalog = state.data_catalogs.factions.as_ref();
+    let known = catalog
+        .map(|f| sectorforge::search::faction_ids(&f.factions))
         .unwrap_or_default();
-    let known: BTreeSet<String> = state
-        .data_catalogs
-        .factions
-        .as_ref()
-        .map(|f| {
-            f.factions
-                .iter()
-                .flat_map(|d| [d.id.as_str().to_string(), d.kind.clone()])
-                .collect()
-        })
-        .unwrap_or_default();
+    let factions: Vec<String> = known.iter().cloned().collect();
     let project_seed = state.config.generation.seed.clone();
 
     ui.separator();
@@ -954,15 +936,8 @@ fn region_kind_combo(
     current: &mut sectorforge::search::RegionKindName,
 ) {
     use sectorforge::search::RegionKindName as R;
-    const ALL: &[R] = &[
-        R::WarpStorm,
-        R::Turbulence,
-        R::CalmCorridor,
-        R::Blackout,
-        R::Anomaly,
-    ];
     ui_kit::combo(("sr1-region", idx), humanize_slug(current.as_slug())).show_ui(ui, |ui| {
-        for v in ALL {
+        for v in R::ALL {
             if ui
                 .selectable_label(*current == *v, humanize_slug(v.as_slug()))
                 .on_hover_text(format!("key: {}", v.as_slug()))

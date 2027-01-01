@@ -145,6 +145,7 @@ impl BuilderState {
             new_factions,
             before: Vec::new(),
             before_factions: Vec::new(),
+            links: None,
         })
     }
 
@@ -349,21 +350,30 @@ impl BuilderState {
     /// §G4: promote the live preview to the active sector. Manual edits to
     /// pinned systems survive — their
     /// pre-preview snapshot replaces the regenerated entry at the same id, and
-    /// whatever the preview has put on their hex.
-    /// Returns `true` on success; `false` when no preview is ready.
-    pub fn apply_preview(&mut self) -> bool {
-        let Some(mut preview_sector) = self.generation.preview.sector.take() else {
-            return false;
-        };
+    /// whatever the preview has put on their hex. A smaller map without their hex is refused.
+    pub fn apply_preview(&mut self) -> Result<(), BuilderError> {
+        let preview = self.generation.preview.sector.as_ref();
+        let preview = preview.ok_or_else(|| BuilderError::Refused("there is none".into()))?;
         let systems = self.sector.systems.iter();
         let pinned: Vec<_> = systems.filter(|s| self.is_pinned(s)).collect();
+        let (w, h) = (preview.width as i32, preview.height as i32);
+        if let Some(s) = pinned.iter().find(|s| s.coord.q >= w || s.coord.r >= h) {
+            let (q, r) = (s.coord.q, s.coord.r);
+            return Err(BuilderError::Refused(format!(
+                "{} is pinned on hex ({q},{r}), and the new map has only {w} x {h} hexes. \
+                 Move it or take the pin out first",
+                s.name
+            )));
+        }
         let keeps_some = !pinned.is_empty();
+        let mut preview_sector = self.generation.preview.sector.take().expect("seen above");
         if keeps_some {
             let mut keep = BuilderCommand::ReplaceSystems {
                 systems: pinned.iter().copied().cloned().collect(),
                 new_factions: Vec::new(),
                 before: Vec::new(),
                 before_factions: Vec::new(),
+                links: None,
             };
             let in_the_way = |s: &&GeneratedSystem| {
                 pinned.iter().any(|p| p.coord == s.coord) && pinned.iter().all(|p| p.id != s.id)
@@ -390,7 +400,7 @@ impl BuilderState {
         // unrelated document (phantom no-op reverts), so the history is reset.
         self.truncate_command_log(0);
         self.generation.preview.clear();
-        true
+        Ok(())
     }
 
     /// What the user has set by hand stays only with what is in both sectors.

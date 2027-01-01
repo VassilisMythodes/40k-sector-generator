@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::data_catalogs::CatalogSnapshot;
 use super::derivation_cache::{digest_input, DepClass};
+use super::state::TickLogScope;
 use sectorforge::archetypes::ArchetypeState;
 use sectorforge::conflict::ConflictState;
 use sectorforge::history::{HistoryEvent, SectorChronicle};
@@ -121,6 +122,8 @@ pub enum BuilderCommand {
         id: SystemId,
         from: HexCoord,
         to: HexCoord,
+        /// Filled by `apply`: the length of each route, because the user can type one.
+        lengths: Vec<u32>,
     },
     RenameSystem {
         id: SystemId,
@@ -129,7 +132,12 @@ pub enum BuilderCommand {
     },
     /// §S6: collision-swap. Used when a drag targets an occupied hex and the
     /// user picks "Swap" in the resolver dialog. Reverts by swapping again.
-    SwapSystems { a: SystemId, b: SystemId },
+    SwapSystems {
+        a: SystemId,
+        b: SystemId,
+        /// Filled by `apply`, as in [`Self::MoveSystem`].
+        lengths: Vec<u32>,
+    },
     /// §S5 / §G5: put freshly generated systems on the map, each in place of the
     /// one with its id, if there is one. One command for all of them, so that one
     /// undo takes back a whole rebuilt part of the map.
@@ -139,8 +147,9 @@ pub enum BuilderCommand {
         new_factions: Vec<GeneratedFaction>,
         /// Filled by `apply`: what each of `systems` took the place of.
         before: Vec<Option<GeneratedSystem>>,
-        /// Filled by `apply`.
+        /// Filled by `apply`, like what named the worlds that are gone.
         before_factions: Vec<GeneratedFaction>,
+        links: Option<Box<Links>>,
     },
     AddWorld {
         system: SystemId,
@@ -167,6 +176,8 @@ pub enum BuilderCommand {
     ReplaceRoutes {
         before: Vec<GeneratedRoute>,
         after: Vec<GeneratedRoute>,
+        /// Filled by `apply`: what named the routes that are gone.
+        links: Option<Box<Links>>,
     },
     /// §AR1: pin one system's `ArchetypeState` to `after`. `before` is filled
     /// by `apply` so `revert` restores the prior value exactly.
@@ -262,7 +273,7 @@ pub enum BuilderCommand {
     /// (including its painted hex list) so `revert` restores it exactly.
     RemoveRegion {
         id: String,
-        before: Option<Box<(usize, WarpRegion)>>,
+        before: Option<Box<((usize, WarpRegion), Links)>>,
     },
     /// §REG / D1: replace a warp region wholesale — the undoable unit behind a
     /// paint/erase brush *stroke* (coalesced on drag-release), the REG1 table
@@ -314,11 +325,11 @@ pub enum BuilderCommand {
     /// `SystemControlSummary::dominant` field touched by hysteresis flips.
     AdvanceConflictTicks {
         ticks: u32,
+        scope: TickLogScope,
         /// Filled by the command bus, so that `redo` comes to the same conflicts.
         relations: Option<Arc<RelationsMatrix>>,
-        before_world: Vec<(WorldId, ConflictState)>,
-        before_system: Vec<(SystemId, ConflictState)>,
-        before_dominant: Vec<(SystemId, Option<FactionId>)>,
+        /// Filled by `apply`.
+        before: Option<Box<GeneratedSystem>>,
     },
     /// §R4 (XC-2): replace a single world's full payload. The deep detail
     /// editors (WORLD / CONTROL / INTEL tabs) build a mutated clone of the
@@ -584,6 +595,21 @@ fn put_back<T: Clone>(list: &mut Vec<T>, (at, item): &(usize, T)) {
     list.insert((*at).min(list.len()), item.clone());
 }
 
+/// [`GeneratedSector::unlink`], unless nothing is gone.
+fn unlink(sector: &mut GeneratedSector, gone: BTreeSet<&str>) -> Option<Box<Links>> {
+    (!gone.is_empty()).then(|| Box::new(sector.unlink(&gone)))
+}
+
+fn route_lengths(sector: &GeneratedSector) -> Vec<u32> {
+    sector.routes.iter().map(|r| r.distance).collect()
+}
+
+fn set_route_lengths(sector: &mut GeneratedSector, lengths: &[u32]) {
+    for (route, length) in sector.routes.iter_mut().zip(lengths) {
+        route.distance = *length;
+    }
+}
+
 fn count_systems_and_worlds(sector: &mut GeneratedSector) {
     sector.manifest.system_count = sector.systems.len();
     sector.manifest.world_count = sector.systems.iter().map(|s| s.worlds.len()).sum();
@@ -804,16 +830,25 @@ impl BuilderCommand {
             // the two endpoint systems — never coordinates — so a coord change
             // cannot stale controls. `AddRoute` recomputes only because a brand-new
             // route starts with an empty `controls` vector that needs deriving.
-            Self::MoveSystem { id, from: _, to } => sector.move_system(id, *to),
+            Self::MoveSystem {
+                id, to, lengths, ..
+            } => {
+                *lengths = route_lengths(sector);
+                sector.move_system(id, *to)
+            }
             Self::RenameSystem { id, from: _, to } => sector.rename_system(id, to),
             // D4: see `MoveSystem` — controls are endpoint-presence-derived, not
             // position-derived, so a swap leaves them correct.
-            Self::SwapSystems { a, b } => sector.swap_systems(a, b),
+            Self::SwapSystems { a, b, lengths } => {
+                *lengths = route_lengths(sector);
+                sector.swap_systems(a, b)
+            }
             Self::ReplaceSystems {
                 systems,
                 new_factions,
                 before,
                 before_factions,
+                links,
             } => {
                 before.clear();
                 for new in systems.iter() {
@@ -831,6 +866,13 @@ impl BuilderCommand {
                 }
                 let old: Vec<_> = before.iter().flatten().collect();
                 let new: Vec<_> = systems.iter().collect();
+                // Another world with the same number is not the one from before.
+                let worlds = |systems: &[&GeneratedSystem]| -> BTreeSet<_> {
+                    let worlds = systems.iter().flat_map(|s| s.worlds.iter());
+                    worlds.map(|w| (w.id.clone(), w.name.clone())).collect()
+                };
+                let gone = &worlds(&old) - &worlds(&new);
+                *links = unlink(sector, gone.iter().map(|(id, _)| id.as_str()).collect());
                 update_presence(&mut sector.factions, &old, &new);
                 count_systems_and_worlds(sector);
                 Ok(())
@@ -887,9 +929,15 @@ impl BuilderCommand {
                 *before = Some(Box::new((r, links)));
                 Ok(())
             }
-            Self::ReplaceRoutes { before, after } => {
-                *before = sector.routes.clone();
-                sector.routes = after.clone();
+            Self::ReplaceRoutes {
+                before,
+                after,
+                links,
+            } => {
+                *before = std::mem::replace(&mut sector.routes, after.clone());
+                let stay: BTreeSet<_> = after.iter().map(|r| r.id.as_str()).collect();
+                let gone = before.iter().map(|r| r.id.as_str());
+                *links = unlink(sector, gone.filter(|id| !stay.contains(id)).collect());
                 sector.manifest.route_count = sector.routes.len();
                 Ok(())
             }
@@ -1018,8 +1066,8 @@ impl BuilderCommand {
             Self::RemoveRegion { id, before } => {
                 let r = place_of(&sector.regions, |r| r.id == *id)
                     .ok_or_else(|| MutationError::RegionNotFound(id.clone()))?;
-                sector.remove_region(id)?;
-                *before = Some(Box::new(r));
+                let links = sector.remove_region(id)?;
+                *before = Some(Box::new((r, links)));
                 Ok(())
             }
             Self::EditRegion {
@@ -1084,27 +1132,19 @@ impl BuilderCommand {
             }
             Self::AdvanceConflictTicks {
                 ticks,
+                scope,
                 relations,
-                before_world,
-                before_system,
-                before_dominant,
+                before,
             } => {
-                before_world.clear();
-                before_system.clear();
-                before_dominant.clear();
-                for sys in &sector.systems {
-                    before_system.push((sys.id.clone(), sys.conflict.clone()));
-                    before_dominant.push((sys.id.clone(), sys.control.dominant.clone()));
-                    for w in &sys.worlds {
-                        before_world.push((w.id.clone(), w.conflict.clone()));
-                    }
-                }
+                let (system, only) = match scope {
+                    TickLogScope::System(system) => (system, None),
+                    TickLogScope::World { system, world } => (system, Some(&*world)),
+                };
                 let stored = sector.relations.clone();
-                sector.relations = relations.as_ref().unwrap_or(&stored).clone();
-                for _ in 0..*ticks {
-                    sectorforge::conflict::advance_sector(sector);
-                }
-                sector.relations = stored;
+                let relations = relations.as_ref().unwrap_or(&stored);
+                let sys = system_mut(sector, system)?;
+                *before = Some(Box::new(sys.clone()));
+                sectorforge::conflict::advance_system(sys, relations, only, *ticks);
                 Ok(())
             }
             Self::EditWorld {
@@ -1201,6 +1241,13 @@ impl BuilderCommand {
                 return old.all(|((_, old), system)| *old == system.archetype);
             }
             Self::RemoveSystems { before, .. } => return before.is_empty(),
+            Self::RenameSystem {
+                from: before,
+                to: after,
+                ..
+            }
+            | Self::RenameWorld { before, after, .. }
+            | Self::RenameRegion { before, after, .. } => return before == after,
             Self::SetStar { before, after, .. } => (digest_input(before), digest_input(after)),
             Self::EditWorld { before, after, .. } => (digest_input(before), digest_input(after)),
             Self::EditSystem { before, after, .. } => (digest_input(before), digest_input(after)),
@@ -1251,13 +1298,24 @@ impl BuilderCommand {
                 sector.manifest.route_count = sector.routes.len();
                 Ok(())
             }
-            Self::MoveSystem { id, from, .. } => sector.move_system(id, *from),
+            Self::MoveSystem {
+                id, from, lengths, ..
+            } => {
+                sector.move_system(id, *from)?;
+                set_route_lengths(sector, lengths);
+                Ok(())
+            }
             Self::RenameSystem { id, from, .. } => sector.rename_system(id, from),
-            Self::SwapSystems { a, b } => sector.swap_systems(a, b),
+            Self::SwapSystems { a, b, lengths } => {
+                sector.swap_systems(a, b)?;
+                set_route_lengths(sector, lengths);
+                Ok(())
+            }
             Self::ReplaceSystems {
                 systems,
                 before,
                 before_factions,
+                links,
                 ..
             } => {
                 for (new, old) in systems.iter().zip(before).rev() {
@@ -1269,6 +1327,7 @@ impl BuilderCommand {
                     }
                 }
                 sector.factions.clone_from(before_factions);
+                links.iter().for_each(|links| sector.relink(links));
                 count_systems_and_worlds(sector);
                 Ok(())
             }
@@ -1311,8 +1370,9 @@ impl BuilderCommand {
                 }
                 Ok(())
             }
-            Self::ReplaceRoutes { before, .. } => {
+            Self::ReplaceRoutes { before, links, .. } => {
                 sector.routes = before.clone();
+                links.iter().for_each(|links| sector.relink(links));
                 sector.manifest.route_count = sector.routes.len();
                 Ok(())
             }
@@ -1391,10 +1451,11 @@ impl BuilderCommand {
                 Ok(())
             }
             // D1: `add_region` appends, so revert removes by id.
-            Self::AddRegion { id, .. } => sector.remove_region(id),
+            Self::AddRegion { id, .. } => sector.remove_region(id).map(drop),
             Self::RemoveRegion { before, .. } => {
-                if let Some(r) = before {
-                    put_back(Arc::make_mut(&mut sector.regions), r);
+                if let Some((region, links)) = before.as_deref() {
+                    put_back(Arc::make_mut(&mut sector.regions), region);
+                    sector.relink(links);
                 }
                 Ok(())
             }
@@ -1430,26 +1491,9 @@ impl BuilderCommand {
                 }
                 Ok(())
             }
-            Self::AdvanceConflictTicks {
-                before_world,
-                before_system,
-                before_dominant,
-                ..
-            } => {
-                for (sys_id, conflict) in before_system {
-                    if let Some(sys) = sector.systems.iter_mut().find(|s| s.id == *sys_id) {
-                        sys.conflict = conflict.clone();
-                    }
-                }
-                for (sys_id, dominant) in before_dominant {
-                    if let Some(sys) = sector.systems.iter_mut().find(|s| s.id == *sys_id) {
-                        sys.control.dominant = dominant.clone();
-                    }
-                }
-                for (world_id, conflict) in before_world {
-                    if let Ok(w) = world_mut(sector, world_id) {
-                        w.conflict = conflict.clone();
-                    }
+            Self::AdvanceConflictTicks { before, .. } => {
+                if let Some(prev) = before {
+                    let _ = replace_system(sector, &prev.id, (**prev).clone());
                 }
                 Ok(())
             }
@@ -1660,6 +1704,7 @@ pub(crate) mod tests {
                 id: a.clone(),
                 from: system.coord,
                 to: free(),
+                lengths: Vec::new(),
             },
             BuilderCommand::RenameSystem {
                 id: a.clone(),
@@ -1669,12 +1714,14 @@ pub(crate) mod tests {
             BuilderCommand::SwapSystems {
                 a: a.clone(),
                 b: b.clone(),
+                lengths: Vec::new(),
             },
             BuilderCommand::ReplaceSystems {
                 systems: vec![rebuilt, extra],
                 new_factions: vec![settler],
                 before: Vec::new(),
                 before_factions: Vec::new(),
+                links: None,
             },
             BuilderCommand::AddWorld {
                 system: a.clone(),
@@ -1691,6 +1738,7 @@ pub(crate) mod tests {
             BuilderCommand::ReplaceRoutes {
                 before: Vec::new(),
                 after: s.routes[..60].to_vec(),
+                links: None,
             },
             BuilderCommand::SetArchetype {
                 system: a.clone(),
@@ -1797,10 +1845,9 @@ pub(crate) mod tests {
             },
             BuilderCommand::AdvanceConflictTicks {
                 ticks: 30,
+                scope: TickLogScope::System(system.id.clone()),
                 relations: None,
-                before_world: Vec::new(),
-                before_system: Vec::new(),
-                before_dominant: Vec::new(),
+                before: None,
             },
             BuilderCommand::EditWorld {
                 world: world.id.clone(),
@@ -1960,6 +2007,7 @@ pub(crate) mod tests {
         let mut cmd = BuilderCommand::SwapSystems {
             a: a.clone(),
             b: b.clone(),
+            lengths: Vec::new(),
         };
         cmd.apply(&mut s).unwrap();
         assert_eq!(
@@ -2021,6 +2069,7 @@ pub(crate) mod tests {
         let mut cmd = BuilderCommand::ReplaceRoutes {
             before: Vec::new(),
             after: after.clone(),
+            links: None,
         };
         cmd.apply(&mut s).unwrap();
         assert_eq!(s.routes, after);

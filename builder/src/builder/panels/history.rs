@@ -22,7 +22,7 @@ use sectorforge::history::{
     HistoryConsequenceKind, HistoryEntityKind, HistoryEntityRef, HistoryEra, HistoryEvent,
     HistoryEventRule,
 };
-use sectorforge::ids::{FactionId, SystemId, WorldId};
+use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::sector_model::{GeneratedSector, SystemState};
 use sectorforge_gui_core::{
     card, palette,
@@ -891,6 +891,7 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
         let mut commit = false;
         {
             let w = state.history_panel.wizard.as_mut().unwrap();
+            forget_what_is_gone(w, sector);
             ui.horizontal_wrapped(|ui| {
                 hint_label(
                     ui,
@@ -1107,6 +1108,19 @@ fn show_add_event_wizard(ui: &mut Ui, state: &mut BuilderState) {
             state.history_panel.wizard = None;
         }
     });
+}
+
+/// Something can be deleted while the user writes an event about it.
+fn forget_what_is_gone(w: &mut HistoryWizardState, sector: &GeneratedSector) {
+    let no_route = |id: &mut RouteId| sector.routes.iter().all(|r| r.id != *id);
+    let no_region = |id: &mut String| sector.regions.iter().all(|r| r.id != *id);
+    w.anchor_system
+        .take_if(|id| sector.get_system(id).is_none());
+    w.anchor_world.take_if(|id| sector.get_world(id).is_none());
+    w.anchor_route.take_if(no_route);
+    w.anchor_region.take_if(no_region);
+    w.selected_factions
+        .retain(|id| sector.factions.iter().any(|f| f.id == *id));
 }
 
 fn wizard_anchor_ready(w: &HistoryWizardState) -> bool {
@@ -1547,6 +1561,24 @@ mod tests {
         w.anchor_world = Some(WorldId::from("wrld-0001-1"));
         w.anchor_system = Some(SystemId::from("sys-0001"));
         assert!(wizard_anchor_ready(&w));
+    }
+
+    #[test]
+    fn an_event_about_something_deleted_is_not_ready() {
+        let mut state = seed_state();
+        let system = &state.sector.systems[0];
+        let mut w = HistoryWizardState {
+            anchor_kind: HistoryAnchorKind::World,
+            anchor_system: Some(system.id.clone()),
+            anchor_world: Some(system.worlds[0].id.clone()),
+            selected_factions: [FactionId::new("gone")].into(),
+            ..Default::default()
+        };
+        forget_what_is_gone(&mut w, &state.sector);
+        assert!(wizard_anchor_ready(&w) && w.selected_factions.is_empty());
+        state.sector.systems.clear();
+        forget_what_is_gone(&mut w, &state.sector);
+        assert!(!wizard_anchor_ready(&w));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::builder::smoke_test::filled;
+use crate::builder::state::{SectorContextMenu, SectorMenuTarget};
 use crate::builder::BuilderCommand;
 use sectorforge::personae::PersonaAnchor;
 use sectorforge::sector_model::DominanceState;
@@ -63,11 +64,84 @@ fn a_move_on_the_map_reaches_the_coordinate_fields() {
     let mut screen = Screen::new(systems(&["Alpha"]), BuilderTab::System, TALL);
     let id = screen.state().sector.systems[0].id.clone();
     let (from, to) = (HexCoord { q: 0, r: 0 }, HexCoord { q: 5, r: 3 });
-    let step = BuilderCommand::MoveSystem { id, from, to };
+    let step = BuilderCommand::MoveSystem {
+        id,
+        from,
+        to,
+        lengths: Vec::new(),
+    };
     screen.state().run(step).unwrap();
     screen.settle();
     screen.click(screen.find("Apply coordinate").center());
     assert_eq!(screen.state().sector.systems[0].coord, to);
+}
+
+#[test]
+fn a_new_region_takes_a_free_hex_and_a_grown_one_is_one_step() {
+    let blank = BuilderState::new_blank("s", "S", "seed", 8, 8);
+    let mut screen = Screen::new(blank, BuilderTab::Regions, TALL);
+    screen.click_on("🌱  Grow");
+    assert_eq!(screen.state().command_log.len(), 1);
+    for _ in 0..3 {
+        screen.click_on("➕  New region");
+    }
+    assert_eq!(screen.state().sector.regions.len(), 4);
+    assert_eq!(screen.state().export_block_reason(), None);
+}
+
+#[test]
+fn a_deleted_system_is_no_longer_selected() {
+    let mut screen = Screen::new(systems(&["Alpha"]), BuilderTab::Map, LAPTOP);
+    assert!(screen.says("Selected: 1 system(s)"));
+    let step = BuilderCommand::RemoveSystem {
+        id: screen.state().sector.systems[0].id.clone(),
+        before: None,
+        removed_routes: Vec::new(),
+    };
+    screen.state().run(step).unwrap();
+    screen.settle();
+    assert!(!screen.says("Selected:") && !screen.says("Focused:"));
+}
+
+#[test]
+fn a_new_orbital_asset_never_gets_an_id_that_is_taken() {
+    let mut screen = Screen::new(systems(&["Alpha"]), BuilderTab::System, TALL);
+    ui_kit::open_section(&screen.ctx, &["orb_root"]);
+    screen.settle();
+    for _ in 0..2 {
+        screen.click_on("➕  Add orbital asset");
+    }
+    screen.state().sector.systems[0].orbital_assets.remove(0);
+    screen.settle();
+    screen.click_on("➕  Add orbital asset");
+    let assets = &screen.state().sector.systems[0].orbital_assets;
+    assert_eq!(assets.len(), 2);
+    assert_ne!(assets[0].id, assets[1].id);
+}
+
+/// What a click does must not depend on the text that it ends.
+#[test]
+fn the_first_click_after_typing_is_not_lost() {
+    let mut state = filled(None);
+    let pair = state.sector.relations.pairs[0].clone();
+    state.relations_panel.selected_pair = Some((pair.a.clone(), pair.b.clone()));
+    let mut screen = Screen::new(state, BuilderTab::Relations, TALL);
+    screen.click_on("why is this pair pinned?");
+    screen.write("An old debt");
+    screen.click_on(&format!("Open {}", pair.b));
+    assert_eq!(screen.state().active_tab, BuilderTab::Factions);
+    assert_eq!(screen.state().selection.faction_id, Some(pair.b));
+
+    let config = screen.state().config.clone();
+    let session = IterativeGenSession::new(config, "seed".into(), SectorSize::Small);
+    screen.state().iterative_gen = Some(session);
+    screen.state().set_active_tab(BuilderTab::IterativeGen);
+    screen.settle();
+    click_into(&mut screen, "Seed", "seed");
+    screen.write("s");
+    screen.click_on("▶  Next");
+    let session = screen.state().iterative_gen.as_ref().unwrap();
+    assert_eq!(session.current_step, GenStep::Placement);
 }
 
 #[test]
@@ -363,11 +437,75 @@ fn an_own_text_of_the_overview_can_be_emptied_and_written_anew() {
     screen.press(Modifiers::COMMAND, Key::A);
     screen.press(Modifiers::NONE, Key::Backspace);
     screen.press(Modifiers::NONE, Key::Tab);
+    assert!(!screen.says("Hand-written"));
     screen.click(screen.find("Type the sector overview here").center());
     screen.write("New");
     screen.press(Modifiers::NONE, Key::Tab);
     let prose = screen.state().data_catalogs.prose.as_ref().unwrap();
     assert_eq!(prose.overrides.overview.as_deref(), Some("New"));
+    assert!(screen.says("Hand-written"));
+}
+
+/// The fields of a world keep one tag of each kind, and a world loses none of them by typing.
+#[test]
+fn own_tags_stay_beside_those_of_the_fields() {
+    let mut screen = Screen::new(filled(None), BuilderTab::World, [1366.0, 4000.0]);
+    ui_kit::open_section(&screen.ctx, &["world_tags_notes"]);
+    screen.settle();
+    let id = screen.state().selection.world_id.clone().unwrap();
+    let tags = |screen: &mut Screen| -> Vec<String> {
+        let mut worlds = screen.state().sector.systems.iter().flat_map(|s| &s.worlds);
+        let world = worlds.find(|w| w.id == id).unwrap();
+        world.tags.iter().map(|t| t.to_string()).collect()
+    };
+    let fixed = tags(&mut screen);
+    screen.click_on("your own tags");
+    screen.write("mine, yours");
+    screen.press(Modifiers::NONE, Key::Tab);
+    let now = tags(&mut screen);
+    assert!(fixed.iter().all(|t| now.contains(t)), "{now:?}");
+    assert_eq!(now.len(), fixed.len() + 2);
+    assert!(screen.says("mine,yours"));
+}
+
+/// The factions of a sector are groups of the entries in FACTIONS.
+#[test]
+fn a_link_to_a_faction_opens_its_first_entry_with_its_worlds() {
+    let mut screen = Screen::new(filled(None), BuilderTab::Map, TALL);
+    ui_kit::open_section(&screen.ctx, &["fac_presence"]);
+    let state = screen.state();
+    state.focus_entity(EntityRef::Faction("merchant".into()));
+    screen.settle();
+    let state = screen.state();
+    assert_eq!(state.selection.faction_id.as_deref(), Some("free_traders"));
+    let subfactions = state.sector.factions.iter().flat_map(|f| &f.subfactions);
+    let mut forces = subfactions.flat_map(|s| &s.forces);
+    let force = forces.find(|f| f.id == "free_traders").unwrap();
+    let (systems, worlds) = (force.system_presence.len(), force.world_presence.len());
+    assert!(worlds > 0);
+    let text = format!("On the map: {systems} system(s), {worlds} world(s).");
+    assert!(screen.says(&text), "{text}");
+}
+
+#[test]
+fn a_greyed_entry_of_a_menu_says_why() {
+    let mut screen = Screen::new(systems(&["Alpha"]), BuilderTab::Map, LAPTOP);
+    let state = screen.state();
+    let (id, coord) = {
+        let system = &state.sector.systems[0];
+        (system.id.clone(), system.coord)
+    };
+    state.pinned_systems.insert(id.clone());
+    state.map_view.sector_context_menu = Some(SectorContextMenu {
+        screen_pos: pos2(600.0, 100.0),
+        target: SectorMenuTarget::System { id, coord },
+        bulk_delete_confirm: false,
+    });
+    screen.settle();
+    let entry = screen.find("REGENERATE SYSTEM").center();
+    screen.frame(vec![Event::PointerMoved(entry)]);
+    (0..3).for_each(|_| screen.settle());
+    assert!(screen.says("Unpin first."));
 }
 
 #[test]
@@ -512,7 +650,11 @@ fn a_route_gets_only_an_end_that_makes_it_new() {
         route.id = format!("{}-{ending}", route.id).into();
     }
     state
-        .run(BuilderCommand::ReplaceRoutes { before, after })
+        .run(BuilderCommand::ReplaceRoutes {
+            before,
+            after,
+            links: None,
+        })
         .unwrap();
     state.selection.route_id = Some(state.sector.routes[0].id.clone());
     let mut screen = Screen::new(state, BuilderTab::Routes, TALL);
@@ -728,7 +870,7 @@ fn a_drag_or_a_visit_of_a_number_is_one_step() {
         (BuilderTab::Project, "Weight"),
         (BuilderTab::World, "Orbit"),
         (BuilderTab::Regions, "How many"),
-        (BuilderTab::Routes, "Base likelihood"),
+        (BuilderTab::Routes, "Max length (hops)"),
         (BuilderTab::Economy, "Foodstuffs"),
         (BuilderTab::History, "Key events shown"),
         (BuilderTab::History, "Weight"),

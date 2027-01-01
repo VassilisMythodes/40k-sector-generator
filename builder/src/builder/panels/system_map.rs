@@ -78,33 +78,8 @@ pub(super) fn resolve_system_context(
     }
 }
 
-/// §CTX1 Phase 7 polish — short human label for the telemetry tail rendered
-/// in the status bar. Mirrors the `super::map::sector_menu_action_label`
-/// surface so both menus feed one tail.
-pub(super) fn system_menu_action_label(action: &SystemMenuAction) -> &'static str {
-    match action {
-        SystemMenuAction::FocusStarDetails => "star :: FOCUS DETAILS",
-        SystemMenuAction::CycleSpectralClass { .. } => "star :: CYCLE SPECTRAL",
-        SystemMenuAction::RemoveStar { .. } => "star :: REMOVE",
-        SystemMenuAction::AddStar { .. } => "star :: ADD",
-        SystemMenuAction::FocusWorld { .. } => "world :: FOCUS",
-        SystemMenuAction::RenameWorldOpen { .. } => "world :: RENAME",
-        SystemMenuAction::SetWorldOrbit { .. } => "world :: SET ORBIT",
-        SystemMenuAction::DuplicateWorld { .. } => "world :: DUPLICATE",
-        SystemMenuAction::RemoveWorld { .. } => "world :: REMOVE",
-        SystemMenuAction::OpenWorldTab { .. } => "world :: OPEN TAB",
-        SystemMenuAction::AddWorldAtOrbit { .. } => "orbit :: ADD WORLD",
-        SystemMenuAction::AddWorldDefault { .. } => "background :: ADD WORLD",
-        SystemMenuAction::RegenerateSystem { .. } => "background :: REGEN SYSTEM",
-        SystemMenuAction::DeriveOrbitalAssets { .. } => "background :: DERIVE ORBITAL",
-    }
-}
-
 /// Run one menu item. Returns `true` so callers can dismiss the menu.
 pub(super) fn apply_system_menu_action(state: &mut BuilderState, action: SystemMenuAction) -> bool {
-    // §CTX1 Phase 7 — capture activation in the telemetry tail before
-    // dispatching so the status bar reflects the click even on errors.
-    state.feedback.last_menu_action = Some(system_menu_action_label(&action).to_string());
     match action {
         SystemMenuAction::FocusStarDetails => {
             state.selection.scroll_target = Some(SYS_STAR_GRID_ANCHOR);
@@ -467,9 +442,7 @@ fn render_star_menu(ui: &mut egui::Ui, state: &mut BuilderState, system: SystemI
             },
         );
     }
-    if !has_star {
-        cycle_resp.on_hover_text("System has no star — add one first.");
-    }
+    cycle_resp.on_disabled_hover_text("System has no star — add one first.");
 
     if has_star {
         if ui.selectable_label(false, "✖ REMOVE STAR").clicked() {
@@ -627,9 +600,7 @@ fn render_background_menu(ui: &mut egui::Ui, state: &mut BuilderState, system: S
             },
         );
     }
-    if pinned {
-        regen_resp.on_hover_text("Unpin first.");
-    }
+    regen_resp.on_disabled_hover_text("Unpin first.");
 
     if ui
         .selectable_label(false, "DERIVE ORBITAL ASSETS")
@@ -911,39 +882,6 @@ mod tests {
             target: SystemMenuTarget::Background { system: sys },
         });
         assert!(menu_selection_override(&state, 0).is_none());
-    }
-
-    #[test]
-    fn ctx_menu_telemetry_records_system_action() {
-        let mut state = blank();
-        let (sys, _) = add_sys_world(&mut state);
-        apply_system_menu_action(&mut state, SystemMenuAction::AddStar { system: sys });
-        assert_eq!(
-            state.feedback.last_menu_action.as_deref(),
-            Some("star :: ADD")
-        );
-    }
-
-    #[test]
-    fn ctx_menu_telemetry_label_covers_system_groups() {
-        for (action, label) in [
-            (SystemMenuAction::FocusStarDetails, "star :: FOCUS DETAILS"),
-            (
-                SystemMenuAction::AddWorldAtOrbit {
-                    system: sectorforge::ids::system_id(1),
-                    orbit: 3,
-                },
-                "orbit :: ADD WORLD",
-            ),
-            (
-                SystemMenuAction::DeriveOrbitalAssets {
-                    system: sectorforge::ids::system_id(1),
-                },
-                "background :: DERIVE ORBITAL",
-            ),
-        ] {
-            assert_eq!(system_menu_action_label(&action), label);
-        }
     }
 
     // ── §CTX1 §10 edge-case tests ─────────────────────────────────────────

@@ -185,7 +185,12 @@ pub(super) fn apply_coord_move(
         });
         return;
     }
-    let cmd = BuilderCommand::MoveSystem { id, from, to };
+    let cmd = BuilderCommand::MoveSystem {
+        id,
+        from,
+        to,
+        lengths: Vec::new(),
+    };
     if let Err(e) = state.run(cmd) {
         state.feedback.modal = Some(ModalKind::Message(format!("Move failed: {e}")));
     }

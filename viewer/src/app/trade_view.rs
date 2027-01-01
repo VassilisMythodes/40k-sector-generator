@@ -1,3 +1,4 @@
+use super::words;
 use crate::{palette, App};
 use egui::{RichText, ScrollArea};
 use sectorforge::ids::SystemId;
@@ -21,7 +22,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
             ui.add_space(8.0);
             if !sector.economy.enabled {
                 ui.label(
-                    RichText::new("economy derivation disabled — set [economy].enabled = true")
+                    RichText::new("the economy is switched off in the settings of this sector")
                         .color(palette::chrome_text_dim()),
                 );
                 return;
@@ -40,7 +41,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                 .show(ui, |ui| {
                     for k in sectorforge::economy::RESOURCE_KEYS {
                         let v = sector.economy.sector_balance.get(k);
-                        ui.label(RichText::new(*k).color(palette::chrome_text_dim()));
+                        ui.label(RichText::new(words(k)).color(palette::chrome_text_dim()));
                         ui.label(RichText::new(format!("{:.1}", v)));
                         ui.end_row();
                     }
@@ -56,7 +57,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                 .show(ui, |ui| {
                     for k in sectorforge::economy::STRATEGIC_RESOURCE_KEYS {
                         let v = sector.economy.strategic_output.get(k);
-                        ui.label(RichText::new(*k).color(palette::chrome_text_dim()));
+                        ui.label(RichText::new(words(k)).color(palette::chrome_text_dim()));
                         ui.label(RichText::new(format!("{:.1}", v)));
                         ui.end_row();
                     }
@@ -93,9 +94,9 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                         ui.end_row();
                         for sy in stressed.iter().take(12) {
                             ui.label(RichText::new(name(&sy.system_id)));
-                            ui.label(RichText::new(format!("{}", sy.tithe_status)));
-                            ui.label(RichText::new(format!("{}", sy.supply_risk)));
-                            ui.label(RichText::new(format!("{}", sy.strategic_priority)));
+                            ui.label(RichText::new(words(sy.tithe_status)));
+                            ui.label(RichText::new(words(sy.supply_risk)));
+                            ui.label(RichText::new(words(sy.strategic_priority)));
                             ui.end_row();
                         }
                     });
@@ -147,7 +148,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                         if w.shortages.is_empty() {
                             "(systemic)".to_string()
                         } else {
-                            w.shortages.join(", ")
+                            words(w.shortages.join(", "))
                         }
                     )));
                 }

@@ -240,7 +240,7 @@ pub struct BuilderState {
     /// promoted to errors for the status-bar health pip
     /// ([`Self::health_level`]) and the §V6 pre-export gate
     /// ([`Self::export_block_reason`]), matching
-    /// `sectorforge generate --strict`. Off by default. In-memory only.
+    /// `sectorforge validate --strict`. Off by default. In-memory only.
     pub(crate) validation_strict: bool,
     /// §COLUMNS §6.1 — when set, the left cluster nav rail is hidden and only a
     /// `☰` toggle in the top bar brings it back, so a master-detail tab can

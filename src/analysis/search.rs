@@ -19,7 +19,7 @@
 //! Constraints evaluate against the finished sector + its analytics report,
 //! so they reuse the same fields the analytics dashboard exposes (§8).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use camino::Utf8Path;
@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::analytics::{self, SectorAnalysis};
 use crate::errors::SectorError;
+use crate::factions::FactionDef;
 use crate::input::ProjectInput;
 use crate::sector_model::{GeneratedSector, SystemState};
 
@@ -339,24 +340,24 @@ pub fn derive_candidate_seed(base_seed: &str, n: u32) -> String {
 
 // ── Pre-flight ─────────────────────────────────────────────────────────────────
 
+/// The ids of the factions in a generated sector. An entry of the catalogue is only a part of
+/// one of them.
+#[must_use]
+pub fn faction_ids(catalog: &[FactionDef]) -> BTreeSet<String> {
+    let ids = catalog.iter().map(|f| f.top_faction_id().to_string());
+    ids.collect()
+}
+
 fn preflight(project: &ProjectInput, constraints: &[Constraint]) -> Vec<String> {
     let mut errors = Vec::new();
-    let known_factions: std::collections::BTreeSet<&str> = project
-        .catalogs
-        .factions
-        .iter()
-        .flat_map(|f| [f.id.as_str(), f.kind.as_str()])
-        .collect();
+    let known_factions = faction_ids(&project.catalogs.factions);
     for c in constraints {
         if let Some(id) = referenced_faction(c) {
-            if !known_factions.contains(id.as_str()) {
+            if !known_factions.contains(&id) {
+                let known: Vec<_> = known_factions.iter().map(String::as_str).collect();
                 errors.push(format!(
                     "constraint references unknown faction id `{id}`; known: [{}]",
-                    known_factions
-                        .iter()
-                        .copied()
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    known.join(", ")
                 ));
             }
         }

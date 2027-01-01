@@ -134,7 +134,9 @@ pub(crate) fn show_world_conflict_section(
 
             ui.add_space(8.0);
             ui.separator();
-            advance_ticks_block(ui, state, "world");
+            let system = state.sector.systems[sys_idx].id.clone();
+            let world = state.sector.systems[sys_idx].worlds[w_idx].id.clone();
+            advance_ticks_block(ui, state, TickLogScope::World { system, world });
         },
     );
 }
@@ -229,7 +231,7 @@ pub(crate) fn show_system_conflict_section(ui: &mut Ui, state: &mut BuilderState
 
         ui.add_space(8.0);
         ui.separator();
-        advance_ticks_block(ui, state, "system");
+        advance_ticks_block(ui, state, TickLogScope::System(sys_id.clone()));
         ui.add_space(8.0);
         ui.separator();
         show_tick_log(ui, state, Some(&sys_id));
@@ -274,7 +276,7 @@ fn show_conflict_heatmap_picker(ui: &mut Ui, state: &mut BuilderState) {
 
 // ── §CF4 advance ticks + §CF5 tick log shared widgets ─────────────────────
 
-fn advance_ticks_block(ui: &mut Ui, state: &mut BuilderState, scope_id: &str) {
+fn advance_ticks_block(ui: &mut Ui, state: &mut BuilderState, scope: TickLogScope) {
     ui.label(RichText::new("Advance time").strong());
     ui.horizontal(|ui| {
         ui.label("Ticks:");
@@ -283,18 +285,22 @@ fn advance_ticks_block(ui: &mut Ui, state: &mut BuilderState, scope_id: &str) {
                 .range(1..=1000)
                 .speed(1.0),
         );
-        let label = format!("▶  Advance {scope_id}");
+        let label = match scope {
+            TickLogScope::System(_) => "▶  Advance system",
+            TickLogScope::World { .. } => "▶  Advance world",
+        };
         if ui
             .button(label)
             .on_hover_text(
-                "Step the simulation forward by the chosen number of ticks. Each tick updates \
+                "Step the simulation here forward by the chosen number of ticks; the rest of \
+                 the sector stays as it is. Each tick updates \
                  momentum, intensity, and — once a takeover holds long enough — the visible \
                  controller.",
             )
             .clicked()
         {
             let ticks = state.conflict_panel.ticks_to_advance.max(1);
-            if let Err(e) = state.advance_conflict_ticks(ticks) {
+            if let Err(e) = state.advance_conflict_ticks(ticks, scope) {
                 state.feedback.modal =
                     Some(ModalKind::Message(format!("Advance ticks failed: {e}")));
             }

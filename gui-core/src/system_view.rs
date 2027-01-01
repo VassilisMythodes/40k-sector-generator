@@ -298,7 +298,9 @@ impl SystemGeom {
             SystemLayout::Orbital => {
                 let usable = base_dim * 0.45;
                 let base = base_dim * 0.13;
-                let step = ((usable - base) / max_orbit).max(20.0);
+                let step = (usable - base) / max_orbit;
+                // With many orbits the planets get smaller, as below.
+                planet_r = planet_r.min(step);
                 (base, step)
             }
             SystemLayout::Horizontal => {
@@ -404,6 +406,18 @@ mod tests {
             });
             let end = ends.fold(0.0, f32::max);
             assert!(end <= side, "{orbit}: {end} {side}");
+        }
+    }
+
+    #[test]
+    fn the_last_orbit_stays_in_the_picture() {
+        for side in [200.0, 300.0, 480.0, 1200.0] {
+            for orbit in 1..=20 {
+                let sys = sys_with_world(orbit);
+                let g = SystemGeom::new(side, side, &sys, SystemLayout::Orbital);
+                let last = g.orbit_base + f32::from(orbit - 1) * g.orbit_step + g.planet_r;
+                assert!(last <= side / 2.0, "orbit {orbit} of {side}: {last}");
+            }
         }
     }
 

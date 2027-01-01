@@ -124,7 +124,7 @@ pub(crate) struct DragPendingState {
 }
 
 /// Status-bar / modal feedback channel: the last error of each kind, the active
-/// modal, the last menu action trail, and the live-validation debounce timer.
+/// modal, and the live-validation debounce timer.
 pub(crate) struct FeedbackState {
     /// Last error from `trigger_auto_save`.
     pub(crate) last_save_error: Option<String>,
@@ -134,8 +134,6 @@ pub(crate) struct FeedbackState {
     pub(crate) last_subsector_error: Option<String>,
     /// D10: why the last `revalidate_now` produced no validation report.
     pub(crate) last_validation_skip_reason: Option<String>,
-    /// §CTX1 Phase 7: last right-click menu item activated.
-    pub(crate) last_menu_action: Option<String>,
     /// Last command-bus dispatch error surfaced from a panel.
     pub(crate) last_command_error: Option<String>,
     /// R10: active modal dialog (only one at a time).
@@ -153,7 +151,6 @@ impl Default for FeedbackState {
             last_catalog_error: None,
             last_subsector_error: None,
             last_validation_skip_reason: None,
-            last_menu_action: None,
             last_command_error: None,
             modal: None,
             validation_dirty_since: None,

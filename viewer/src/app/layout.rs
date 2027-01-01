@@ -211,6 +211,7 @@ pub(crate) fn draw_main_view(app: &mut App, ctx: &egui::Context) {
         View::History => app.draw_history_layout(ctx),
         View::Segmentum => app.draw_segmentum_layout(ctx),
     }
+    app.draw_editor_dialog(ctx);
 }
 
 #[cfg(test)]

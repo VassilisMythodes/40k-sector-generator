@@ -316,7 +316,8 @@ fn build_visuals(p: &Pal) -> Visuals {
     w.noninteractive.rounding = round;
 
     // Resting interactive widgets (buttons, combos).
-    w.inactive.bg_fill = p.weak;
+    // The rail of a slider and the track of a switch have no outline, so they need more contrast.
+    w.inactive.bg_fill = p.border;
     w.inactive.weak_bg_fill = p.weak;
     w.inactive.bg_stroke = Stroke::new(1.0, p.border);
     w.inactive.fg_stroke = Stroke::new(1.0, p.text);
@@ -488,6 +489,16 @@ mod tests {
                     assert!(c >= palette::READABLE, "{theme:?}: {what} on {b:?}: {c:.1}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_rail_of_a_slider_stands_out_from_the_light_page() {
+        let p = Theme::Light.palette();
+        let rail = build_visuals(&p).widgets.inactive.bg_fill;
+        for b in [p.window, p.panel, p.faint] {
+            let c = palette::contrast(rail, b);
+            assert!(c >= 1.4, "on {b:?}: {c:.2}");
         }
     }
 

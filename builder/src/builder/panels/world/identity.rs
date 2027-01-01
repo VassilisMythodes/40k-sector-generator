@@ -1,8 +1,9 @@
 //! WORLD tab — identity (§W1 / §W3), classification, and tags/notes sections.
 
-use egui::{TextEdit, Ui};
+use egui::{RichText, TextEdit, Ui};
 
 use sectorforge::worlds::{StarColour, WorldType};
+use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::command::BuilderCommand;
@@ -167,15 +168,24 @@ pub(super) fn show_tags_notes_section(
     ui_kit::collapsing_section(ui, "world_tags_notes", "Tags + Notes", false, |ui| {
         let w = &state.sector.systems[sys_idx].worlds[w_idx];
         let wid = w.id.clone();
-        let (mut tags, mut notes) = (w.tags.clone(), w.notes.clone());
+        let fixed = sectorforge::generation::tags_for_world(&w.world);
+        let mut tags = w.tags.clone();
+        tags.retain(|t| !fixed.contains(t));
+        let mut notes = w.notes.clone();
         ui.label("Tags")
             .on_hover_text("Comma-separated keywords for filtering and search (schema: tags).");
-        let mut changed = roster::csv_field(ui, &mut tags, ",", "");
+        let mut changed = roster::csv_field(ui, &mut tags, ",", "your own tags, comma-separated");
+        let text = format!("These follow the fields above: {}", fixed.join(", "));
+        ui.label(
+            RichText::new(text)
+                .small()
+                .color(palette::chrome_text_dim()),
+        );
         ui.label("Notes")
             .on_hover_text("Free-form notes, one per line (schema: notes).");
         changed |= roster::list_field(ui, &mut notes, "\n", |t| TextEdit::multiline(t));
         if changed {
-            // §R4: commit tags and notes via EditWorld on a world clone.
+            // §R4: commit tags and notes via EditWorld on a world clone, which adds the fixed tags.
             if let Err(e) = state.edit_world(wid, |w| (w.tags, w.notes) = (tags, notes)) {
                 state.feedback.modal = Some(ModalKind::Message(format!("World edit failed: {e}")));
             }
