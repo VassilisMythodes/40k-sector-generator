@@ -142,11 +142,10 @@ impl BuilderState {
         }
         // ponytail: no `refresh_for_save` here or in `tick_auto_save` — a
         // synchronous recompute per edit would sit on the editing hot path.
-        // Ceiling: a mid-edit auto-save can carry stale relations/chronicle, as
-        // any save can carry a stale economy (explicit saves and the close
-        // flush refresh only relations/chronicle first). Auto-save is test-only
-        // today: `auto_save_path` is never set outside tests. Upgrade: refresh
-        // before every write.
+        // Ceiling: a mid-edit auto-save can carry stale economy / relations /
+        // chronicle (explicit saves and the close flush refresh them first).
+        // Auto-save is test-only today: `auto_save_path` is never set outside
+        // tests. Upgrade: refresh before every write.
         let due = self
             .last_auto_save
             .is_none_or(|t| t.elapsed() >= Self::AUTO_SAVE_MIN_INTERVAL);
@@ -186,7 +185,7 @@ impl BuilderState {
     /// Audit finding #30: force the pending auto-save to disk *now*, ignoring
     /// the debounce interval. Wired to app close/exit so the trailing edit of
     /// a burst is never dropped. No-op when nothing is owed or no path is set.
-    /// Refreshes the in-sector relations / chronicle first, like an explicit save.
+    /// Refreshes the in-sector derived state first, like an explicit save.
     pub fn flush_auto_save(&mut self) {
         if self.auto_save_pending && self.auto_save_path.is_some() {
             self.refresh_for_save();
@@ -260,7 +259,7 @@ impl BuilderState {
         // `relations` / `chronicle` describe the pre-undo graph. Must run before
         // `trigger_auto_save` so the (possibly immediate) write sees the
         // recomputed, self-consistent pair.
-        self.reestablish_persisted_derived();
+        self.refresh_for_save();
         self.trigger_auto_save();
         Ok(())
     }
@@ -293,46 +292,31 @@ impl BuilderState {
         // Audit finding #22: same as `undo` — recompute the in-sector derived
         // state before any auto-save flush so the serialized artifact is
         // self-consistent with the redone graph.
-        self.reestablish_persisted_derived();
+        self.refresh_for_save();
         self.trigger_auto_save();
         Ok(())
     }
 
-    /// Audit finding #22: after an `undo` / `redo` re-establish the derived
-    /// state that is stored *inside* the `GeneratedSector` and thus serialized
-    /// into `sector.json` — `economy` (`sector.economy`), `relations`
-    /// (`sector.relations`), and `chronicle` (`sector.chronicle`). Each is
-    /// recomputed via [`Self::ensure_fresh`], which is a no-op unless the
-    /// command's `dep_classes` invalidation actually staled that overlay *and*
-    /// it was previously derived (a cold overlay's in-sector value was already
-    /// restored verbatim by `revert`/`apply`). The other tracked overlays
-    /// (`personae` / `hooks` / …) live on `BuilderState` fields, not in the
-    /// sector, so they do not affect the persisted artifact and are refreshed
-    /// lazily by the normal LD3/LD4 pump.
-    fn reestablish_persisted_derived(&mut self) {
+    /// Audit finding #22: after an `undo` / `redo`, and before a save or an
+    /// export, re-establish the derived state that is stored *inside* the
+    /// `GeneratedSector` and thus serialized into `sector.json` — `economy`
+    /// (`sector.economy`), `relations` (`sector.relations`), and `chronicle`
+    /// (`sector.chronicle`). Each is recomputed via [`Self::ensure_fresh`],
+    /// which is a no-op unless the command's `dep_classes` invalidation
+    /// actually staled that overlay *and* it was previously derived (a cold
+    /// overlay's in-sector value was already restored verbatim by
+    /// `revert`/`apply`). The other tracked overlays (`personae` / `hooks` / …)
+    /// live on `BuilderState` fields, not in the sector, so they do not affect
+    /// the persisted artifact and are refreshed lazily by the normal LD3/LD4
+    /// pump.
+    pub(crate) fn refresh_for_save(&mut self) {
         use crate::builder::derivation_cache::DerivationKind;
         // Suspend immediate auto-save writes so the internal `recompute_*`
         // writes during this burst collapse into the single trailing
         // `trigger_auto_save` the caller issues against the consistent sector —
-        // never persisting an Economy-fresh / Relations-stale intermediate (the
-        // §E4 feed-stability nudge re-stales Relations + History, which the
-        // ordering below then refreshes against the nudged graph).
+        // never persisting an Economy-fresh / Relations-stale intermediate.
         let prev = std::mem::replace(&mut self.suspend_auto_save_writes, true);
         self.ensure_fresh(DerivationKind::Economy);
-        self.ensure_fresh(DerivationKind::Relations);
-        self.ensure_fresh(DerivationKind::History);
-        self.suspend_auto_save_writes = prev;
-    }
-
-    /// Save-time refresh (`save_project_as`, the export bundle and
-    /// [`Self::flush_auto_save`]): re-derive the in-sector `relations` and
-    /// `chronicle` if stale, so `sector.json` never persists what an un-viewed
-    /// edit left stale. Economy is left as cached: its §E4 feed-stability
-    /// nudge would let a save change stability, which the pre-D2 background
-    /// derivations never did.
-    pub(crate) fn refresh_for_save(&mut self) {
-        use crate::builder::derivation_cache::DerivationKind;
-        let prev = std::mem::replace(&mut self.suspend_auto_save_writes, true);
         self.ensure_fresh(DerivationKind::Relations);
         self.ensure_fresh(DerivationKind::History);
         self.suspend_auto_save_writes = prev;
@@ -359,7 +343,7 @@ impl BuilderState {
         self.derivations.invalidate_all();
         self.dirty = true;
         self.mark_validation_dirty();
-        self.reestablish_persisted_derived();
+        self.refresh_for_save();
         self.trigger_auto_save();
         true
     }

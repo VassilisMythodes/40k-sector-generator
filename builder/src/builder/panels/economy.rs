@@ -804,7 +804,7 @@ fn show_economy_config_editor(ui: &mut Ui, state: &mut BuilderState) {
         labeled(
             ui,
             "Feed stability",
-            "Let economic strain feed back into route stability (schema: feed_stability).",
+            "When the sector is generated, worlds cut off from food get more famine stress (schema: feed_stability).",
             |ui| {
                 changed |= ui.checkbox(&mut cfg.feed_stability, "").changed();
             },

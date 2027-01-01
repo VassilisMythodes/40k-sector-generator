@@ -1120,45 +1120,37 @@ fn ensure_fresh_stale_but_matching_fingerprint_skips_recompute() {
     );
 }
 
-/// Gap 200 (H) — `recompute_economy` cascade. It always invalidates EconomyCfg
-/// (which stales Hooks). With `feed_stability=false` Personae stays fresh
-/// (Personae.deps() excludes EconomyCfg); with `feed_stability=true` it ALSO
-/// invalidates SystemsWorlds, which stales everything including Personae.
+/// Gap 200 (H) — `recompute_economy` cascade. It invalidates EconomyCfg, which
+/// stales Hooks but not Personae.
 #[test]
-fn recompute_economy_feed_stability_cascade() {
-    // ── feed_stability = false (default: no economy catalog) ──
-    {
-        let mut s = seeded();
-        s.recompute_hooks(); // prime so invalidate can flag them (cold kinds are skipped)
-        s.recompute_personae();
-        s.recompute_economy();
-        assert!(
-            s.derivations.is_stale(DerivationKind::Hooks),
-            "the EconomyCfg cascade always stales Hooks"
-        );
-        assert!(
-            !s.derivations.is_stale(DerivationKind::Personae),
-            "Personae does not depend on EconomyCfg, so feed_stability=false leaves it fresh"
-        );
-    }
+fn recompute_economy_stales_hooks_only() {
+    let mut s = seeded();
+    s.recompute_hooks(); // prime so invalidate can flag them (cold kinds are skipped)
+    s.recompute_personae();
+    s.recompute_economy();
+    assert!(s.derivations.is_stale(DerivationKind::Hooks));
+    assert!(!s.derivations.is_stale(DerivationKind::Personae));
+}
 
-    // ── feed_stability = true ──
-    {
-        let mut s = seeded();
-        s.recompute_hooks();
-        s.recompute_personae();
-        s.data_catalogs.economy = Some(sectorforge::economy::EconomyConfig {
-            enabled: true,
-            feed_stability: true,
-            ..Default::default()
-        });
-        s.recompute_economy();
-        assert!(s.derivations.is_stale(DerivationKind::Hooks));
-        assert!(
-            s.derivations.is_stale(DerivationKind::Personae),
-            "feed_stability=true invalidates SystemsWorlds, which stales Personae"
-        );
-    }
+/// The generator makes stranded worlds hungrier, once. Figures that are derived
+/// again, also by an undo, may not do it again.
+#[test]
+fn deriving_the_economy_changes_no_world() {
+    let mut s = crate::builder::smoke_test::generated();
+    assert!(s.data_catalogs.economy.as_ref().unwrap().feed_stability);
+    assert!(s.sector.economy.worlds.iter().any(|w| w.stranded));
+    let systems = |s: &BuilderState| serde_json::to_string(&s.sector.systems).unwrap();
+    let before = systems(&s);
+    s.recompute_economy();
+    s.run(BuilderCommand::RemoveSystem {
+        id: s.sector.systems.last().unwrap().id.clone(),
+        before: None,
+        removed_routes: Vec::new(),
+    })
+    .unwrap();
+    s.ensure_fresh(DerivationKind::Economy);
+    s.undo().unwrap();
+    assert!(systems(&s) == before);
 }
 
 /// Gap 201 (H) — undo AND redo re-invalidate exactly `cmd.dep_classes()`. An
@@ -2207,11 +2199,11 @@ mod off_bus_seam {
         );
     }
 
-    /// D2 follow-up — `save_project_as` refreshes the in-sector relations and
-    /// chronicle before writing, so `sector.json` never carries what an
-    /// un-viewed edit left stale; a stale economy is left alone (no §E4 nudge).
+    /// D2 follow-up — `save_project_as` refreshes the in-sector economy,
+    /// relations and chronicle before writing, so `sector.json` never carries
+    /// what an un-viewed edit left stale.
     #[test]
-    fn save_project_as_writes_fresh_relations_and_chronicle() {
+    fn save_project_as_writes_fresh_derived_state() {
         let dir = tempfile::TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
         let mut s = seeded();
@@ -2233,10 +2225,7 @@ mod off_bus_seam {
         .unwrap();
 
         crate::builder::project_io::save_project_as(&mut s, &root).unwrap();
-        assert!(
-            s.derivations.is_stale(DerivationKind::Economy),
-            "save never recomputes economy"
-        );
+        assert!(!s.derivations.is_stale(DerivationKind::Economy));
 
         let saved = read_saved(&root.join("out/sector.json"));
         assert_eq!(
