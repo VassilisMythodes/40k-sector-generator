@@ -360,7 +360,7 @@ fn show_snapshots(ui: &mut egui::Ui, state: &mut BuilderState) {
     if let Some(name) = revert_to {
         state.feedback.modal = Some(ModalKind::ConfirmDestructive {
             title: "Revert to snapshot?".into(),
-            body: format!("Revert to “{name}”. Commands after it will be discarded."),
+            body: format!("Revert to “{name}”. Your changes after it will be lost."),
             action: ConfirmAction::RevertToSnapshot(name),
         });
     }

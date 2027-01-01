@@ -365,13 +365,18 @@ impl BuilderState {
             name: name.clone(),
             sector: (*self.sector).clone(),
             catalogs: self.snapshot_catalogs(),
+            subsector_target_systems: self.subsector_target_systems,
+            subsector_system_overrides: self.subsector_system_overrides.clone(),
+            subsector_manual: self.subsector_manual.clone(),
+            subsector_capital_overrides: self.subsector_capital_overrides.clone(),
+            subsector_colour_overrides: self.subsector_colour_overrides.clone(),
             command_log_position: Some(self.command_cursor),
         });
         name
     }
 
-    /// Revert to a named snapshot: restores the sector and the data lists, and
-    /// drops the commands after it, or all of them when they do not lead to it.
+    /// Revert to a named snapshot: restores all that it holds, and drops the
+    /// commands after it, or all of them when they do not lead to it.
     pub fn revert_to_snapshot(&mut self, name: &str) -> bool {
         // Else the next catalogue edit would count from before the revert.
         let _ = self.flush_catalog_session();
@@ -380,6 +385,11 @@ impl BuilderState {
         };
         self.sector = snap.sector.into();
         self.restore_catalogs(snap.catalogs);
+        self.subsector_target_systems = snap.subsector_target_systems;
+        self.subsector_system_overrides = snap.subsector_system_overrides;
+        self.subsector_manual = snap.subsector_manual;
+        self.subsector_capital_overrides = snap.subsector_capital_overrides;
+        self.subsector_colour_overrides = snap.subsector_colour_overrides;
         self.index = BuilderIndex::rebuild(&self.sector);
         self.truncate_command_log(snap.command_log_position.unwrap_or(0));
         self.derivations.invalidate_all();
