@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use sectorforge::ids::{FactionId, SystemId};
 use sectorforge::sector_model::{GeneratedSector, HexCoord, SystemKind};
+use sectorforge_gui_core::dialogs;
 
 use crate::sector_view::SectorMapCache;
 
@@ -100,6 +101,8 @@ pub struct EditorState {
     pub selection: Selection,
     pub tool: SectorEditTool,
     pub dialog: Dialog,
+    /// Asks the user a question. Tests answer it themselves, because a window would wait for ever.
+    pub confirm: fn(&str) -> bool,
     pub hex_size: f32,
     // VED-1: removed dead `system_side` field — it was shadowed by the live `App.system_side`
     // (app/mod.rs) which actually drives system_view.rs. This copy was never read.
@@ -133,6 +136,11 @@ impl Default for EditorState {
             selection: Selection::None,
             tool: SectorEditTool::default(),
             dialog: Dialog::None,
+            confirm: if cfg!(test) {
+                |_| true
+            } else {
+                dialogs::confirm
+            },
             hex_size: 44.0,
             route_pick: None,
             faction_filter_kind: None,

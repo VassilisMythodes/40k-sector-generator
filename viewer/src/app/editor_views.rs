@@ -90,8 +90,7 @@ impl App {
 
         if let Some((sector, source_path)) = editor::draw_dialog(ctx, &mut self.editor) {
             let is_new = source_path.is_none();
-            self.set_loaded_sector(sector, source_path);
-            if is_new {
+            if self.set_loaded_sector(sector, source_path) && is_new {
                 self.editor.mark_dirty();
             }
         }
@@ -117,7 +116,7 @@ impl App {
             });
 
         if let Some(path) = self.preset_gallery.pending_open.take() {
-            self.load_project_path(path);
+            self.load_project_path(ctx, path);
             self.preset_gallery.open = false;
         }
 

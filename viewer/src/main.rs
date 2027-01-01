@@ -12,7 +12,7 @@ use std::process::ExitCode;
 #[cfg(target_arch = "wasm32")]
 mod page;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use clap::Parser;
 
 use sectorforge_viewer::App;
@@ -94,16 +94,10 @@ fn open(cli: &Cli) -> Result<(App, String), String> {
     let sector = sectorforge::load_sector_json(&path)
         .map_err(|e| format!("failed to load sector json '{path}': {e}"))?;
     let title = format!("sectorforge — {}", sector.id);
-    let app = App::new_with_source(sector, path.clone().into_std_path_buf());
-    // When --project is used, the editor's project root is the parent of the
-    // `out/` dir holding sector.json — not the (dir / out-dir / file) path the
-    // user typed. Matches the auto-detect in app/lifecycle.rs.
-    let root = cli.project.as_ref().and_then(|_| infer_project_dir(&path));
-    let app = match root {
-        Some(root) => app.with_project_dir(root.into_std_path_buf()),
-        None => app,
-    };
-    Ok((app, title))
+    Ok((
+        App::new_with_source(sector, path.into_std_path_buf()),
+        title,
+    ))
 }
 
 /// Resolve the sector.json to load at startup.
@@ -142,20 +136,6 @@ fn resolve_sector_path(cli: &Cli) -> Result<Option<Utf8PathBuf>, String> {
         ));
     }
     Ok(None)
-}
-
-/// Infer the editor's project root from a resolved sector.json path: when the
-/// file sits in an `out/` dir (`<root>/out/sector.json`), the root is its
-/// grandparent; otherwise there is no inferable project root. Mirrors the
-/// auto-detect in app/lifecycle.rs so all three `--project` input forms
-/// (project dir, out dir, file) collapse to the same root.
-fn infer_project_dir(sector: &Utf8Path) -> Option<Utf8PathBuf> {
-    let parent = sector.parent()?;
-    if parent.file_name() == Some("out") {
-        Some(parent.parent()?.to_path_buf())
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]
@@ -246,19 +226,5 @@ mod tests {
         assert!(err.contains("no sector.json found"), "{err}");
         let tried = dir.join("out").join("sector.json");
         assert!(err.contains(tried.as_str()), "{err}");
-    }
-
-    #[test]
-    fn infer_project_dir_from_out_layout() {
-        // All three input forms resolve to <root>/out/sector.json, so the
-        // project root is always the grandparent.
-        let p = Utf8PathBuf::from("/x/proj/out/sector.json");
-        assert_eq!(infer_project_dir(&p), Some(Utf8PathBuf::from("/x/proj")));
-    }
-
-    #[test]
-    fn infer_project_dir_none_outside_out_layout() {
-        let p = Utf8PathBuf::from("/x/proj/sector.json");
-        assert_eq!(infer_project_dir(&p), None);
     }
 }

@@ -3,9 +3,9 @@
 
 use clap::Parser as _;
 use eframe::web_sys::HtmlCanvasElement;
-use sectorforge_gui_core::jobs::run_received_job;
+use sectorforge_gui_core::jobs::{run_received_job, Job};
 use sectorforge_gui_core::{diagnostics, web};
-use sectorforge_viewer::app::ExportJob;
+use sectorforge_viewer::app::{ExportJob, GenerateJob};
 use wasm_bindgen::prelude::*;
 
 /// Shows the viewer in `canvas` and returns the page title. `args` are those of the program.
@@ -22,9 +22,14 @@ pub fn start(canvas: HtmlCanvasElement, args: Vec<String>) -> Result<String, Str
     Ok(title)
 }
 
-/// Runs a job in a worker. The viewer has only one kind.
+/// Runs the job `name` in a worker.
 #[wasm_bindgen]
-pub fn run_job(_name: &str, input: &[u8]) -> Vec<u8> {
+pub fn run_job(name: &str, input: &[u8]) -> Vec<u8> {
     diagnostics::install_panic_hook("viewer");
-    run_received_job::<ExportJob>(input)
+    let run = match name {
+        ExportJob::NAME => run_received_job::<ExportJob>,
+        GenerateJob::NAME => run_received_job::<GenerateJob>,
+        _ => panic!("the viewer has no job {name}"),
+    };
+    run(input)
 }

@@ -1,7 +1,7 @@
 //! Modal dialogs for the editor. Each dialog reads/mutates state in place,
 //! returns a side-effect when confirmed.
 
-use egui::{Context, RichText};
+use egui::{Context, Key, Modifiers, RichText};
 
 use sectorforge::random_sector::MAX_CUSTOM_DIM;
 use sectorforge::sector_model::{GeneratedSector, SystemKind};
@@ -23,6 +23,13 @@ pub(crate) fn draw_dialog(
     state: &mut EditorState,
 ) -> Option<(GeneratedSector, Option<String>)> {
     let mut opened = None;
+    // An open list takes Escape for itself.
+    if !matches!(state.dialog, Dialog::None)
+        && !ctx.memory(|m| m.any_popup_open())
+        && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        state.dialog = Dialog::None;
+    }
     // §BEAUTY §6.7: dim + inert the page behind any open dialog. Called every
     // frame so the scrim animates out on close.
     let _ = sectorforge_gui_core::modal::scrim(ctx, !matches!(state.dialog, Dialog::None));
@@ -31,6 +38,7 @@ pub(crate) fn draw_dialog(
         Dialog::None => {}
         Dialog::Message(msg) => {
             let mut open = true;
+            let mut ok = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
             egui::Window::new(RichText::new("INFO"))
                 // Foreground: sit above the Order::Middle scrim — see modal::scrim.
                 .order(egui::Order::Foreground)
@@ -39,11 +47,9 @@ pub(crate) fn draw_dialog(
                 .resizable(false)
                 .show(ctx, |ui| {
                     label(ui, &msg);
-                    if ui.button(RichText::new("OK")).clicked() {
-                        // closes via open=false next frame
-                    }
+                    ok |= ui.button(RichText::new("OK")).clicked();
                 });
-            if open {
+            if open && !ok {
                 state.dialog = Dialog::Message(msg);
             }
         }
@@ -215,10 +221,12 @@ pub(crate) fn draw_dialog(
             if save {
                 if let Some(mut renamed) = state.sector.clone() {
                     refresh_manifest_counts(&mut renamed, name.trim());
-                    match super::file_ops::save_project_sector(name.trim(), &renamed) {
-                        Ok(path) => {
+                    match super::file_ops::save_project_sector(name.trim(), &renamed, state) {
+                        Ok(None) => state.dialog = Dialog::SaveAs { name, error: None },
+                        Ok(Some(path)) => {
                             state.sector = Some(renamed);
                             state.loaded_from = Some(path);
+                            state.mark_dirty(); // so that the other views show the new name
                             state.dirty = false;
                             state.dialog = Dialog::Message(format!("saved {}", name.trim()));
                         }
@@ -342,6 +350,65 @@ mod tests {
     use sectorforge::sector_model::{
         empty_route, empty_sector, empty_system, empty_world, HexCoord, SystemKind,
     };
+
+    /// Whether `dialog` is still open after `key`. A list in it can be open.
+    fn stays_open(dialog: Dialog, key: Key, list: bool) -> bool {
+        let mut state = EditorState {
+            dialog,
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        if list {
+            ctx.memory_mut(|m| m.open_popup("list".into()));
+        }
+        let event = egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let input = egui::RawInput {
+            events: vec![event],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            draw_dialog(ctx, &mut state);
+        });
+        !matches!(state.dialog, Dialog::None)
+    }
+
+    #[test]
+    fn keys_close_the_windows() {
+        let info = || Dialog::Message("saved".into());
+        assert!(!stays_open(info(), Key::Enter, false));
+        assert!(!stays_open(info(), Key::Escape, false));
+        assert!(stays_open(info(), Key::A, false));
+
+        let save_as = || Dialog::SaveAs {
+            name: "x".into(),
+            error: None,
+        };
+        assert!(!stays_open(save_as(), Key::Escape, false));
+        assert!(stays_open(save_as(), Key::Escape, true));
+        assert!(stays_open(save_as(), Key::Enter, false));
+    }
+
+    #[test]
+    fn ok_closes_the_message() {
+        let closes = |n| {
+            let mut state = EditorState {
+                dialog: Dialog::Message("saved".into()),
+                ..Default::default()
+            };
+            press(n, |ctx| {
+                draw_dialog(ctx, &mut state);
+            });
+            matches!(state.dialog, Dialog::None)
+        };
+        // The button after OK is the cross in the title.
+        assert!((1..9).any(|ok| closes(ok) && closes(ok + 1)));
+    }
 
     #[test]
     fn a_refused_name_does_not_rename_the_sector() {

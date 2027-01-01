@@ -30,6 +30,7 @@ mod analytics_views;
 mod editor_views;
 mod layout;
 mod lifecycle;
+pub use lifecycle::GenerateJob;
 mod planner_view;
 mod sector_view;
 mod segmentum;
@@ -139,6 +140,7 @@ pub struct App {
     pub(super) export_status: String,
     pub(super) export_job: Option<crate::jobs::JobHandle<ExportJobResult>>,
     pub(super) export_job_revision: u64,
+    pub(super) generate_job: Option<crate::jobs::JobHandle<lifecycle::GenerateJobResult>>,
     pub(super) pending_export: Option<PendingExport>,
     pub(super) sector_pick_export: bool,
     pub(super) export_scale: u32,
@@ -187,6 +189,7 @@ impl Default for App {
             export_status: String::new(),
             export_job: None,
             export_job_revision: 0,
+            generate_job: None,
             pending_export: None,
             sector_pick_export: false,
             export_scale: 2,
@@ -233,14 +236,6 @@ impl App {
     pub fn new_empty() -> Self {
         Self::default()
     }
-
-    pub fn with_project_dir(mut self, dir: PathBuf) -> Self {
-        self.project_dir = Some(dir.clone());
-        if let Err(e) = self.data_editor.load_from_project(&dir) {
-            self.data_editor.status = format!("load failed: {e}");
-        }
-        self
-    }
 }
 
 impl eframe::App for App {
@@ -251,6 +246,9 @@ impl eframe::App for App {
         }
 
         self.handle_export_job();
+        self.handle_generate_job();
+        self.handle_save_key(ctx);
+        self.ask_before_closing(ctx);
 
         layout::draw_top_bar(self, ctx);
         layout::draw_main_view(self, ctx);
@@ -323,12 +321,33 @@ impl App {
     fn open_sector_dialog(&mut self, clicked: bool) {
         let (dir, filter) = (self.sector_dir(), ("Sector JSON", "json"));
         let picked = dialogs::open_file("Open sector.json", filter, dir.as_deref(), clicked);
-        let Some(path) = picked else {
+        if let Some(path) = picked {
+            self.open_sector(path);
+        }
+    }
+
+    /// Ctrl+S does what the SAVE in view does.
+    fn handle_save_key(&mut self, ctx: &egui::Context) {
+        let key = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
+        let pressed = ctx.input_mut(|i| i.consume_shortcut(&key));
+        // A window of EDIT-MAP covers every SAVE.
+        if !pressed || !matches!(self.editor.dialog, editor::state::Dialog::None) {
             return;
-        };
-        match sectorforge::load_sector_json(&path) {
-            Ok(sector) => self.set_loaded_sector(sector, Some(path.into_string())),
-            Err(e) => self.export_status = format!("load failed: {e}"),
+        }
+        if !matches!(self.view, View::Data) {
+            self.save_sector_to_source();
+        } else if let Err(e) = self.data_editor.save() {
+            self.data_editor.status = format!("save failed: {e}");
+        }
+    }
+
+    /// Keeps the window open when the user wants to keep unsaved changes. A web page has no such
+    /// window: there the browser asks.
+    fn ask_before_closing(&self, ctx: &egui::Context) {
+        let question = "Close the Viewer? Your unsaved changes will be lost.";
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && self.has_unsaved_changes() && !(self.editor.confirm)(question) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
     }
 
@@ -524,8 +543,12 @@ mod tests {
     #[test]
     fn a_reverted_sector_is_unsaved_and_keeps_its_snapshots() {
         let mut app = app_with_snapshot();
-        app.revert_to_snapshot(0);
-        assert_eq!(&*app.editor.sector.as_ref().unwrap().id, "before");
+        app.editor.dirty = true;
+        for (answer, shown) in [(false, "now"), (true, "before")] {
+            app.editor.confirm = if answer { |_| true } else { |_| false };
+            app.revert_to_snapshot(0);
+            assert_eq!(&*app.editor.sector.as_ref().unwrap().id, shown);
+        }
         assert!(app.has_unsaved_changes());
         assert_eq!(app.history_snapshots.len(), 1);
     }
@@ -534,12 +557,14 @@ mod tests {
     fn another_sector_comes_with_its_own_data_and_without_old_snapshots() {
         let mut app = app_with_snapshot();
         app.export_status = "load failed".into();
+        app.sector_selected_region = Some("region-1".into());
         app.data_editor.dirty = true;
         let other = sectorforge::sector_model::empty_sector("other", "Other", "s", 8, 8);
         let project = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/m42_project");
         let file = format!("{project}/out/sector.json");
         app.set_loaded_sector(other.clone(), Some(file));
         assert!(app.history_snapshots.is_empty());
+        assert_eq!(app.sector_selected_region, None);
         assert_eq!(app.export_status, "");
         assert_eq!(app.data_editor.project_dir, Some(project.into()));
         assert!(app.data_editor.worlds_toml.is_some());
@@ -548,6 +573,89 @@ mod tests {
         app.set_loaded_sector(other, None);
         assert!(app.project_dir.is_none());
         assert!(app.data_editor.worlds_toml.is_none());
+    }
+
+    /// Every way to open something goes through `set_loaded_sector`.
+    #[test]
+    fn unsaved_changes_stay_when_the_user_says_so() {
+        let sector = |id| sectorforge::sector_model::empty_sector(id, id, "s", 8, 8);
+        let (file, other) = (Some("a.json".to_string()), Some("b.json".to_string()));
+        for data_raw in [false, true] {
+            let mut app = app_with_snapshot();
+            app.editor.loaded_from = file.clone();
+            app.editor.dirty = !data_raw;
+            app.data_editor.dirty = data_raw;
+
+            app.editor.confirm = |_| false;
+            assert!(!app.set_loaded_sector(sector("new"), other.clone()));
+            assert_eq!(&*app.editor.sector.as_ref().unwrap().id, "now");
+            assert!(app.has_unsaved_changes());
+            assert_eq!(app.history_snapshots.len(), 1);
+
+            app.editor.confirm = |_| true;
+            assert!(app.set_loaded_sector(sector("again"), file.clone()));
+            assert!(!app.has_unsaved_changes());
+            assert_eq!(app.history_snapshots.len(), 1, "the same file");
+
+            app.editor.confirm = |_| panic!("nothing is unsaved");
+            assert!(app.set_loaded_sector(sector("new"), other.clone()));
+            assert!(app.history_snapshots.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_window_stays_open_when_the_user_keeps_unsaved_changes() {
+        let stays_open = |app: &App| {
+            let mut input = egui::RawInput::default();
+            let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            window.events.push(egui::ViewportEvent::Close);
+            let output = egui::Context::default().run(input, |ctx| app.ask_before_closing(ctx));
+            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+            commands.contains(&egui::ViewportCommand::CancelClose)
+        };
+        let mut app = App::new_empty();
+        app.editor.confirm = |_| panic!("nothing is unsaved");
+        assert!(!stays_open(&app));
+        app.data_editor.dirty = true;
+        app.editor.confirm = |_| false;
+        assert!(stays_open(&app));
+        app.editor.confirm = |_| true;
+        assert!(!stays_open(&app));
+    }
+
+    #[test]
+    fn ctrl_s_saves_what_the_save_in_view_saves() {
+        use super::{editor::state::Dialog, View};
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = "[inputs]\nworld_data_dir = \".\"\n";
+        std::fs::write(dir.path().join("sectorforge.toml"), config).unwrap();
+        std::fs::write(dir.path().join("worlds.toml"), "").unwrap();
+        let sector = sectorforge::sector_model::empty_sector("s", "S", "s", 8, 8);
+        let mut app = App::new_with_source(sector, dir.path().join("out/sector.json"));
+        let key = egui::Event::Key {
+            key: egui::Key::S,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        let mut unsaved_after = |view, dialog| {
+            app.editor.dirty = true;
+            app.data_editor.dirty = true;
+            app.view = view;
+            app.editor.dialog = dialog;
+            let input = egui::RawInput {
+                events: vec![key.clone()],
+                ..Default::default()
+            };
+            let _ = egui::Context::default().run(input, |ctx| app.handle_save_key(ctx));
+            (app.editor.dirty, app.data_editor.dirty)
+        };
+        assert_eq!(unsaved_after(View::Data, Dialog::None), (true, false));
+        assert_eq!(unsaved_after(View::Edit, Dialog::None), (false, true));
+        let window = Dialog::Message("covers SAVE".into());
+        assert_eq!(unsaved_after(View::Edit, window), (true, true));
     }
 
     #[test]

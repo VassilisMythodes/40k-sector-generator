@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use sectorforge::fs;
 use thiserror::Error;
 
+use super::state::EditorState;
+
 #[derive(Debug, Error)]
 pub(crate) enum EditorFileError {
     #[error("I/O error: {0}")]
@@ -56,10 +58,12 @@ pub(crate) fn load_project_sector(
     Ok((sector, path.to_string_lossy().to_string()))
 }
 
+/// Saves `sector` as the project `name`. `None` when the user keeps the file that is there.
 pub(crate) fn save_project_sector(
     name: &str,
     sector: &sectorforge::sector_model::GeneratedSector,
-) -> Result<String, EditorFileError> {
+    state: &EditorState,
+) -> Result<Option<String>, EditorFileError> {
     if name.trim().is_empty() {
         return Err(EditorFileError::InvalidProjectName(
             "project name is empty".to_string(),
@@ -71,16 +75,24 @@ pub(crate) fn save_project_sector(
         ));
     }
     let path = project_sector_path(name);
+    // The open file can have a full path. A web page has no current folder but the root.
+    let folder = std::env::current_dir().unwrap_or("/".into());
+    let open = state.loaded_from.as_ref().map(|open| folder.join(open));
+    let question = format!("{} already exists. Overwrite it?", path.display());
+    if fs::exists(&path) && open != Some(folder.join(&path)) && !(state.confirm)(&question) {
+        return Ok(None);
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let text = serde_json::to_string_pretty(sector)?;
     fs::write(&path, text)?;
-    Ok(path.to_string_lossy().to_string())
+    Ok(Some(path.to_string_lossy().to_string()))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{draw_dialog, press, state::Dialog};
     use super::*;
     use sectorforge::sector_model::{empty_sector, GeneratedSector};
     use std::path::Path;
@@ -122,7 +134,7 @@ mod tests {
     #[test]
     fn save_project_sector_rejects_empty_name() {
         let sector = empty_sector("p", "P", "s", 8, 8);
-        let err = save_project_sector("", &sector).unwrap_err();
+        let err = save_project_sector("", &sector, &EditorState::default()).unwrap_err();
         assert!(matches!(err, EditorFileError::InvalidProjectName(_)));
         let msg = err.to_string();
         assert!(msg.contains("invalid project name"));
@@ -133,7 +145,7 @@ mod tests {
     fn save_project_sector_rejects_forbidden_chars() {
         let sector = empty_sector("p", "P", "s", 8, 8);
         for name in ["a/b", "a\\b", ".", ".."] {
-            let err = save_project_sector(name, &sector).unwrap_err();
+            let err = save_project_sector(name, &sector, &EditorState::default()).unwrap_err();
             assert!(
                 matches!(err, EditorFileError::InvalidProjectName(_)),
                 "name {name:?} should be rejected"
@@ -175,8 +187,45 @@ mod tests {
         );
 
         // --- happy-path save writes parseable JSON under examples/<name> ---
-        let saved = save_project_sector("delta", &empty_sector("delta", "D", "s", 8, 8)).unwrap();
+        let mut state = EditorState {
+            confirm: |_| false,
+            ..Default::default()
+        };
+        let save = |title, state: &EditorState| {
+            save_project_sector("delta", &empty_sector("delta", title, "s", 8, 8), state).unwrap()
+        };
+        let saved = save("D", &state).unwrap();
         assert!(Path::new(&saved).exists());
+
+        // --- a file is replaced only when the user says so, or when it is the open one ---
+        let title = || load_project_sector("delta").unwrap().0.title;
+        assert_eq!(save("E", &state), None);
+        assert_eq!(&*title(), "D");
+        let full = std::env::current_dir().unwrap().join(&saved);
+        for open in [saved.clone(), full.to_string_lossy().to_string()] {
+            state.loaded_from = Some(open);
+            assert!(save("E", &state).is_some());
+        }
+        assert_eq!(&*title(), "E");
+        state.loaded_from = None;
+        state.confirm = |question| question.contains("delta");
+        assert!(save("F", &state).is_some());
+        assert_eq!(&*title(), "F");
+
+        // --- after SAVE AS the other views show the new name ---
+        state.sector = Some(empty_sector("old", "Old", "s", 8, 8));
+        let revision = state.revision;
+        for button in 1..9 {
+            state.dialog = Dialog::SaveAs {
+                name: "epsilon".into(),
+                error: None,
+            };
+            press(button, |ctx| {
+                draw_dialog(ctx, &mut state);
+            });
+        }
+        assert_eq!(&*state.sector.as_ref().unwrap().id, "epsilon");
+        assert!(state.revision > revision && !state.dirty);
         let text = fs::read_to_string(&saved).unwrap();
         assert!(serde_json::from_str::<GeneratedSector>(&text).is_ok());
 

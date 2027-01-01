@@ -144,7 +144,7 @@ impl ExportJob {
                 )?;
                 let data = match data_dir {
                     Some(_) => "incl. data folder",
-                    None => "no data folder - project not loaded",
+                    None => "without a data folder",
                 };
                 let folder = path.join(export::sanitize_dir_name(&sector.id));
                 return Ok(format!("exported to {folder} ({data})"));
@@ -327,6 +327,7 @@ impl App {
     pub(super) fn request_bundle(&mut self) {
         let worlds_toml = self.data_editor.worlds_toml_path.as_deref();
         let data_dir = worlds_toml.and_then(std::path::Path::parent);
+        let data_dir = data_dir.filter(|dir| fs::is_dir(dir));
         let data_dir = data_dir.map(|dir| Utf8PathBuf::from_path_buf(dir.to_path_buf()));
         match data_dir.transpose() {
             Ok(data_dir) => self.pending_export = Some(PendingExport::Bundle { data_dir }),
@@ -389,6 +390,23 @@ mod tests {
         let bundle = dir.join("worker").join(&*sector.id);
         assert!(bundle.join("out/sector.json").is_file());
         assert!(bundle.join("data/worlds.toml").is_file());
+    }
+
+    #[test]
+    fn a_project_without_data_has_a_bundle_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "[inputs]\nworld_data_dir = \"data\"\n";
+        fs::write(tmp.path().join("sectorforge.toml"), config).unwrap();
+        let sector = sectorforge::sector_model::empty_sector("s", "S", "s", 8, 8);
+        let mut app = App::new_with_source(sector, tmp.path().join("out/sector.json"));
+        for (folder, packed) in [("out", false), ("data", true)] {
+            fs::create_dir_all(tmp.path().join(folder)).unwrap();
+            app.request_bundle();
+            let Some(PendingExport::Bundle { data_dir }) = &app.pending_export else {
+                panic!("{}", app.export_status);
+            };
+            assert_eq!(data_dir.is_some(), packed);
+        }
     }
 
     /// A sector of someone else can have any id.
