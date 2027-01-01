@@ -324,6 +324,7 @@ fn edit_rows(
                 cfg.generation.push(GenerationRow::default());
                 *any_change = true;
             }
+            ui_kit::follow_focus(ui);
         });
 
     if let Some(idx) = insert_above {

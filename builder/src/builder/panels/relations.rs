@@ -65,6 +65,9 @@ const TREATIES: &[TreatyStatus] = &[
 
 const DEFAULT_RELATIONS_PATH: &str = "data/factions/relations.toml";
 
+/// What a rule needs to stand in one line. With less room it takes two.
+const RULE_WIDTH: f32 = 800.0;
+
 pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     // Audit finding #8: open / settle the catalog-edit coalescing session.
     state.begin_catalog_session();
@@ -88,7 +91,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
         .show_inside(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
-                .show(ui, |ui| show_cell_editor(ui, state));
+                .show(ui, |ui| {
+                    show_cell_editor(ui, state);
+                    ui_kit::follow_focus(ui);
+                });
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -126,6 +132,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                         ui.colored_label(palette::chrome_text_dim(), label);
                     },
                 );
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -189,7 +196,7 @@ fn show_settings(ui: &mut Ui, state: &mut BuilderState) {
         "Matrix scope",
         "Only factions that appear on at least this many worlds get a row in the matrix (schema: min_world_presence).",
         |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(egui::Slider::new(&mut min_pres, 1..=10)).changed() {
                     gen_changed = true;
                 }
@@ -299,6 +306,7 @@ fn show_matrix_grid(ui: &mut Ui, state: &mut BuilderState) {
                         ui.end_row();
                     }
                 });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -435,7 +443,7 @@ fn show_cell_editor(ui: &mut Ui, state: &mut BuilderState) {
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.label(RichText::new("One way at a time").italics());
-        ui.horizontal_wrapped(|ui| {
+        ui.vertical(|ui| {
             ui.vertical(|ui| {
                 ui.label(format!("{} → {}", rel.a, rel.b));
                 ui.colored_label(
@@ -795,9 +803,13 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
     let header = format!("{} pinned", cfg.pair_overrides.len());
     let header = egui::CollapsingHeader::new(header).id_salt("rel_pinned");
     header.show(ui, |ui| {
+        let narrow = ui.available_width() < RULE_WIDTH;
         for (idx, row) in cfg.pair_overrides.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("{} ↔ {}", row.a, row.b)).monospace());
+                if narrow {
+                    ui.end_row();
+                }
                 if stance_combo(ui, &format!("rel_po_st_{idx}"), &mut row.stance) {
                     changed = true;
                 }
@@ -806,7 +818,7 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
                     .add(
                         egui::TextEdit::singleline(&mut cause)
                             .hint_text("why? (optional)")
-                            .desired_width(220.0),
+                            .desired_width((ui.available_width() - 42.0).min(220.0)),
                     )
                     .changed()
                 {
@@ -834,9 +846,12 @@ fn show_pair_overrides(ui: &mut Ui, state: &mut BuilderState) {
             let mut add_a = a_default;
             let mut add_b = b_default;
             let mut add_stance = Stance::Neutral;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 faction_combo(ui, "rel_po_add_a", &factions, &mut add_a);
                 faction_combo(ui, "rel_po_add_b", &factions, &mut add_b);
+                if narrow {
+                    ui.end_row();
+                }
                 stance_combo(ui, "rel_po_add_st", &mut add_stance);
                 if ui
                     .button("➕  Add")
@@ -905,8 +920,9 @@ fn show_kind_rules(ui: &mut Ui, state: &mut BuilderState) {
     let header = format!("{} rule(s)", cfg.kind_rules.len());
     let header = egui::CollapsingHeader::new(header).id_salt("rel_kind_rules");
     header.show(ui, |ui| {
+        let narrow = ui.available_width() < RULE_WIDTH;
         for (idx, row) in cfg.kind_rules.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut row.a)
@@ -927,6 +943,9 @@ fn show_kind_rules(ui: &mut Ui, state: &mut BuilderState) {
                 {
                     changed = true;
                 }
+                if narrow {
+                    ui.end_row();
+                }
                 if stance_combo(ui, &format!("rel_kr_st_{idx}"), &mut row.stance) {
                     changed = true;
                 }
@@ -935,7 +954,7 @@ fn show_kind_rules(ui: &mut Ui, state: &mut BuilderState) {
                     .add(
                         egui::TextEdit::singleline(&mut cause)
                             .hint_text("why? (optional)")
-                            .desired_width(220.0),
+                            .desired_width((ui.available_width() - 42.0).min(220.0)),
                     )
                     .changed()
                 {
@@ -1001,8 +1020,9 @@ fn show_disposition_rules(ui: &mut Ui, state: &mut BuilderState) {
     let header = format!("{} rule(s)", cfg.disposition_rules.len());
     let header = egui::CollapsingHeader::new(header).id_salt("rel_disposition_rules");
     header.show(ui, |ui| {
+        let narrow = ui.available_width() < RULE_WIDTH;
         for (idx, row) in cfg.disposition_rules.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut row.a)
@@ -1037,12 +1057,15 @@ fn show_disposition_rules(ui: &mut Ui, state: &mut BuilderState) {
                 {
                     changed = true;
                 }
+                if narrow {
+                    ui.end_row();
+                }
                 let mut cause = row.cause.clone().unwrap_or_default();
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut cause)
                             .hint_text("why? (optional)")
-                            .desired_width(220.0),
+                            .desired_width((ui.available_width() - 42.0).min(220.0)),
                     )
                     .changed()
                 {

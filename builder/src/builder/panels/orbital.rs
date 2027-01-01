@@ -222,7 +222,10 @@ fn show_assets_editor(
                     ui.label("Hull").on_hover_text(
                         "Ship class name, e.g. escort or cruiser (schema: hull_class).",
                     );
-                    ui.text_edit_singleline(&mut stock.hull_class);
+                    // Leaves room for the number and the button.
+                    let room = (ui.available_width() - 160.0).min(280.0);
+                    let hull = egui::TextEdit::singleline(&mut stock.hull_class);
+                    ui.add(hull.desired_width(room));
                     ui.label("Count")
                         .on_hover_text("How many of this hull class (schema: count).");
                     ui.add(egui::DragValue::new(&mut stock.count).range(0..=u16::MAX));

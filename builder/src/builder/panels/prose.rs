@@ -114,6 +114,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     });
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -335,7 +336,8 @@ fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
                 .as_ref()
                 .map(label_for)
                 .unwrap_or_else(|| "Pick a system…".to_string());
-            ui_kit::combo("pr1_system", current_label).show_ui(ui, |ui| {
+            let list = ui_kit::combo("pr1_system", current_label).truncate();
+            list.show_ui(ui, |ui| {
                 for e in &report.system_entries {
                     if ui
                         .selectable_label(
@@ -348,17 +350,17 @@ fn show_system_selector(ui: &mut Ui, state: &mut BuilderState) {
                     }
                 }
             });
-            if let Some(sid) = selected.as_ref() {
-                if ui
-                    .link("Open in System tab  →")
-                    .on_hover_text("Jump to the System tab to edit this system's data.")
-                    .clicked()
-                {
-                    state.focus_entity(EntityRef::System(sid.clone()));
-                }
-            }
         },
     );
+    if let Some(sid) = selected.as_ref() {
+        if ui
+            .link("Open in System tab  →")
+            .on_hover_text("Jump to the System tab to edit this system's data.")
+            .clicked()
+        {
+            state.focus_entity(EntityRef::System(sid.clone()));
+        }
+    }
     if selected != state.selection.prose_system_id {
         state.selection.prose_system_id = selected.clone();
     }

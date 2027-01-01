@@ -123,6 +123,7 @@ fn writing_jobs_write_their_files_in_a_worker() {
         sector,
         config,
         reports: Some(DataCatalogs::default()),
+        only: None,
         dir: dir.join("export"),
     });
     assert!(matches!(export, ExportJobResult::Done(s) if s.ends_with(": markdown, 12 reports")));

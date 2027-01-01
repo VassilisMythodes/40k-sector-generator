@@ -48,7 +48,7 @@ impl App {
                         editor::state::Tab::Factions => editor::show_factions(ui, &mut self.editor),
                         editor::state::Tab::Settings => editor::show_settings(ui, &mut self.editor),
                     }
-                    editor::ui_helpers::follow_focus(ui);
+                    crate::ui_kit::follow_focus(ui);
                 });
             });
 

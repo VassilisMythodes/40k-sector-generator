@@ -83,7 +83,8 @@ pub fn text_and_end<R>(
 /// Shared plate body: a full-width row that is at least one control high, with
 /// `paint` for the backdrop and the caller's `content` in front of it. The
 /// backdrop `paint` is the only thing that differs between the brass
-/// [`selectable_plate`] and the void [`selectable_void_plate`].
+/// [`selectable_plate`] and the void [`selectable_void_plate`]. A text that is too
+/// long is cut off, so that one name does not widen the whole list.
 fn plate_with<R>(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash,
@@ -92,48 +93,50 @@ fn plate_with<R>(
     content: impl FnOnce(&mut Ui) -> R,
 ) -> (Response, R) {
     let id = ui.make_persistent_id(id_salt);
-    let row_id = id.with("row");
-    let row_h = (ui.spacing().interact_size.y + design::SPACE_XS).max(28.0);
-    let full_w = ui.available_width();
-    let (mut rect, _) = ui.allocate_exact_size(Vec2::new(full_w, row_h), Sense::hover());
     // egui gives a click to the widget that was added last, so the row comes
-    // before its content: a button inside then gets its own clicks.
-    let hovered = ui.interact(rect, row_id, Sense::click()).contains_pointer();
+    // before its content: a button inside then gets its own clicks. The row may
+    // be added only once, or the Tab key never leaves it and its content.
+    let row = egui::UiBuilder::new().id_salt(id).sense(Sense::click());
+    let row = ui.scope_builder(row, |ui| {
+        let row_h = (ui.spacing().interact_size.y + design::SPACE_XS).max(28.0);
+        let full_w = ui.available_width();
+        let (mut rect, _) = ui.allocate_exact_size(Vec2::new(full_w, row_h), Sense::hover());
+        let hovered = ui.response().contains_pointer();
 
-    // Eased motion: hover lift + selection. Both auto-request a repaint while in
-    // flight, so the row settles smoothly without us driving an animation loop.
-    let ctx = ui.ctx().clone();
-    let t_h = design::ease_out_cubic(ctx.animate_bool_with_time(
-        id.with("hover"),
-        hovered,
-        design::MOTION_BASE,
-    ));
-    let t_s = design::ease_out_cubic(ctx.animate_bool_with_time(
-        id.with("sel"),
-        selected,
-        design::MOTION_BASE,
-    ));
+        // Eased motion: hover lift + selection. Both auto-request a repaint while in
+        // flight, so the row settles smoothly without us driving an animation loop.
+        let ctx = ui.ctx().clone();
+        let t_h = design::ease_out_cubic(ctx.animate_bool_with_time(
+            id.with("hover"),
+            hovered,
+            design::MOTION_BASE,
+        ));
+        let t_s = design::ease_out_cubic(ctx.animate_bool_with_time(
+            id.with("sel"),
+            selected,
+            design::MOTION_BASE,
+        ));
 
-    // The content decides how tall the row is, so the backdrop is filled in last.
-    let backdrop = ui.painter().add(Shape::Noop);
+        // The content decides how tall the row is, so the backdrop is filled in last.
+        let backdrop = ui.painter().add(Shape::Noop);
 
-    // Content sits inside the plate, clear of the selection bar on the left.
-    let inner = Rect::from_min_max(
-        Pos2::new(rect.left() + design::SPACE_SM, rect.top()),
-        Pos2::new(rect.right() - design::SPACE_XS, rect.bottom()),
-    );
-    let content = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
-        // A label with selectable text would take the click of the row.
-        ui.style_mut().interaction.selectable_labels = false;
-        ui.with_layout(Layout::left_to_right(Align::Center), content)
-            .inner
+        // Content sits inside the plate, clear of the selection bar on the left.
+        let inner = Rect::from_min_max(
+            Pos2::new(rect.left() + design::SPACE_SM, rect.top()),
+            Pos2::new(rect.right() - design::SPACE_XS, rect.bottom()),
+        );
+        let content = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+            // A label with selectable text would take the click of the row.
+            ui.style_mut().interaction.selectable_labels = false;
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            ui.with_layout(Layout::left_to_right(Align::Center), content)
+                .inner
+        });
+        rect.max.y = rect.max.y.max(content.response.rect.max.y);
+        ui.painter_at(rect).set(backdrop, paint(ui, rect, t_h, t_s));
+        content.inner
     });
-    rect.max.y = rect.max.y.max(content.response.rect.max.y);
-    ui.painter_at(rect).set(backdrop, paint(ui, rect, t_h, t_s));
-    // The same widget again, now with its final height.
-    let response = ui.interact(rect, row_id, Sense::click());
-
-    (response, content.inner)
+    (row.response, row.inner)
 }
 
 /// The neutral wash over the row under the pointer, for hover factor `t` in
@@ -330,6 +333,19 @@ mod tests {
         });
         let contrast = crate::palette::contrast(ink.unwrap(), design::VOID_TOP);
         assert!(contrast >= crate::palette::READABLE, "{contrast}");
+    }
+
+    #[test]
+    fn a_long_name_is_cut_off_in_its_row() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (list, name) = (ui.max_rect(), "name ".repeat(999));
+                let (row, text) = selectable_plate(ui, "row", false, |ui| ui.label(name).rect);
+                assert!(list.contains_rect(text), "{text}");
+                assert!(row.rect.height() < 40.0, "{}", row.rect);
+            });
+        });
     }
 
     #[test]

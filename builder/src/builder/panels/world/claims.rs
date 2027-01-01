@@ -25,7 +25,7 @@ pub(super) fn show_claims_section(
         |ui| {
             let claims = state.sector.systems[sys_idx].worlds[w_idx].claims.clone();
             let mut remove: Option<usize> = None;
-            ui.horizontal_wrapped(|ui| {
+            ui.vertical(|ui| {
                 for (i, c) in claims.iter().enumerate() {
                     let (bg, fg) =
                         crate::builder::panels::presence_widgets::claim_chip_colours(c.claim_type);
@@ -101,7 +101,7 @@ pub(super) fn show_add_claim_row(
         buf.strength = 50;
     }
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Add claim:")
             .on_hover_text("Record a faction's claim over this world, with a type and strength.");
         let selected_label = buf
@@ -114,7 +114,8 @@ pub(super) fn show_add_claim_row(
                     .map(|(_, n)| n.clone())
             })
             .unwrap_or_else(|| "(none)".into());
-        ui_kit::combo(("w_add_claim_fac", sys_idx, w_idx), selected_label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(("w_add_claim_fac", sys_idx, w_idx), selected_label);
+        list.truncate().show_ui(ui, |ui| {
             for (fid, name) in &factions {
                 if ui
                     .selectable_label(buf.faction.as_ref() == Some(fid), name)
@@ -124,6 +125,8 @@ pub(super) fn show_add_claim_row(
                 }
             }
         });
+        // A list does not go to the next line by itself.
+        ui.end_row();
         ui_kit::combo(
             ("w_add_claim_kind", sys_idx, w_idx),
             format!("{}", buf.claim_type.unwrap_or(ClaimType::LegalSovereignty)),

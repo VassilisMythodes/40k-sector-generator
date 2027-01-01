@@ -26,11 +26,6 @@ fn mono(s: impl Into<String>) -> RichText {
 
 pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     ui.horizontal(|ui| {
-        match &state.project_path {
-            Some(p) => ui.label(mono(format!("project: {p}"))),
-            None => ui.label(mono("project: (unsaved)").color(palette::warning())),
-        };
-        ui.separator();
         if state.has_unsaved_changes() {
             ui.label(mono("● dirty").color(palette::warning()));
         } else {
@@ -73,6 +68,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             ui.separator();
             ui.label(mono(format!("validation skipped: {reason}")).color(palette::warning()));
         }
+        // At the end, where a long path takes no room from the rest.
+        ui.separator();
+        let project = match &state.project_path {
+            Some(p) => mono(format!("project: {p}")),
+            None => mono("project: (unsaved)").color(palette::warning()),
+        };
+        ui.add(egui::Label::new(project).truncate());
     });
 }
 
@@ -116,27 +118,23 @@ fn render_health(ui: &mut egui::Ui, state: &BuilderState) {
     // measured green rather than the harsh `Color32::GREEN`/`RED` primaries.
     let (colour, glyph) = match level {
         HealthLevel::Green => (palette::success(), "✔"),
+        HealthLevel::Yellow if state.validation_report.is_none() => {
+            (palette::chrome_text_dim(), "○")
+        }
         HealthLevel::Yellow => (palette::warning(), "!"),
         HealthLevel::Red => (palette::danger(), "✖"),
     };
-    let v_errors = state
-        .validation_report
-        .as_ref()
-        .map(|r| r.errors.len())
-        .unwrap_or(0);
-    let v_warnings = state
-        .validation_report
-        .as_ref()
-        .map(|r| r.warnings.len())
-        .unwrap_or(0);
-    let inv_violations = state
-        .invariant_report
-        .as_ref()
-        .map(|r| r.violations.len())
-        .unwrap_or(0);
+    let validation = match &state.validation_report {
+        Some(r) => format!("{} err / {} warn", r.errors.len(), r.warnings.len()),
+        None => "not checked yet".into(),
+    };
+    let invariants = match &state.invariant_report {
+        Some(r) => r.violations.len().to_string(),
+        None => "not checked yet".into(),
+    };
     ui.label(
         mono(format!(
-            "{glyph} validation: {v_errors} err / {v_warnings} warn · invariants: {inv_violations}"
+            "{glyph} validation: {validation} · invariants: {invariants}"
         ))
         .color(colour),
     );

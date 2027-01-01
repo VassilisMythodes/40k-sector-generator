@@ -135,12 +135,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
             ui_kit::columns_responsive(ui, 2, 460.0, |cols| {
                 let n = cols.len();
                 {
-                    // Left column: the per-world / per-system override editors and
-                    // the economy.toml config editor.
+                    // Left column: the per-world override editor and the
+                    // economy.toml config editor.
                     let left = &mut cols[0];
                     show_world_override_editor(left, state);
-                    left.add_space(4.0);
-                    show_system_override_editor(left, state);
                     left.add_space(4.0);
                     show_economy_config_editor(left, state);
                 }
@@ -155,6 +153,13 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                     show_heatmap_picker(right, state);
                 }
             });
+            ui.add_space(4.0);
+            // This table is too wide for one column, and for a narrow window.
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                show_system_override_editor(ui, state);
+                ui_kit::follow_focus(ui);
+            });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -619,7 +624,7 @@ fn show_stranded_list(ui: &mut Ui, state: &mut BuilderState) {
             return;
         }
         for w in &stranded {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.colored_label(
                     palette::danger(),
                     format!(

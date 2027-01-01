@@ -107,22 +107,6 @@ pub(crate) fn field_height(ui: &Ui) -> f32 {
     (text + 2.0 * ui.spacing().button_padding.y).max(ui.spacing().interact_size.y)
 }
 
-/// Scrolls to the widget that the keyboard moved to. Goes to the end of a scroll area.
-pub(crate) fn follow_focus(ui: &Ui) {
-    let focused = ui.memory(|m| m.focused());
-    let before = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(ui.id()), focused));
-    if focused == before {
-        return;
-    }
-    let Some(widget) = focused.and_then(|id| ui.ctx().read_response(id)) else {
-        return;
-    };
-    // Only the widgets of this scroll area are cut off at its edges.
-    if widget.interact_rect == widget.rect.intersect(ui.clip_rect()) {
-        widget.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
-    }
-}
-
 /// Draws `window` once for each event.
 #[cfg(test)]
 pub(crate) fn feed(events: &[egui::Event], mut window: impl FnMut(&egui::Context)) {
@@ -278,7 +262,7 @@ mod tests {
                             pressed = Some(i);
                         }
                     });
-                    follow_focus(ui);
+                    crate::ui_kit::follow_focus(ui);
                     most = most.max(laid_out);
                 })
             });

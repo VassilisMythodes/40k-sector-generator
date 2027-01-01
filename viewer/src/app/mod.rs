@@ -261,6 +261,7 @@ impl eframe::App for App {
 
         self.draw_preset_gallery(ctx);
         self.draw_export_dialog(ctx);
+        crate::ui_kit::keyboard(ctx);
 
         self.sync_derived_sector();
     }

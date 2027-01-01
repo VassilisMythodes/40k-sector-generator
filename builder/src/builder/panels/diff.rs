@@ -456,6 +456,7 @@ fn show_report(ui: &mut egui::Ui, state: &mut BuilderState) {
                 show_economy(col!(), d);
                 let _ = next; // final col!() bump is intentionally unread
             });
+            ui_kit::follow_focus(ui);
         });
 }
 

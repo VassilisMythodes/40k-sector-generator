@@ -820,6 +820,30 @@ fn edit_system_round_trip() {
     ));
 }
 
+/// The cursor only went through a text field: nothing to undo, and what can be redone stays.
+#[test]
+fn an_edit_without_a_change_is_no_step() {
+    let mut s = seeded();
+    let system = s.sector.systems[0].id.clone();
+    let star = s.sector.systems[0].star.clone();
+    s.edit_system(system.clone(), |sys| sys.notes = vec!["seen".into()])
+        .unwrap();
+    s.undo().unwrap();
+    s.dirty = false;
+
+    s.edit_system(system.clone(), |sys| sys.notes = vec![])
+        .unwrap();
+    s.run(BuilderCommand::SetStar {
+        system,
+        before: None,
+        after: star,
+    })
+    .unwrap();
+    assert!(!s.dirty);
+    s.redo().unwrap();
+    assert_eq!(s.sector.systems[0].notes.len(), 1);
+}
+
 // ── §TF-T-13b: command bus + live-derivation deep coverage (gaps 194-213) ────
 //
 // These tests drive the remaining `BuilderCommand` apply/revert paths, the

@@ -9,6 +9,7 @@ use sectorforge_gui_core::dialogs;
 use sectorforge_gui_core::modal::Keys;
 use sectorforge_gui_core::palette;
 use sectorforge_gui_core::theme::{self, Theme};
+use sectorforge_gui_core::ui_kit;
 use sectorforge_gui_core::widgets;
 
 pub struct BuilderApp {
@@ -196,6 +197,7 @@ impl BuilderApp {
         }
 
         self.show_modal(ctx);
+        ui_kit::keyboard(ctx);
         let field = ctx.memory(egui::Memory::focused);
         let in_text = field.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
         let typed = ctx.input(|i| i.events.iter().any(changes_text));
@@ -522,7 +524,6 @@ mod tests {
     use sectorforge::random_sector::SectorSize;
     use sectorforge::sector_model::{GeneratedSector, HexCoord};
     use sectorforge::validation::{Severity, ValidationIssue};
-    use sectorforge_gui_core::ui_kit;
 
     /// The whole program on a screen that nobody sees.
     struct Screen {
@@ -538,11 +539,22 @@ mod tests {
         text: String,
         rect: Rect,
         clip: Rect,
+        /// A text that goes on in the next line begins there further left.
+        rows: Vec<Rect>,
     }
 
     impl Text {
         fn visible(&self) -> Rect {
             self.rect.intersect(self.clip)
+        }
+
+        fn covers(&self, other: &Text) -> bool {
+            let seen = |t: &Text| -> Vec<Rect> {
+                let rows = t.rows.iter().map(|r| r.intersect(t.clip).shrink(1.0));
+                rows.filter(|r| r.is_positive()).collect()
+            };
+            let others = seen(other);
+            (seen(self).iter()).any(|a| others.iter().any(|b| a.intersects(*b)))
         }
     }
 
@@ -583,6 +595,12 @@ mod tests {
                         text: t.galley.text().into(),
                         rect: t.visual_bounding_rect(),
                         clip,
+                        rows: t
+                            .galley
+                            .rows
+                            .iter()
+                            .map(|r| r.visuals.mesh_bounds.translate(t.pos.to_vec2()))
+                            .collect(),
                     }),
                     _ => {}
                 }
@@ -654,9 +672,7 @@ mod tests {
                 .filter(|t| !t.text.trim().is_empty() && t.visible().is_positive())
                 .collect();
             seen.iter().enumerate().find_map(|(i, a)| {
-                let b = seen[i + 1..]
-                    .iter()
-                    .find(|b| a.visible().shrink(1.0).intersects(b.visible().shrink(1.0)))?;
+                let b = seen[i + 1..].iter().find(|b| a.covers(b))?;
                 Some((*a, *b))
             })
         }
@@ -877,6 +893,7 @@ mod tests {
         let long = "The Most Holy and Undivided Sector of Saint Aurelia ".repeat(4);
         state.sector.title = long.as_str().into();
         state.config.project.title = long.clone();
+        state.project_path = Some(format!("/Projects/{long}").into());
         state.config.project.description = Some(long);
         let mut screen = Screen::new(state, BuilderTab::Project, LAPTOP);
         for width in [1366.0, 1920.0] {
@@ -894,7 +911,91 @@ mod tests {
                 details.iter().all(|t| t.rect.right() < next_column),
                 "{details:?}"
             );
+            // The path is the last thing in the status bar and leaves the others their place.
+            assert!(screen.says("not checked yet") && screen.says("deriv "));
+            let path = screen
+                .texts
+                .iter()
+                .find(|t| t.text.starts_with("project: "));
+            assert!(path.unwrap().rect.right() < width, "{path:?}");
         }
+    }
+
+    #[test]
+    fn each_tab_keeps_its_own_place_when_it_is_scrolled() {
+        let screen = || {
+            let state = crate::builder::smoke_test::filled(None);
+            Screen::new(state, BuilderTab::Project, LAPTOP)
+        };
+        let open = |screen: &mut Screen, tab| -> Vec<Rect> {
+            screen.state().set_active_tab(tab);
+            screen.settle();
+            let texts = screen.texts.iter().filter(|t| !t.text.is_empty());
+            texts.map(|t| t.rect).collect()
+        };
+        let (mut still, mut scrolled) = (screen(), screen());
+        let first = open(&mut still, BuilderTab::System);
+        for tab in [BuilderTab::System, BuilderTab::World, BuilderTab::Control] {
+            assert_eq!(open(&mut still, tab), open(&mut scrolled, tab), "{tab:?}");
+            for x in [400.0, 900.0] {
+                let wheel = Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -300.0),
+                    modifiers: Modifiers::NONE,
+                };
+                scrolled.frame(vec![Event::PointerMoved(pos2(x, 500.0)), wheel]);
+                scrolled.frame(vec![Event::PointerGone]);
+            }
+        }
+        assert_ne!(open(&mut scrolled, BuilderTab::System), first);
+    }
+
+    /// The lists draw only what is near the view, and the Tab key finds only what is drawn.
+    #[test]
+    fn the_tab_key_goes_through_a_long_list_to_its_end() {
+        let mut state = crate::builder::smoke_test::filled(None);
+        state.nav_rail_collapsed = true;
+        state.sector.systems.truncate(8);
+        let world = state.sector.systems[7].worlds.last_mut().unwrap();
+        world.name = "The last one".into();
+        let cast = &mut state.personae_report.as_mut().unwrap().personae;
+        cast.truncate(30);
+        cast[29].name = "The last one".into();
+        let mut screen = Screen::new(state, BuilderTab::World, LAPTOP);
+        for tab in [BuilderTab::World, BuilderTab::Personae] {
+            screen.state().set_active_tab(tab);
+            let reached = (0..60).any(|_| {
+                screen.frame(vec![key_event(Modifiers::NONE, Key::Tab)]);
+                (0..8).for_each(|_| screen.frame(vec![]));
+                let focused = screen.ctx.memory(|m| m.focused());
+                let row = focused.and_then(|id| screen.ctx.read_response(id));
+                let seen = row.map_or(Rect::NOTHING, |row| row.interact_rect);
+                let mut names = screen.texts.iter().filter(|t| t.text == "The last one");
+                names.any(|name| seen.contains_rect(name.rect))
+            });
+            assert!(reached, "{tab:?}");
+        }
+    }
+
+    #[test]
+    fn a_number_arrives_as_it_is_typed() {
+        let state = BuilderState::new_blank("s", "S", "seed", 8, 8);
+        let mut screen = Screen::new(state, BuilderTab::Analytics, LAPTOP);
+        screen.click(screen.find("0.50").center());
+        for letter in [".", "2", "5"] {
+            screen.write(letter);
+        }
+        screen.press(Modifiers::NONE, Key::Tab);
+        assert_eq!(screen.state().analytics.config.warn_faction_share, 0.25);
+    }
+
+    #[test]
+    fn the_table_of_all_systems_in_economy_covers_nothing() {
+        let mut state = crate::builder::smoke_test::filled(None);
+        state.selection.world_id = None; // its fields would push the table far down
+        let screen = Screen::new(state, BuilderTab::Economy, [1366.0, 4000.0]);
+        assert!(screen.says("Supply"));
+        assert!(screen.overlap().is_none(), "{:?}", screen.overlap());
     }
 
     #[test]

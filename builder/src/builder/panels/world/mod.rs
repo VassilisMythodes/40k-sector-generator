@@ -52,7 +52,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     // single-column stack that left ~1000 px of dead gutter at 1400 px wide.
     egui::SidePanel::left("world_roster")
         .resizable(true)
-        .default_width(240.0)
+        .default_width(300.0)
         .width_range(180.0..=420.0)
         .show_inside(ui, |ui| show_world_roster(ui, state));
 
@@ -75,35 +75,39 @@ fn show_world_roster(ui: &mut Ui, state: &mut BuilderState) {
                 if sys.worlds.is_empty() {
                     continue;
                 }
-                ui_kit::collapsing_section(
-                    ui,
-                    ("world_roster_sys", sys.id.as_str()),
-                    &format!("{} ({})", sys.name, sys.worlds.len()),
-                    true,
-                    |ui| {
-                        for w in &sys.worlds {
-                            let sel = current.as_ref() == Some(&w.id);
-                            // §BEAUTY: animated selectable plate (card::selectable_plate).
-                            let (resp, _) =
-                                card::selectable_plate(ui, ("world_row", &w.id), sel, |ui| {
-                                    ui.label(
-                                        RichText::new(w.name.to_string())
-                                            .color(palette::chrome_text())
-                                            .strong(),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!("({})", w.id))
-                                            .color(palette::chrome_text_dim())
-                                            .small(),
-                                    );
-                                });
-                            if resp.clicked() {
-                                pick = Some((sys.id.clone(), w.id.clone()));
+                ui_kit::list_entry(ui, (sys.id.as_str(), sys.worlds.len()), |ui| {
+                    ui_kit::collapsing_section(
+                        ui,
+                        ("world_roster_sys", sys.id.as_str()),
+                        &format!("{} ({})", sys.name, sys.worlds.len()),
+                        true,
+                        |ui| {
+                            for w in &sys.worlds {
+                                let sel = current.as_ref() == Some(&w.id);
+                                // §BEAUTY: animated selectable plate (card::selectable_plate).
+                                let (resp, _) =
+                                    card::selectable_plate(ui, ("world_row", &w.id), sel, |ui| {
+                                        let name = RichText::new(w.name.to_string());
+                                        let id = RichText::new(format!("({})", w.id)).small();
+                                        card::text_and_end(
+                                            ui,
+                                            |ui| {
+                                                ui.label(
+                                                    name.color(palette::chrome_text()).strong(),
+                                                );
+                                            },
+                                            |ui| _ = ui.label(id.color(palette::chrome_text_dim())),
+                                        );
+                                    });
+                                if resp.clicked() {
+                                    pick = Some((sys.id.clone(), w.id.clone()));
+                                }
                             }
-                        }
-                    },
-                );
+                        },
+                    );
+                });
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some((sid, wid)) = pick {
         state.selection.world_id = Some(wid);
@@ -138,6 +142,7 @@ fn show_world_inspector(ui: &mut Ui, state: &mut BuilderState) {
                     section(&mut cols[i % n], state, sys_idx, w_idx);
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 

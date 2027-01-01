@@ -118,7 +118,7 @@ fn spoil<T: serde::Serialize + serde::de::DeserializeOwned>(document: &mut T, lo
 }
 
 /// A project that has something in every tab, and all of it selected.
-fn filled(low: Option<bool>) -> BuilderState {
+pub(crate) fn filled(low: Option<bool>) -> BuilderState {
     let mut state = generated();
     state.sector.chronicle.events[0].manual = true;
     state.search.wishes =
@@ -393,7 +393,9 @@ fn a_preview_replaces_edits_only_after_a_question() {
     for (seed, edited) in [("first", false), ("second", true)] {
         if edited {
             state
-                .edit_system(state.sector.systems[0].id.clone(), |s| s.tags.clear())
+                .edit_system(state.sector.systems[0].id.clone(), |s| {
+                    s.tags.push("mine".into())
+                })
                 .unwrap();
         }
         let mut preview = (*state.sector).clone();

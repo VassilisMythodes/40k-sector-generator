@@ -334,7 +334,8 @@ fn show_view_editor(
                 &format!("{id_salt}_{observer}_src_{i}"),
                 &mut sus.source,
             );
-            ui.separator();
+            // A list and a slider do not go to the next line by themselves.
+            ui.end_row();
             ui.label("confidence")
                 .on_hover_text("Certainty for this one faction, 0–100 (schema: confidence).");
             dirty |= ui
@@ -427,14 +428,15 @@ fn show_add_observer_row(
         }
         // Free-text observer (covers external observers that are not in the
         // faction roster — useful for tests + imported sectors).
-        let id = egui::Id::new(format!("{id_salt}_new_obs_text"));
+        let field = egui::Id::new(format!("{id_salt}_new_obs_text"));
+        let id = field.with("text");
         let mut text = ui
             .data_mut(|d| d.get_temp::<String>(id).clone())
             .unwrap_or_default();
         if ui
             .add(
                 egui::TextEdit::singleline(&mut text)
-                    .id(id)
+                    .id(field)
                     .desired_width(140.0)
                     .hint_text("other observer id…"),
             )

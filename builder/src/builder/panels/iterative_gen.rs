@@ -127,7 +127,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
             egui::ScrollArea::vertical()
                 .id_salt(("iterative_gen_form", step))
                 .auto_shrink([false; 2])
-                .show(ui, |ui| show_step_form(ui, state));
+                .show(ui, |ui| {
+                    show_step_form(ui, state);
+                    ui_kit::follow_focus(ui);
+                });
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -1086,6 +1089,7 @@ fn faction_palette_picker(
                         ui_kit::placeholder(ui, "No factions match your filter.");
                     }
                 }
+                ui_kit::follow_focus(ui);
             });
 
         if let Some(i) = pick {

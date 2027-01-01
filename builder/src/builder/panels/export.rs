@@ -32,7 +32,7 @@
 //! live on [`crate::builder::export_run::ExportState`].
 
 use camino::Utf8Path;
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::config::{HtmlTheme, OutputFormat};
 use sectorforge::export::sanitize_dir_name;
@@ -44,7 +44,7 @@ use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
-use crate::builder::export_run::{write_overlay, ExportJob, Overlay, OVERLAYS};
+use crate::builder::export_run::{ExportJob, Overlay, OVERLAYS};
 use crate::builder::BuilderState;
 
 const HTML_THEMES: &[HtmlTheme] = &[HtmlTheme::Dark, HtmlTheme::Parchment, HtmlTheme::Hololithic];
@@ -67,7 +67,7 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
             "Save your sector to files — choose which formats and reports to write, then export.",
         )
         .small()
-        .color(Color32::DARK_GRAY),
+        .color(palette::chrome_text_dim()),
     );
     ui.separator();
 
@@ -108,6 +108,7 @@ pub fn show(ui: &mut Ui, state: &mut BuilderState) {
                     show_markdown_preview(right, state);
                 }
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -155,7 +156,7 @@ fn show_folder_row(ui: &mut Ui, state: &mut BuilderState) {
             run_bundle(state, ui.ctx(), true);
         }
         if let Some(dir) = state.export.output_dir.as_ref() {
-            ui.colored_label(Color32::DARK_GRAY, dir.to_string());
+            ui.colored_label(palette::chrome_text_dim(), dir.to_string());
         }
     });
     if state.export.output_dir.is_none() {
@@ -420,11 +421,12 @@ fn show_overlays(ui: &mut Ui, state: &mut BuilderState) {
         if !has_dir {
             ui_kit::placeholder(ui, "Pick an output folder above to enable these exports.");
         }
+        let ready = has_dir && !state.export.is_running();
         let mut clicked: Option<Overlay> = None;
         ui.horizontal_wrapped(|ui| {
             for overlay in OVERLAYS {
                 if ui
-                    .add_enabled(has_dir, egui::Button::new(overlay.label()))
+                    .add_enabled(ready, egui::Button::new(overlay.label()))
                     .on_hover_text("Write this report as a Markdown and a JSON file")
                     .clicked()
                 {
@@ -433,7 +435,7 @@ fn show_overlays(ui: &mut Ui, state: &mut BuilderState) {
             }
         });
         if let Some(overlay) = clicked {
-            run_overlay(state, overlay);
+            run_overlay(state, ui.ctx(), overlay);
         }
     });
 }
@@ -523,7 +525,10 @@ fn show_markdown_preview(ui: &mut Ui, state: &mut BuilderState) {
                 state.export.md_preview = Some(md.lines().map(Into::into).collect());
             }
             if state.export.md_preview.is_some() {
-                ui.colored_label(Color32::DARK_GRAY, "live preview of the current sector");
+                ui.colored_label(
+                    palette::chrome_text_dim(),
+                    "live preview of the current sector",
+                );
             }
         });
         let Some(lines) = state.export.md_preview.as_ref() else {
@@ -563,30 +568,25 @@ fn run_bundle(state: &mut BuilderState, ctx: &egui::Context, reports: bool) {
         sector: state.sector.share(),
         config: state.config.clone(),
         reports: reports.then(|| state.data_catalogs.clone()),
+        only: None,
         dir,
     };
     state.export.spawn_bundle(ctx, job);
 }
 
-fn run_overlay(state: &mut BuilderState, overlay: Overlay) {
+fn run_overlay(state: &mut BuilderState, ctx: &egui::Context, overlay: Overlay) {
     let Some(dir) = state.export.output_dir.clone() else {
         return;
     };
     state.refresh_for_save();
-    let written = write_overlay(
-        &state.sector,
-        &state.config,
-        &state.data_catalogs,
-        &dir,
-        overlay,
-    );
-    state.export.result = Some(match written {
-        Ok(()) => Ok(format!(
-            "Exported to {dir}: {0}.md, {0}.json",
-            overlay.artefact()
-        )),
-        Err(e) => Err(format!("The report {} failed: {e}", overlay.label())),
-    });
+    let job = ExportJob {
+        sector: state.sector.share(),
+        config: state.config.clone(),
+        reports: None,
+        only: Some((overlay, state.data_catalogs.clone())),
+        dir,
+    };
+    state.export.spawn_bundle(ctx, job);
 }
 
 fn run_standalone_system(state: &mut BuilderState) {
@@ -668,6 +668,15 @@ mod tests {
         assert!(dir.join("manifest.json").exists());
     }
 
+    fn write_report(state: &mut BuilderState, overlay: Overlay) {
+        run_overlay(state, &egui::Context::default(), overlay);
+        assert!(state.export.is_running());
+        while state.export.is_running() {
+            std::thread::yield_now();
+            state.export.pump();
+        }
+    }
+
     #[test]
     fn a_single_report_is_of_the_present_sector_and_has_my_events() {
         use crate::builder::command::BuilderCommand;
@@ -695,7 +704,7 @@ mod tests {
         }
         let before = serde_json::to_string(&*state.sector.relations).unwrap();
         for overlay in [Overlay::Relations, Overlay::Economy, Overlay::History] {
-            run_overlay(&mut state, overlay);
+            write_report(&mut state, overlay);
         }
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
         assert!(!read("economy.json").contains(id.as_str()));
@@ -706,5 +715,17 @@ mod tests {
         let written: serde_json::Value = serde_json::from_str(&read("relations.json")).unwrap();
         let now: serde_json::Value = serde_json::from_str(&now).unwrap();
         assert_eq!(written["matrix"]["pairs"], now["pairs"]);
+    }
+
+    #[test]
+    fn a_single_report_is_written_beside_the_window_and_alone() {
+        let mut state = blank_state();
+        let tmp = tempdir().unwrap();
+        let dir = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+        state.export.output_dir = Some(dir.clone());
+        write_report(&mut state, Overlay::Hooks);
+        let said = state.export.result.unwrap().unwrap();
+        assert_eq!(said, format!("Exported to {dir}: hooks.md, hooks.json"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 }

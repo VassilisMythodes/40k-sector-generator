@@ -14,13 +14,14 @@
 //! Every mutation routes through the command bus so undo/redo (R4) covers
 //! conflict + stability touches alongside the rest of the builder.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 use sectorforge::conflict::{
     derive_system_conflict, derive_world_conflict, ConflictState, HYSTERESIS_TICKS,
 };
 use sectorforge::ids::FactionId;
 use sectorforge::stability::{derive_world_stability, StabilityState};
+use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 use sectorforge_gui_core::widgets;
 
@@ -90,7 +91,7 @@ pub(crate) fn show_world_conflict_section(
             ui.label(
                 RichText::new("Seven pressures on this world, each 0–100.")
                     .small()
-                    .color(Color32::DARK_GRAY),
+                    .color(palette::chrome_text_dim()),
             );
 
             // §CF3 — stability editor.
@@ -171,7 +172,7 @@ pub(crate) fn show_system_conflict_section(ui: &mut Ui, state: &mut BuilderState
                 }
             }
             ui.colored_label(
-                Color32::DARK_GRAY,
+                palette::chrome_text_dim(),
                 format!("controller flips after {HYSTERESIS_TICKS} steady ticks"),
             )
             .on_hover_text(
@@ -187,7 +188,11 @@ pub(crate) fn show_system_conflict_section(ui: &mut Ui, state: &mut BuilderState
             } else {
                 "Differs from what this system's worlds add up to now (read-only)."
             };
-            ui.label(RichText::new(text).small().color(Color32::DARK_GRAY));
+            ui.label(
+                RichText::new(text)
+                    .small()
+                    .color(palette::chrome_text_dim()),
+            );
             show_conflict_readout(ui, &working);
             if !follows
                 && ui

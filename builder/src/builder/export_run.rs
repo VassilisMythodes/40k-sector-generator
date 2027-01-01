@@ -1,8 +1,8 @@
 //! §EX1..§EX8 EXPORT runtime: the chosen output folder, the standalone-system
 //! export form, the cached `render-markdown` preview, and the last result.
 //!
-//! The bundle and "Export everything" run as an [`ExportJob`]. A single overlay
-//! and the standalone system are written at once. The
+//! The bundle, "Export everything" and a single overlay run as an [`ExportJob`].
+//! The standalone system is written at once. The
 //! per-format / bitmap / HTML knobs (§EX1..§EX4) are *not* duplicated here:
 //! they edit the project's own [`sectorforge::config::OutputConfig`] in
 //! `BuilderState::config.outputs` directly, so they round-trip to
@@ -40,7 +40,7 @@ impl sectorforge_gui_core::jobs::FromJobPanic for ExportJobResult {
 }
 
 /// §EX7 per-overlay writers, mirroring the CLI subcommands of the same name.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Overlay {
     History,
     Personae,
@@ -191,6 +191,8 @@ pub struct ExportJob {
     pub config: AppConfig,
     /// §EX8: also write every overlay, derived with these catalogs.
     pub reports: Option<DataCatalogs>,
+    /// §EX7: write this one overlay and nothing else.
+    pub only: Option<(Overlay, DataCatalogs)>,
     pub dir: Utf8PathBuf,
 }
 
@@ -205,6 +207,17 @@ impl Job for ExportJob {
     fn run(self, job_ctx: &JobContext) -> ExportJobResult {
         let Self { sector, config, .. } = &self;
         let (outputs, dir) = (&config.outputs, &self.dir);
+        if let Some((overlay, cats)) = &self.only {
+            let name = overlay.label();
+            job_ctx.set_status(format!("Writing the report {name}…"));
+            return match write_overlay(sector, config, cats, dir, *overlay) {
+                Ok(()) => ExportJobResult::Done(format!(
+                    "Exported to {dir}: {0}.md, {0}.json",
+                    overlay.artefact()
+                )),
+                Err(e) => ExportJobResult::Failed(format!("The report {name} failed: {e}")),
+            };
+        }
         let maps = outputs.bitmap.render_systems && outputs.formats.contains(&OutputFormat::Bitmap);
         let reports = self.reports.as_ref().map_or(0, |_| OVERLAYS.len());
         let steps = (reports + outputs.formats.len()) as f32 + if maps { SYSTEM_MAPS } else { 0.0 };
@@ -271,7 +284,7 @@ impl Job for ExportJob {
 /// The bundle / "everything" writers run **off-thread** through
 /// [`ExportState::spawn_bundle`] so a large `sector.json` write streams live
 /// byte progress instead of freezing the UI (mirrors [`super::random_run`]).
-/// The per-overlay and standalone-system writers stay synchronous (small).
+/// The standalone-system writer stays synchronous (small).
 pub struct ExportState {
     /// §EX1 / §EX7 / §EX8: folder every export writes into. `None` until the
     /// user picks one; all export buttons stay disabled while it is unset.
@@ -459,6 +472,7 @@ mod tests {
             sector: sector.into(),
             config: state.config.clone(),
             reports: Some(DataCatalogs::default()),
+            only: None,
             dir: dir.into(),
         };
         let job = start_job(ExportJob::NAME, 1, "test", &egui::Context::default(), job);

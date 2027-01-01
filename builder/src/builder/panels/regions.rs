@@ -48,20 +48,25 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
     // pane fills the rest, so each is declared before the CentralPanel. Each
     // closure takes `&mut state` in turn (left, then right, then centre), so
     // there is never more than one live mutable borrow.
+    // In a narrow window the region in the middle needs its share.
+    let room = ui.available_width();
     egui::SidePanel::left("regions_table")
         .resizable(true)
         .default_width(250.0)
-        .width_range(200.0..=420.0)
+        .width_range(200.0..=(room * 0.25).clamp(200.0, 420.0))
         .show_inside(ui, |ui| show_region_table(ui, state));
 
     egui::SidePanel::right("regions_config")
         .resizable(true)
         .default_width(300.0)
-        .width_range(240.0..=480.0)
+        .width_range(240.0..=(room * 0.3).clamp(240.0, 480.0))
         .show_inside(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
-                .show(ui, |ui| show_regions_config_editor(ui, state));
+                .show(ui, |ui| {
+                    show_regions_config_editor(ui, state);
+                    ui_kit::follow_focus(ui);
+                });
         });
 
     egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -81,6 +86,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                 show_route_effects(ui, state);
                 show_paint_hint(ui, state);
                 show_glyph_preview(ui, state);
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -187,6 +193,7 @@ fn show_region_picker(ui: &mut Ui, state: &mut BuilderState) {
                     pick = Some(r.id.clone());
                 }
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some(id) = pick {
         state.selection.region_id = Some(id);
@@ -206,7 +213,7 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
     let region = state.sector.regions[idx].clone();
     let id = region.id.clone();
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(region.name.clone()).strong());
             ui.label(RichText::new(format!("id: {id}")).color(palette::chrome_text_dim()))
                 .on_hover_text("Stable identifier (schema: id) — used by saved files and the map.");
@@ -299,15 +306,15 @@ fn show_region_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
                         .map(|h| format!("({},{})", h.q, h.r))
                         .collect::<Vec<_>>()
                         .join("");
-                    ui.label(RichText::new(preview).monospace().color(palette::chrome_text_dim()));
-                    if region.hexes.len() > 20 {
-                        ui.label(format!("(+{} more)", region.hexes.len() - 20));
-                    }
+                    let more = region.hexes.len().saturating_sub(20);
+                    let more = if more > 0 { format!(" (+{more} more)") } else { String::new() };
+                    let list = RichText::new(preview + &more).monospace();
+                    ui.add(egui::Label::new(list.color(palette::chrome_text_dim())).wrap());
                 }
             },
         );
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button("🗑  Clear hexes")
                 .on_hover_text("Empty this region's painted cells (keeps the region)")
@@ -388,7 +395,7 @@ fn show_grow_seeded(ui: &mut Ui, state: &mut BuilderState) {
             },
         );
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mode_label = if state.selection.region_id.is_some() {
                 "Grow will replace the selected region's hexes"
             } else {
@@ -483,7 +490,7 @@ fn show_route_effects(ui: &mut Ui, state: &mut BuilderState) {
             ui.colored_label(palette::warning(), format!("↓ worse: {degrade}"));
             ui.colored_label(palette::success(), format!("↑ better: {upgrade}"));
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     affected > 0,
@@ -701,6 +708,15 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
                         }
                     }
                 });
+                if ui
+                    .button(RichText::new("×").color(palette::danger()))
+                    .clicked()
+                {
+                    remove_idx = Some(i);
+                }
+            });
+            // On a line of its own, or the panel takes the room of the region beside it.
+            ui.horizontal(|ui| {
                 ui.label("weight")
                     .on_hover_text("Relative likelihood of this phenomenon (schema: weight).");
                 changed |= ui
@@ -729,19 +745,13 @@ fn show_regions_config_editor(ui: &mut Ui, state: &mut BuilderState) {
                     }
                     crate::builder::panels::persistent_text_clear(ui, label_key);
                 }
-                if ui
-                    .button(RichText::new("×").color(palette::danger()))
-                    .clicked()
-                {
-                    remove_idx = Some(i);
-                }
             });
         }
         if let Some(i) = remove_idx {
             cfg.conditions.remove(i);
             changed = true;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button("➕  Add phenomenon")
                 .on_hover_text("Add another phenomenon to the generation mix")

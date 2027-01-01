@@ -355,7 +355,7 @@ fn show_g2_seed_lock(ui: &mut Ui, state: &mut BuilderState) {
                 );
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button("🎲  Re-roll")
                 .on_hover_text("Draw a fresh seed (or keep it when locked) and rebuild the preview")

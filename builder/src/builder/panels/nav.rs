@@ -204,6 +204,7 @@ pub fn show_nav_rail(ui: &mut egui::Ui, state: &mut BuilderState) {
                     );
                 });
             }
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -262,7 +263,8 @@ fn cluster_of(tab: BuilderTab) -> Option<&'static str> {
 pub fn show_active_panel(ui: &mut egui::Ui, state: &mut BuilderState) {
     let held = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
     state.drag_step = held.then(|| state.drag_step.unwrap_or(usize::MAX));
-    match state.active_tab {
+    // With an id of its own each tab keeps its own scroll position.
+    ui.push_id(state.active_tab, |ui| match state.active_tab {
         BuilderTab::Project => project::show(ui, state),
         BuilderTab::Map => map::show(ui, state),
         BuilderTab::System => system::show(ui, state),
@@ -294,7 +296,7 @@ pub fn show_active_panel(ui: &mut egui::Ui, state: &mut BuilderState) {
         // `validation_report` directly for an always-visible summary.
         BuilderTab::Validation => validation::show(ui, state),
         BuilderTab::Invariants => invariants_panel::show(ui, state),
-    }
+    });
 }
 
 #[cfg(test)]

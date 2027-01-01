@@ -194,6 +194,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut BuilderState) {
                 claims::show_world_list(col!(), state);
                 let _ = next; // final col!() bump is intentionally unread
             });
+            ui_kit::follow_focus(ui);
         });
 }
 
@@ -317,7 +318,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                         .dominance_locked
                         .contains(&(world_id.clone(), p.faction_id.clone()));
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let label = factions
                                 .iter()
                                 .find(|(fid, _)| fid == &p.faction_id)
@@ -344,7 +345,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             ui.label("Influence:")
                                 .on_hover_text("How strong this faction is here (schema: influence).");
                             ui_kit::combo(
-                                ("c1_tier", p.faction_id.as_str()),
+                                ("c1_tier", i),
                                 influence_label(edit.influence),
                             )
                             .show_ui(ui, |ui| {
@@ -367,7 +368,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             RichText::new("Presence by dimension (0–100)")
                                 .color(palette::chrome_text_dim()),
                         );
-                        egui::Grid::new(("c1_dim", p.faction_id.as_str()))
+                        egui::Grid::new(("c1_dim", i))
                             .num_columns(2)
                             .spacing([8.0, 2.0])
                             .show(ui, |ui| {
@@ -394,7 +395,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             });
 
                         // §C3 dominance picker + manual lock.
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label("Dominance:").on_hover_text(
                                 "How firmly this faction holds the world (schema: dominance). Follows the dimensions when you change them, unless you lock it.",
                             );
@@ -405,7 +406,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                             }
                             let was_locked = locked;
                             ui_kit::combo(
-                                ("c3_dom", p.faction_id.as_str()),
+                                ("c3_dom", i),
                                 dominance_label(edit.dominance),
                             )
                             .show_ui(ui, |ui| {
@@ -444,6 +445,7 @@ fn show_world_presence_editor(ui: &mut Ui, state: &mut BuilderState) {
                     }
                     ui.add_space(2.0);
                 }
+                ui_kit::follow_focus(ui);
             });
 
         // Apply lock toggles to side-table first.
@@ -545,7 +547,7 @@ fn show_add_presence_row(
     };
     let mut buf: Buf = ui.data_mut(|d| d.get_temp::<Buf>(buf_id).unwrap_or(default));
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Add faction:");
         let label = candidates
             .iter()
@@ -555,7 +557,8 @@ fn show_add_presence_row(
         if !candidates.iter().any(|(fid, _)| fid == &buf.faction) {
             buf.faction = candidates[0].0.clone();
         }
-        ui_kit::combo(("c2_fac", world_id.as_str()), label).show_ui(ui, |ui| {
+        let list = ui_kit::combo(("c2_fac", world_id.as_str()), label);
+        list.truncate().show_ui(ui, |ui| {
             for (fid, n) in &candidates {
                 if ui
                     .selectable_label(&buf.faction == fid, n)
@@ -566,6 +569,8 @@ fn show_add_presence_row(
                 }
             }
         });
+        // A list does not go to the next line by itself.
+        ui.end_row();
         ui_kit::combo(("c2_tier", world_id.as_str()), influence_label(buf.tier)).show_ui(
             ui,
             |ui| {
@@ -808,7 +813,7 @@ fn show_power_profile_preview(ui: &mut Ui, state: &mut BuilderState) {
                 );
                 return;
             }
-            egui::ScrollArea::vertical()
+            egui::ScrollArea::both()
                 .id_salt("c6_scroll")
                 .max_height(220.0)
                 .show(ui, |ui| {
@@ -929,7 +934,7 @@ fn show_contested_summary(ui: &mut Ui, state: &mut BuilderState) {
                         );
                         let wid = w.id.clone();
                         let sys_id = state.sector.systems[si].id.clone();
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui
                                 .small_button("🌐 Open world")
                                 .on_hover_text("Jump to this world in the WORLD tab")
@@ -943,6 +948,7 @@ fn show_contested_summary(ui: &mut Ui, state: &mut BuilderState) {
                             ui.label(RichText::new(label).color(palette::warning()));
                         });
                     }
+                    ui_kit::follow_focus(ui);
                 });
         },
     );
@@ -988,14 +994,15 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                 ui,
                 "Rewrite every claim of one kind held by a faction into another kind, across all worlds, in one step.",
             );
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Faction:");
                 let label = factions
                     .iter()
                     .find(|(fid, _)| fid == &buf.faction)
                     .map(|(_, n)| n.clone())
                     .unwrap_or_else(|| "(none)".into());
-                ui_kit::combo("cl4_faction", label).show_ui(ui, |ui| {
+                let list = ui_kit::combo("cl4_faction", label);
+                list.truncate().show_ui(ui, |ui| {
                     for (fid, n) in &factions {
                         if ui
                             .selectable_label(&buf.faction == fid, n)
@@ -1006,6 +1013,8 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                         }
                     }
                 });
+                // A list does not go to the next line by itself.
+                ui.end_row();
                 ui.label("From:");
                 ui_kit::combo("cl4_from", claim_label(buf.from)).show_ui(ui, |ui| {
                     for k in CLAIM_TYPES {
@@ -1013,6 +1022,7 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
                             .on_hover_text(format!("schema: {}", k.as_slug()));
                     }
                 });
+                ui.end_row();
                 ui.label("Into:");
                 ui_kit::combo("cl4_to", claim_label(buf.to)).show_ui(ui, |ui| {
                     for k in CLAIM_TYPES {
@@ -1023,7 +1033,7 @@ fn show_bulk_convert(ui: &mut Ui, state: &mut BuilderState) {
             });
 
             let matches = count_bulk_matches(state, &buf.faction, buf.from);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!("{matches} matching claim(s)"))
                         .color(palette::chrome_text_dim()),

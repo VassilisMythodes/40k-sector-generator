@@ -71,6 +71,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
                 show_hidden_routes_panel(ui, state);
                 ui.separator();
                 show_ensure_connected(ui, state);
+                ui_kit::follow_focus(ui);
             });
     });
 }
@@ -152,24 +153,30 @@ fn show_route_roster(ui: &mut Ui, state: &mut BuilderState) {
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             for route in &state.sector.routes {
-                let sel = current.as_ref() == Some(&route.id);
-                // §BEAUTY: animated selectable plate; the stability dot keeps its
-                // meaning-carrying colour and tooltip inside the plate content.
-                let (resp, _) = card::selectable_plate(ui, ("route_row", &route.id), sel, |ui| {
-                    ui.label(RichText::new("●").color(palette::stability_color(route.stability)))
-                        .on_hover_text(format!("Travel danger: {}", route.stability.as_slug()));
-                    ui.label(RichText::new(format!(
-                        "{} → {}  ({} hops)",
-                        route.from_system_id, route.to_system_id, route.distance
-                    )));
+                ui_kit::list_entry(ui, "route_row", |ui| {
+                    let sel = current.as_ref() == Some(&route.id);
+                    // §BEAUTY: animated selectable plate; the stability dot keeps its
+                    // meaning-carrying colour and tooltip inside the plate content.
+                    let (resp, _) =
+                        card::selectable_plate(ui, ("route_row", &route.id), sel, |ui| {
+                            ui.label(
+                                RichText::new("●").color(palette::stability_color(route.stability)),
+                            )
+                            .on_hover_text(format!("Travel danger: {}", route.stability.as_slug()));
+                            ui.label(RichText::new(format!(
+                                "{} → {}  ({} hops)",
+                                route.from_system_id, route.to_system_id, route.distance
+                            )));
+                        });
+                    if resp
+                        .on_hover_text(format!("Route id: {}", route.id))
+                        .clicked()
+                    {
+                        pick = Some(route.id.clone());
+                    }
                 });
-                if resp
-                    .on_hover_text(format!("Route id: {}", route.id))
-                    .clicked()
-                {
-                    pick = Some(route.id.clone());
-                }
             }
+            ui_kit::follow_focus(ui);
         });
     if let Some(id) = pick {
         state.selection.route_id = Some(id);
@@ -300,7 +307,10 @@ fn show_route_inspector(ui: &mut Ui, state: &mut BuilderState, idx: usize) {
         });
 
         ui_kit::collapsing_section(ui, "route_control", "Who controls this lane", false, |ui| {
-            show_controls_editor(ui, state, &mut draft)
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                show_controls_editor(ui, state, &mut draft);
+                ui_kit::follow_focus(ui);
+            });
         });
     });
 
@@ -896,7 +906,12 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
             );
 
             ui.separator();
-            changed |= show_route_modifiers(ui, rules);
+            let modifiers = egui::ScrollArea::horizontal().show(ui, |ui| {
+                let changed = show_route_modifiers(ui, rules);
+                ui_kit::follow_focus(ui);
+                changed
+            });
+            changed |= modifiers.inner;
         }
 
         if changed {
@@ -1151,6 +1166,7 @@ fn show_hidden_routes_panel(ui: &mut Ui, state: &mut BuilderState) {
                             }
                         }
                     }
+                    ui_kit::follow_focus(ui);
                 });
 
             ui.horizontal_wrapped(|ui| {
