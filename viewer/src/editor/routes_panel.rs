@@ -2,7 +2,7 @@
 
 use egui::{RichText, Ui};
 
-use sectorforge::ids::SystemId;
+use sectorforge::ids::{route_id, SystemId};
 use sectorforge::random_sector::MAX_CUSTOM_DIM;
 use sectorforge::sector_model::{hex_distance, HexCoord, RouteStability, RouteType};
 
@@ -79,6 +79,7 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
             }
         });
         if moved {
+            route.id = route_id(&route.from_system_id, &route.to_system_id);
             let at = |id: &SystemId| Some(systems.iter().find(|s| s.id == *id)?.coord);
             if let (Some(from), Some(to)) = (at(&route.from_system_id), at(&route.to_system_id)) {
                 route.distance = hex_distance(from, to);
@@ -144,11 +145,7 @@ pub(crate) fn show_routes(ui: &mut Ui, state: &mut EditorState) {
         }
     }
 
-    // Refresh IDs after potential FROM/TO changes so they stay unique-ish.
     if dirty {
-        for r in &mut sector.routes {
-            r.id = sectorforge::ids::route_id(&r.from_system_id, &r.to_system_id);
-        }
         state.mark_dirty();
     }
     if let Some(p) = new_pick {
@@ -223,25 +220,28 @@ mod tests {
         let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
         sector.add_route(&a, &b, kind, stability).unwrap();
         sector.add_route(&a, &first, kind, stability).unwrap();
-        sector.routes[1].distance = 7; // set by hand
-        let distances = |keys: &[Event]| {
+        // Trade and history name a hidden lane by an id of its own.
+        let other = ("route-smuggling".into(), 7);
+        (sector.routes[1].id, sector.routes[1].distance) = other.clone();
+        let routes = |keys: &[Event]| -> Vec<_> {
             let mut state = EditorState::default();
             state.set_sector(sector.clone(), None);
             feed(keys, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| show_routes(ui, &mut state));
             });
-            let routes = state.sector.unwrap().routes;
-            [routes[0].distance, routes[1].distance]
+            let routes = state.sector.unwrap().routes.into_iter();
+            routes.map(|r| (r.id, r.distance)).collect()
         };
         let (tab, space) = (key(Key::Tab), key(Key::Space));
 
         // FROM is the first field. Its first entry is the system in the far corner.
         let choose = [&tab, &space, &tab, &tab, &space].map(Clone::clone);
-        assert_eq!(distances(&choose), [118, 7]);
+        let moved = (route_id(&first, &b), 118);
+        assert_eq!(routes(&choose), [moved, other.clone()]);
 
         // DIST is the seventh field.
         let mut write = vec![tab; 7];
         write.push(Event::Text("119".into()));
-        assert_eq!(distances(&write), [119, 7]);
+        assert_eq!(routes(&write), [(route_id(&a, &b), 119), other]);
     }
 }
