@@ -1,5 +1,5 @@
 #[cfg(not(target_arch = "wasm32"))]
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::atomic::Ordering};
 
 #[cfg(target_arch = "wasm32")]
 mod page;
@@ -8,6 +8,8 @@ use camino::Utf8PathBuf;
 use clap::Parser;
 use sectorforge::ids::FactionId;
 use sectorforge_builder::builder::open_project;
+#[cfg(not(target_arch = "wasm32"))]
+use sectorforge_builder::builder::preferences;
 use sectorforge_builder::builder::state::BuilderTab;
 use sectorforge_builder::BuilderApp;
 use sectorforge_gui_core::theme::Theme;
@@ -101,10 +103,8 @@ fn main() -> ExitCode {
     // a breadcrumb to the OS temp dir first. See `gui-core/src/diagnostics.rs`.
     sectorforge_gui_core::diagnostics::install_panic_hook("builder");
     let cli = Cli::parse();
-    if cli.screenshot.is_some() {
-        // Without a home folder the capture stays out of the user's recent projects.
-        std::env::remove_var("HOME");
-    }
+    // The project of a capture stays out of the user's recent projects.
+    preferences::OFF.store(cli.screenshot.is_some(), Ordering::Relaxed);
     let app = match open(&cli) {
         Ok(app) => app,
         Err(e) => {

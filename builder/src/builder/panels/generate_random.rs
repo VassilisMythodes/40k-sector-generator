@@ -310,9 +310,10 @@ fn show_progress(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
         .button("Cancel")
         .on_hover_text("Stop generating and close — anything created so far is discarded");
     if keys.cancel(&cancel) {
-        // Detach the worker (it finishes in the background; its result is
-        // dropped on the next pump because the revision no longer matches) and
-        // close the wizard — `show_modal` only dismisses via `state.feedback.modal`.
+        // Detach the worker (it finishes in the background and removes its
+        // folder; its result is dropped on the next pump because the revision no
+        // longer matches) and close the wizard — `show_modal` only dismisses via
+        // `state.feedback.modal`.
         state.random_gen.cancel();
         state.feedback.modal = None;
         dismiss = true;
