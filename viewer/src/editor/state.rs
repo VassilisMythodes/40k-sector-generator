@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use sectorforge::ids::{FactionId, SystemId, WorldId};
 use sectorforge::sector_model::{GeneratedRoute, GeneratedSector, HexCoord, SystemKind};
+use sectorforge::MutationError;
 use sectorforge_gui_core::dialogs;
 
 use crate::sector_view::SectorMapCache;
@@ -181,6 +182,14 @@ impl EditorState {
         self.revision = self.revision.wrapping_add(1);
         // Sector mutated — drop the stale editor map render cache (AREA_F F4).
         self.map_cache = None;
+    }
+
+    /// Notes that the sector has changed, or says why it has not.
+    pub(crate) fn finish<T>(&mut self, edit: Result<T, MutationError>) {
+        match edit {
+            Ok(_) => self.mark_dirty(),
+            Err(e) => self.dialog = Dialog::Message(format!("Nothing changed: {e}.")),
+        }
     }
 
     /// Deletes a system, unless the user wants to keep it.

@@ -1153,6 +1153,44 @@ fn deriving_the_economy_changes_no_world() {
     assert!(systems(&s) == before);
 }
 
+#[test]
+fn undo_brings_back_what_the_figures_and_the_chronicle_said() {
+    let mut s = crate::builder::smoke_test::generated();
+    let rest = |s: &BuilderState| {
+        let s = &s.sector;
+        let rest = (&s.factions, &s.economy, &s.power_projection, &s.chronicle);
+        serde_json::to_string(&rest).unwrap()
+    };
+    let before = rest(&s);
+    let route = s.sector.routes[0].clone();
+    let sys = s.system_by_id(&route.from_system_id).unwrap().clone();
+    let removals = [
+        BuilderCommand::RemoveRoute {
+            id: route.id,
+            before: None,
+        },
+        BuilderCommand::RemoveWorld {
+            world: sys.worlds[0].id.clone(),
+            before: None,
+            parent_system: None,
+            parent_position: None,
+        },
+        BuilderCommand::RemoveSystem {
+            id: sys.id,
+            before: None,
+            removed_routes: Vec::new(),
+        },
+    ];
+    for cmd in removals {
+        s.run(cmd).unwrap();
+    }
+    assert!(rest(&s) != before);
+    while s.command_cursor > 0 {
+        s.undo().unwrap();
+    }
+    assert!(rest(&s) == before);
+}
+
 /// Gap 201 (H) — undo AND redo re-invalidate exactly `cmd.dep_classes()`. An
 /// AddRoute's dep_classes() == [Routes] => stales Hooks but not Personae, on
 /// both the undo and redo legs. Recompute AFTER the edit so the fingerprint is

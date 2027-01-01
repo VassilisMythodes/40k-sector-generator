@@ -493,11 +493,6 @@ impl App {
             self.export_status = "no sector loaded".into();
             return;
         };
-        let route_id = sectorforge::ids::route_id(&from, &to);
-        if sector.routes.iter().any(|r| r.id == route_id) {
-            self.export_status = format!("route {} already exists", route_id);
-            return;
-        }
         // F11: route construction (canonical id, endpoint validation, distance from
         // endpoint coords, manifest bump) lives once in `GeneratedSector::add_route`
         // — a default StableWarpLane/Stable lane, matching the old `empty_route`.

@@ -128,10 +128,13 @@ pub(crate) fn follow_focus(ui: &Ui) {
 pub(crate) fn feed(events: &[egui::Event], mut window: impl FnMut(&egui::Context)) {
     let ctx = egui::Context::default();
     for event in events {
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             events: vec![event.clone()],
             ..Default::default()
         };
+        if let egui::Event::Key { modifiers, .. } = event {
+            input.modifiers = *modifiers;
+        }
         let _ = ctx.run(input, &mut window);
     }
 }

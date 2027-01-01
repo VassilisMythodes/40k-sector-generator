@@ -188,36 +188,29 @@ pub(crate) fn show_map(ui: &mut Ui, state: &mut EditorState) {
             }
             ClickAction::AddRoute(from, to) => {
                 if let Some(sector) = state.sector.as_mut() {
-                    // F11: shared route construction (canonical id, dedup, distance
-                    // from endpoint coords) — a default StableWarpLane/Stable lane,
-                    // matching the old `empty_route` + recompute.
-                    if sector
-                        .add_route(
-                            &from,
-                            &to,
-                            sectorforge::sector_model::RouteType::StableWarpLane,
-                            sectorforge::sector_model::RouteStability::Stable,
-                        )
-                        .is_ok()
-                    {
-                        dirty = true;
-                    }
+                    let added = sector.add_route(
+                        &from,
+                        &to,
+                        sectorforge::sector_model::RouteType::StableWarpLane,
+                        sectorforge::sector_model::RouteStability::Stable,
+                    );
+                    state.finish(added);
                 }
             }
             ClickAction::RoutePick(idx, ep, sys_id) => {
-                if let Some(sector) = state.sector.as_mut() {
-                    if let Some(route) = sector.routes.get_mut(idx) {
-                        match ep {
-                            RouteEndpoint::From => route.from_system_id = sys_id,
-                            RouteEndpoint::To => route.to_system_id = sys_id,
-                        }
-                        route.id =
-                            sectorforge::ids::route_id(&route.from_system_id, &route.to_system_id);
-                    }
-                    sector.recompute_route_distances();
-                }
                 state.route_pick = None;
-                dirty = true;
+                let moved = state.sector.as_mut().and_then(|sector| {
+                    let route = sector.routes.get(idx)?;
+                    let (from, to) = (route.from_system_id.clone(), route.to_system_id.clone());
+                    let (from, to) = match ep {
+                        RouteEndpoint::From => (sys_id, to),
+                        RouteEndpoint::To => (from, sys_id),
+                    };
+                    Some(sector.move_route(idx, &from, &to))
+                });
+                if let Some(moved) = moved {
+                    state.finish(moved);
+                }
             }
         }
     }
@@ -307,5 +300,34 @@ mod tests {
             left(|q| q.contains("Solace with its worlds (1) and routes (1)")),
             1
         );
+    }
+
+    #[test]
+    fn a_route_that_the_map_cannot_make_has_a_reason() {
+        let mut sector = empty_sector("t", "T", "s", 8, 8);
+        let hexes = [0, 2, 4].map(|q| HexCoord { q, r: 0 });
+        let ids = hexes.map(|hex| sector.add_system(hex, "S").unwrap());
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        sector.add_route(&ids[0], &ids[1], kind, stability).unwrap();
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        // Where the only route leads, and whether there is a reason.
+        let after = |state: &mut EditorState, clicks: &[HexCoord]| {
+            state.dialog = Dialog::None;
+            click(state, clicks);
+            let [route] = &state.sector.as_ref().unwrap().routes[..] else {
+                panic!("there is not one route");
+            };
+            let reason = matches!(state.dialog, Dialog::Message(_));
+            (route.to_system_id.clone(), reason)
+        };
+
+        state.tool = SectorEditTool::AddRoute;
+        assert_eq!(after(&mut state, &hexes[..2]), (ids[1].clone(), true));
+        state.tool = SectorEditTool::Select;
+        state.route_pick = Some((0, RouteEndpoint::To));
+        assert_eq!(after(&mut state, &hexes[..1]), (ids[1].clone(), true));
+        state.route_pick = Some((0, RouteEndpoint::To));
+        assert_eq!(after(&mut state, &hexes[2..]), (ids[2].clone(), false));
     }
 }

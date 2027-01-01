@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
+use serde::{Deserialize, Serialize};
 
 use crate::errors::SectorError;
 use crate::sector_model::{GeneratedRoute, GeneratedSector, GeneratedWorld, RouteStability};
@@ -456,6 +457,87 @@ fn friction_for(r: &GeneratedRoute) -> f32 {
         - (max_interdiction / ROUTE_INTERDICTION_DIVISOR).clamp(0.0, ROUTE_INTERDICTION_MAX_MALUS);
     f *= 1.0 + (max_patrol / ROUTE_PATROL_DIVISOR).clamp(0.0, ROUTE_PATROL_MAX_BONUS);
     f.clamp(0.0, 1.5)
+}
+
+/// Rows taken out of a list, each with its place.
+type Taken<T> = Vec<(usize, T)>;
+
+/// What [`EconomyReport::take_out`] has taken out.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct TakenRows {
+    enabled: bool,
+    worlds: Taken<WorldEconomy>,
+    systems: Taken<SystemEconomy>,
+    routes: Taken<RouteEconomy>,
+    edges: Taken<DependencyEdge>,
+}
+
+fn take<T>(rows: &mut Vec<T>, gone: impl Fn(&T) -> bool) -> Taken<T> {
+    let places: Vec<usize> = (0..rows.len()).filter(|&i| gone(&rows[i])).collect();
+    let places = places.into_iter().rev();
+    places.map(|i| (i, rows.remove(i))).collect()
+}
+
+fn put_back<T: Clone>(rows: &mut Vec<T>, taken: &Taken<T>) {
+    for (i, row) in taken.iter().rev() {
+        rows.insert((*i).min(rows.len()), row.clone());
+    }
+}
+
+impl EconomyReport {
+    /// Takes out the rows that name a system, world or route that is gone.
+    pub(crate) fn take_out(&mut self, gone: impl Fn(&str) -> bool) -> TakenRows {
+        let ends = |from: &str, to: &str| gone(from) || gone(to);
+        let taken = TakenRows {
+            enabled: self.enabled,
+            worlds: take(&mut self.worlds, |w| ends(&w.system_id, &w.world_id)),
+            systems: take(&mut self.systems, |s| gone(&s.system_id)),
+            routes: take(&mut self.routes, |r| {
+                gone(&r.route_id) || ends(&r.from_system_id, &r.to_system_id)
+            }),
+            edges: take(&mut self.dependency_edges, |e| {
+                e.route_id.as_ref().is_some_and(|r| gone(r))
+                    || ends(&e.from_system_id, &e.to_system_id)
+            }),
+        };
+        self.enabled &= !self.worlds.is_empty();
+        self.sum_up(&taken);
+        taken
+    }
+
+    pub(crate) fn put_back(&mut self, taken: &TakenRows) {
+        put_back(&mut self.worlds, &taken.worlds);
+        put_back(&mut self.systems, &taken.systems);
+        put_back(&mut self.routes, &taken.routes);
+        put_back(&mut self.dependency_edges, &taken.edges);
+        self.enabled = taken.enabled;
+        self.sum_up(taken);
+    }
+
+    /// Sums up the sector and the systems that `changed` has worlds of.
+    fn sum_up(&mut self, changed: &TakenRows) {
+        if changed.worlds.is_empty() && changed.systems.is_empty() {
+            return;
+        }
+        let has_changed = |s: &&mut SystemEconomy| {
+            let mut worlds = changed.worlds.iter();
+            worlds.any(|(_, w)| w.system_id == s.system_id)
+        };
+        for s in self.systems.iter_mut().filter(has_changed) {
+            (s.vector, s.strategic_output) = Default::default();
+            for w in self.worlds.iter().filter(|w| w.system_id == s.system_id) {
+                s.vector.add_assign(&w.vector);
+                s.strategic_output.add_assign(&w.strategic_output);
+            }
+            s.surplus_resources = resource_keys_where(&s.vector, |v| v >= 20.0);
+            s.shortage_resources = resource_keys_where(&s.vector, |v| v <= -20.0);
+        }
+        (self.sector_balance, self.strategic_output) = Default::default();
+        for s in &self.systems {
+            self.sector_balance.add_assign(&s.vector);
+            self.strategic_output.add_assign(&s.strategic_output);
+        }
+    }
 }
 
 /// §12 stability nudge: increase `famine_or_resource_stress` on every world

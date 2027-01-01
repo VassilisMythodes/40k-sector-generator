@@ -247,11 +247,12 @@ impl eframe::App for App {
 
         self.handle_export_job();
         self.handle_generate_job();
-        self.handle_save_key(ctx);
         self.ask_before_closing(ctx);
 
         layout::draw_top_bar(self, ctx);
         layout::draw_main_view(self, ctx);
+        // Last, because a field can take over what was typed in it only now.
+        self.handle_save_key(ctx);
 
         self.draw_preset_gallery(ctx);
         self.draw_export_dialog(ctx);
