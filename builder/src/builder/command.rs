@@ -12,7 +12,7 @@ use super::data_catalogs::CatalogSnapshot;
 use super::derivation_cache::DepClass;
 use sectorforge::archetypes::ArchetypeState;
 use sectorforge::conflict::ConflictState;
-use sectorforge::history::SectorChronicle;
+use sectorforge::history::{HistoryEvent, SectorChronicle};
 use sectorforge::ids::{FactionId, RouteId, SystemId, WorldId};
 use sectorforge::intel::SystemIntel;
 use sectorforge::orbital_assets::{BlockadeReport, OrbitalAsset};
@@ -332,13 +332,18 @@ pub enum BuilderCommand {
         before: Option<Box<GeneratedSystem>>,
         after: Box<GeneratedSystem>,
     },
-    /// §R4 (XC-2 / §H): replace the sector chronicle. The HISTORY tab clones
-    /// `sector.chronicle`, applies the edit (event field change, delete,
-    /// manual pin, or wizard add), and dispatches this so chronicle edits are
-    /// undoable. `before` is captured on `apply`.
+    /// §R4 (XC-2 / §H6): replace the sector chronicle, as "Regenerate chronicle"
+    /// does. `before` is captured on `apply`.
     EditChronicle {
         before: Option<Box<SectorChronicle>>,
         after: Box<SectorChronicle>,
+    },
+    /// §H4 / §H5: add (`before` is none), change or remove (`after` is none) one
+    /// event of the chronicle. `index` is its place, in case it is not there yet.
+    EditEvent {
+        index: usize,
+        before: Option<Box<HistoryEvent>>,
+        after: Option<Box<HistoryEvent>>,
     },
     /// §R4 (XC-2 / CTL-4): replace many worlds in a single undo step — the
     /// CONTROL "bulk convert claim type" action rewrites claims across every
@@ -480,6 +485,22 @@ fn update_presence(
     }
 }
 
+/// Puts `new` in the place of `old`, or at `index` when the chronicle has no such event.
+fn replace_event(
+    sector: &mut GeneratedSector,
+    index: usize,
+    old: &Option<Box<HistoryEvent>>,
+    new: &Option<Box<HistoryEvent>>,
+) {
+    let events = &mut sector.chronicle.events;
+    let found = old
+        .as_ref()
+        .and_then(|old| events.iter().position(|e| e.id == old.id));
+    let start = found.unwrap_or(index.min(events.len()));
+    let end = start + usize::from(found.is_some());
+    events.splice(start..end, new.as_deref().cloned());
+}
+
 /// Puts `new` in the place of the system `id`, and returns that one.
 fn replace_system(
     sector: &mut GeneratedSector,
@@ -611,7 +632,6 @@ impl BuilderCommand {
             | Self::AdvanceConflictTicks { .. }
             | Self::EditWorld { .. }
             | Self::EditSystem { .. }
-            | Self::EditChronicle { .. }
             | Self::BulkEditWorlds { .. }
             | Self::DeriveBaselineIntel { .. } => &[D::SystemsWorlds],
             // A coalesced catalog edit can touch *any* of the 13 config mirrors
@@ -622,6 +642,8 @@ impl BuilderCommand {
             // *all* derivations — the broadest, safe over-invalidation. Precise
             // per-catalog classing is unnecessary here (correctness > precision).
             Self::EditCatalog { .. } => &[D::SystemsWorlds],
+            // Nothing is derived from the chronicle.
+            Self::EditChronicle { .. } | Self::EditEvent { .. } => &[],
         }
     }
 
@@ -999,6 +1021,14 @@ impl BuilderCommand {
                 sector.chronicle = (**after).clone();
                 Ok(())
             }
+            Self::EditEvent {
+                index,
+                before,
+                after,
+            } => {
+                replace_event(sector, *index, before, after);
+                Ok(())
+            }
             Self::BulkEditWorlds { before, after } => {
                 before.clear();
                 for (wid, new_w) in after.iter() {
@@ -1285,6 +1315,14 @@ impl BuilderCommand {
                 if let Some(prev) = before {
                     sector.chronicle = (**prev).clone();
                 }
+                Ok(())
+            }
+            Self::EditEvent {
+                index,
+                before,
+                after,
+            } => {
+                replace_event(sector, *index, after, before);
                 Ok(())
             }
             Self::ApplyFactionPower { before, .. } => {
@@ -1600,6 +1638,11 @@ pub(crate) mod tests {
                 before: None,
                 after: Box::new(s.chronicle.clone()),
             },
+            BuilderCommand::EditEvent {
+                index: 0,
+                before: None,
+                after: None,
+            },
             BuilderCommand::BulkEditWorlds {
                 before: Vec::new(),
                 after: Vec::new(),
@@ -1621,7 +1664,8 @@ pub(crate) mod tests {
         (s, all)
     }
 
-    /// D-S1/D3: every variant must classify into a *non-empty* dependency set.
+    /// D-S1/D3: every variant must classify into a *non-empty* dependency set,
+    /// except those that only touch the chronicle.
     /// The exhaustive `match` already forces an arm per variant, but cannot
     /// catch an arm that returns `&[]` (which would silently skip derivation
     /// invalidation). Constructing one of each also documents the full command
@@ -1631,13 +1675,18 @@ pub(crate) mod tests {
         let (_s, all) = all_variants();
         assert_eq!(
             all.len(),
-            37,
+            38,
             "add the new BuilderCommand variant to this exhaustive list"
         );
         for cmd in &all {
-            assert!(
-                !cmd.dep_classes().is_empty(),
-                "{cmd:?} returned an empty dep_classes() — derivations would never invalidate"
+            let chronicle = matches!(
+                cmd,
+                BuilderCommand::EditChronicle { .. } | BuilderCommand::EditEvent { .. }
+            );
+            assert_eq!(
+                cmd.dep_classes().is_empty(),
+                chronicle,
+                "{cmd:?}: derivations must invalidate, unless only the chronicle changes"
             );
         }
     }
@@ -2391,6 +2440,59 @@ pub(crate) mod tests {
         assert_eq!(s.chronicle.events.len(), 1);
         cmd.revert(&mut s).unwrap();
         assert!(s.chronicle.events.is_empty());
+    }
+
+    #[test]
+    fn edit_event_adds_changes_and_removes_one_event() {
+        use sectorforge::history::{EventKind, HistoryAnchor, HistoryEvent};
+        let event = |id: &str| {
+            Box::new(HistoryEvent {
+                id: id.into(),
+                date: "M41.000".into(),
+                era_id: String::new(),
+                era_label: String::new(),
+                relative_year: 0,
+                anchor: HistoryAnchor::Sector,
+                kind: EventKind::Foundation,
+                summary: String::new(),
+                narrative: String::new(),
+                factions: Vec::new(),
+                entities: Vec::new(),
+                consequences: Vec::new(),
+                weight: 10,
+                manual: true,
+            })
+        };
+        let mut s = empty();
+        s.chronicle.events = ["a", "b", "c"].map(|id| *event(id)).to_vec();
+        let shown = |s: &GeneratedSector| {
+            let events = s.chronicle.events.iter();
+            events
+                .map(|e| format!("{}{}", e.id, e.weight))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut heavier = event("b");
+        heavier.weight = 90;
+        for (index, before, after, result) in [
+            (1, None, Some(event("new")), "a10 new10 b10 c10"),
+            (1, Some(event("b")), Some(heavier), "a10 b90 c10"),
+            (1, Some(event("b")), None, "a10 c10"),
+            // The event moved since the command was made.
+            (0, Some(event("c")), None, "a10 b10"),
+        ] {
+            let mut cmd = BuilderCommand::EditEvent {
+                index,
+                before,
+                after,
+            };
+            cmd.apply(&mut s).unwrap();
+            assert_eq!(shown(&s), result);
+            cmd.revert(&mut s).unwrap();
+            if index == 1 {
+                assert_eq!(shown(&s), "a10 b10 c10");
+            }
+        }
     }
 
     #[test]

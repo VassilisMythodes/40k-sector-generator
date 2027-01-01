@@ -332,3 +332,26 @@ fn route_rules_and_world_data_can_be_taken_back() {
         assert_eq!(before, catalogs(&state), "{section}");
     }
 }
+
+#[test]
+fn a_long_chronicle_is_only_laid_out_where_it_is_in_view() {
+    let mut state = generated();
+    let event = state.sector.chronicle.events[0].clone();
+    let number = |n| {
+        let mut event = event.clone();
+        event.id = format!("event {n}");
+        event
+    };
+    state.sector.chronicle.events = (0..5000).map(number).collect();
+    state.active_tab = BuilderTab::History;
+    let ctx = egui::Context::default();
+    click(&ctx, &mut state, "✏  Edit");
+    assert_eq!(state.selection.history_event.as_deref(), Some("event 0"));
+    let widgets = ctx.viewport(|v| v.prev_pass.used_ids.len());
+    assert!(widgets < 1000, "{widgets} widgets");
+
+    click(&ctx, &mut state, "🗑  Delete");
+    assert_eq!(state.sector.chronicle.events.len(), 4999);
+    state.undo().unwrap();
+    assert_eq!(state.sector.chronicle.events[0].id, "event 0");
+}

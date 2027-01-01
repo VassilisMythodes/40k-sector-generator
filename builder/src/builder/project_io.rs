@@ -385,7 +385,7 @@ pub fn open_project(project_dir: &Utf8Path) -> Result<BuilderState, BuilderError
     if let Some(fault) = size_fault(&state.config.generation) {
         let fix = "Correct the size in PROJECT, under Generation.";
         let map = if state.sector.systems.is_empty() {
-            " The empty map takes it over when you save the project and open it again."
+            " The empty map gets the new size when you save the project and open it again."
         } else {
             ""
         };

@@ -1988,7 +1988,7 @@ mod apply_revert_identity {
         // drifts, the brief's "EVERY variant" guarantee has silently shrunk.
         assert_eq!(
             variants.len(),
-            37,
+            38,
             "all_variants() must cover every BuilderCommand variant"
         );
 
