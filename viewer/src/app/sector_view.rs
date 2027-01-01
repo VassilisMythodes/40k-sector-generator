@@ -36,7 +36,7 @@ impl App {
                         .inner_margin(14.0),
                 )
                 .show(ctx, |ui| {
-                    ScrollArea::vertical().show(ui, |ui| {
+                    ScrollArea::vertical().id_salt("sector").show(ui, |ui| {
                         // TF-P-4: hand info_panel the prebuilt faction-style index so its
                         // per-route / per-faction loops skip the O(N) `faction_style_by_id`
                         // scan.

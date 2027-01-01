@@ -4,13 +4,13 @@
 //! interactions (tool dispatch, drag-to-move, route picking, delete) are
 //! layered on top via [`SectorGeom`] hit-testing.
 
-use egui::{Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Pos2, RichText, Sense, Ui};
 
 use sectorforge::ids::SystemId;
 use sectorforge::sector_model::HexCoord;
 use sectorforge_gui_core::sector_view::{SectorGeom, SectorMapCache, SectorView};
 
-use crate::palette::{self, HEX_OUTLINE};
+use crate::palette;
 
 use super::state::{Dialog, EditorState, RouteEndpoint, SectorEditTool, Selection};
 
@@ -242,8 +242,6 @@ pub(crate) fn show_map(ui: &mut Ui, state: &mut EditorState) {
         // (`recompute_route_distances`); the reindex difference is intentional.
         state.mark_dirty();
     }
-
-    draw_toolbox(ui, state);
 }
 
 enum ClickAction {
@@ -253,42 +251,20 @@ enum ClickAction {
     RoutePick(usize, RouteEndpoint, SystemId),
 }
 
-fn draw_toolbox(ui: &mut Ui, state: &mut EditorState) {
-    let rect = ui.max_rect();
-    let toolbox_rect = Rect::from_min_size(
-        Pos2::new(rect.min.x + 10.0, rect.min.y + 10.0),
-        Vec2::new(140.0, 130.0),
-    );
-    palette::paint_rect_filled(ui, toolbox_rect, toolbox_rect, 4.0, palette::chrome_panel());
-    palette::paint_rect_stroke(
-        ui,
-        toolbox_rect,
-        toolbox_rect,
-        4.0,
-        Stroke::new(1.0, HEX_OUTLINE),
-    );
-
-    ui.put(toolbox_rect, |ui: &mut Ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space(5.0);
-            ui.label(RichText::new("TOOLBOX").color(palette::chrome_text_dim()));
-            ui.add_space(5.0);
-
-            for (tool, label) in [
-                (SectorEditTool::Select, "SELECT / DRAG"),
-                (SectorEditTool::AddSystem, "ADD SYSTEM"),
-                (SectorEditTool::AddRoute, "ADD ROUTE"),
-                (SectorEditTool::Delete, "DELETE"),
-            ] {
-                if ui
-                    .selectable_label(state.tool == tool, RichText::new(label))
-                    .clicked()
-                {
-                    state.tool = tool;
-                    state.pending_route_start = None;
-                }
-            }
-        });
-        ui.response()
-    });
+/// The tools for the map. They stand below it, where they cover no hexes and stay in view.
+pub(crate) fn show_tools(ui: &mut Ui, state: &mut EditorState) {
+    for (tool, label) in [
+        (SectorEditTool::Select, "SELECT / DRAG"),
+        (SectorEditTool::AddSystem, "ADD SYSTEM"),
+        (SectorEditTool::AddRoute, "ADD ROUTE"),
+        (SectorEditTool::Delete, "DELETE"),
+    ] {
+        if ui
+            .selectable_label(state.tool == tool, RichText::new(label))
+            .clicked()
+        {
+            state.tool = tool;
+            state.pending_route_start = None;
+        }
+    }
 }

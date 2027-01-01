@@ -27,7 +27,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                         .strong(),
                 );
                 ui.label(
-                    RichText::new("§3 NEXT — optimal warp routing")
+                    RichText::new("best warp route between two systems")
                         .color(palette::chrome_text_dim()),
                 );
                 ui.add_space(8.0);
@@ -39,20 +39,22 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
     egui::CentralPanel::default()
         .frame(egui::Frame::none().fill(palette::chrome_bg()))
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
-                let sizes = super::MIN_HEX_SIZE..=super::MAX_HEX_SIZE;
-                ui.add(egui::Slider::new(&mut app.planner_hex_size, sizes).show_value(false));
-                ui.separator();
-                if ui.button(RichText::new("RESET VIEW")).clicked() {
-                    app.planner_hex_size = 40.0;
-                    app.planner_pan = egui::Vec2::ZERO;
-                }
-                ui.separator();
-                if ui.button(RichText::new("CLEAR PLAN")).clicked() {
-                    app.planner.clear();
-                    recompute_plan(app);
-                }
+            egui::Frame::none().inner_margin(6.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("HEX SIZE").color(palette::chrome_text_dim()));
+                    let sizes = super::MIN_HEX_SIZE..=super::MAX_HEX_SIZE;
+                    ui.add(egui::Slider::new(&mut app.planner_hex_size, sizes).show_value(false));
+                    ui.separator();
+                    if ui.button(RichText::new("RESET VIEW")).clicked() {
+                        app.planner_hex_size = 40.0;
+                        app.planner_pan = egui::Vec2::ZERO;
+                    }
+                    ui.separator();
+                    if ui.button(RichText::new("CLEAR PLAN")).clicked() {
+                        app.planner.clear();
+                        recompute_plan(app);
+                    }
+                });
             });
 
             let path_routes = app.planner.highlighted_route_ids();

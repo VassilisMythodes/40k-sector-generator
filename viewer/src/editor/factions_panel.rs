@@ -6,14 +6,15 @@ use std::collections::BTreeSet;
 
 use egui::{RichText, Ui};
 
-use sectorforge::sector_model::{empty_faction, GeneratedSector};
+use sectorforge::sector_model::empty_faction;
 
 use super::state::{EditorState, FactionSort};
 use super::ui_helpers::{
-    combo_kv_id, combo_str_id, dim, label, section, text_field, text_field_id,
+    combo_kv_id, combo_str_id, dim, field_height, label, rows_in_view, section, text_field,
+    text_field_id,
 };
 use crate::palette::{draw_faction_chip, faction_style};
-use sectorforge::ids::{FactionId, SystemId, WorldId};
+use sectorforge::ids::FactionId;
 
 pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
     let Some(sector) = state.sector.as_mut() else {
@@ -30,7 +31,11 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
         .iter()
         .map(|f| f.disposition.to_string())
         .collect();
+    let line = field_height(ui);
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().interact_size.y = line;
+        // A label that wraps like text leaves no gap between the lines.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         label(ui, "KIND");
         filter_combo(
             ui,
@@ -77,22 +82,13 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
     }
     ui.separator();
 
-    let system_ids: Vec<SystemId> = sector.systems.iter().map(|s| s.id.clone()).collect();
-    let world_ids: Vec<WorldId> = sector
+    let system_kv: Vec<(&str, &str)> = sector
         .systems
         .iter()
-        .flat_map(|s| s.worlds.iter().map(|w| w.id.clone()))
+        .map(|s| (s.id.as_str(), &*s.name))
         .collect();
-    let system_labels: Vec<(SystemId, String)> = sector
-        .systems
-        .iter()
-        .map(|s| (s.id.clone(), s.name.to_string()))
-        .collect();
-    let system_kv: Vec<(&str, &str)> = system_labels
-        .iter()
-        .map(|(id, name)| (id.as_str(), name.as_str()))
-        .collect();
-    let world_refs: Vec<&str> = world_ids.iter().map(|s| s.as_str()).collect();
+    let worlds = sector.systems.iter().flat_map(|s| &s.worlds);
+    let world_refs: Vec<&str> = worlds.map(|w| w.id.as_str()).collect();
 
     // Build visible-index list. Filter by kind/disposition, then sort with
     // pinned ids floated to the top regardless of secondary sort.
@@ -199,6 +195,8 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
                 fac.kind = kind.into();
                 dirty = true;
             }
+        });
+        ui.horizontal(|ui| {
             label(ui, "DISPOSITION");
             let mut disposition = fac.disposition.to_string();
             if text_field(ui, &mut disposition, "neutral / hostile…").changed() {
@@ -212,22 +210,23 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
             fac.system_presence.len()
         )));
         let mut remove_sys: Option<usize> = None;
-        for (j, sid) in fac.system_presence.iter_mut().enumerate() {
+        let systems = &mut fac.system_presence;
+        rows_in_view(ui, ("systems", i), line, systems.len(), |ui, j| {
             ui.horizontal(|ui| {
-                if combo_kv_id(ui, &format!("f_{i}_sys_{j}"), sid, &system_kv) {
+                if combo_kv_id(ui, &format!("f_{i}_sys_{j}"), &mut systems[j], &system_kv) {
                     dirty = true;
                 }
                 if ui.small_button(RichText::new("x")).clicked() {
                     remove_sys = Some(j);
                 }
             });
-        }
+        });
         if let Some(j) = remove_sys {
             fac.system_presence.remove(j);
             dirty = true;
         }
-        if !system_ids.is_empty() && ui.button(RichText::new("+ ADD SYSTEM")).clicked() {
-            fac.system_presence.push(system_ids[0].clone());
+        if !system_kv.is_empty() && ui.button(RichText::new("+ ADD SYSTEM")).clicked() {
+            fac.system_presence.push(system_kv[0].0.into());
             dirty = true;
         }
 
@@ -236,22 +235,23 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
             fac.world_presence.len()
         )));
         let mut remove_w: Option<usize> = None;
-        for (j, wid) in fac.world_presence.iter_mut().enumerate() {
+        let worlds = &mut fac.world_presence;
+        rows_in_view(ui, ("worlds", i), line, worlds.len(), |ui, j| {
             ui.horizontal(|ui| {
-                if combo_str_id(ui, &format!("f_{i}_w_{j}"), wid, &world_refs) {
+                if combo_str_id(ui, &format!("f_{i}_w_{j}"), &mut worlds[j], &world_refs) {
                     dirty = true;
                 }
                 if ui.small_button(RichText::new("x")).clicked() {
                     remove_w = Some(j);
                 }
             });
-        }
+        });
         if let Some(j) = remove_w {
             fac.world_presence.remove(j);
             dirty = true;
         }
-        if !world_ids.is_empty() && ui.button(RichText::new("+ ADD WORLD")).clicked() {
-            fac.world_presence.push(world_ids[0].clone());
+        if !world_refs.is_empty() && ui.button(RichText::new("+ ADD WORLD")).clicked() {
+            fac.world_presence.push(world_refs[0].into());
             dirty = true;
         }
         ui.separator();
@@ -259,7 +259,7 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
 
     if let Some(i) = remove {
         let id = sector.factions[i].id.clone();
-        remove_faction(sector, i);
+        let _ = sector.remove_faction(i); // `i` is a live index
         state.faction_pinned.remove(&id);
         dirty = true;
     }
@@ -272,50 +272,15 @@ pub(crate) fn show_factions(ui: &mut Ui, state: &mut EditorState) {
     }
 
     if ui.button(RichText::new("+ ADD FACTION")).clicked() {
-        let id = FactionId::new(format!("faction_{}", sector.factions.len() + 1));
-        sector.factions.push(empty_faction(&id));
+        let id = (sector.factions.len() + 1..)
+            .map(|n| FactionId::new(format!("faction_{n}")))
+            .find(|id| sector.factions.iter().all(|f| f.id != *id));
+        sector.factions.extend(id.as_ref().map(empty_faction));
         dirty = true;
     }
 
     if dirty {
         state.mark_dirty();
-    }
-}
-
-/// Removes a faction and what the systems and worlds say about it.
-fn remove_faction(sector: &mut GeneratedSector, index: usize) {
-    let id = sector.factions.remove(index).id;
-    if sector.factions.iter().any(|f| f.id == id) {
-        return; // another faction was given the same id
-    }
-    for sys in &mut sector.systems {
-        sys.primary_factions.retain(|f| *f != id);
-        let control = &mut sys.control;
-        control.top_factions.retain(|f| f.faction_id != id);
-        for role in [
-            &mut control.dominant,
-            &mut control.sovereign,
-            &mut control.orbital_controller,
-            &mut control.economic_hegemon,
-            &mut control.hidden_master,
-        ] {
-            role.take_if(|f| *f == id);
-        }
-        for world in &mut sys.worlds {
-            world.factions.retain(|f| f.faction_id != id);
-            world.claims.retain(|c| c.faction_id != id);
-            let control = &mut world.control;
-            for role in [
-                &mut control.dominant,
-                &mut control.sovereign,
-                &mut control.occupier,
-                &mut control.economic_hegemon,
-                &mut control.popular_authority,
-                &mut control.hidden_master,
-            ] {
-                role.take_if(|f| *f == id);
-            }
-        }
     }
 }
 
@@ -347,14 +312,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_removed_faction_leaves_a_valid_sector() {
-        let project = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/m42_project");
-        let input = sectorforge::load_project(project).unwrap();
-        let mut sector = sectorforge::generate_sector(input).unwrap();
-        while !sector.factions.is_empty() {
-            remove_faction(&mut sector, 0);
-            let report = sectorforge::validate_sector(&sector);
-            assert!(report.ok, "{:?}", report.violations);
-        }
+    fn a_new_faction_gets_an_id_of_its_own() {
+        let mut sector = sectorforge::sector_model::empty_sector("t", "T", "s", 8, 8);
+        sector.factions = vec![empty_faction(&"faction_2".into())]; // faction_1 was deleted
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        // Three filters and six fields come before "+ ADD FACTION".
+        crate::editor::press(10, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show_factions(ui, &mut state));
+        });
+        let ids = state.sector.unwrap().factions;
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0].id, ids[1].id);
+    }
+
+    #[test]
+    fn filters_and_fields_fit_into_a_narrow_panel() {
+        let mut sector = sectorforge::sector_model::empty_sector("t", "T", "s", 8, 8);
+        let mut faction = empty_faction(&"f".into());
+        faction.disposition = "opportunistic".into();
+        sector.factions = vec![faction];
+        let mut state = EditorState::default();
+        state.set_sector(sector, None);
+        let (texts, _) = crate::editor::draw([300.0, 650.0], |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show_factions(ui, &mut state));
+        });
+        let y = |label| crate::editor::find(&texts, label).pos.y;
+        assert!(y("opportunistic") > y("SORT"));
+        assert!(y("SORT") - y("DISP") > 35.0, "{}", y("SORT") - y("DISP"));
     }
 }

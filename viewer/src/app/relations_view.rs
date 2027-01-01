@@ -15,7 +15,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                 .strong(),
         );
         ui.label(
-            RichText::new("§5 NEW2.md — public/secret attitude + relation dimensions")
+            RichText::new("public / secret attitude of each pair of factions")
                 .color(palette::chrome_text_dim()),
         );
         ui.add_space(8.0);
@@ -24,7 +24,8 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
         } else {
             let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
             let total = sector.relations.pairs.len();
-            ScrollArea::vertical().show_rows(ui, row_h, total, |ui, range| {
+            let page = ScrollArea::vertical().auto_shrink([false; 2]);
+            page.show_rows(ui, row_h, total, |ui, range| {
                 for i in range {
                     let p = &sector.relations.pairs[i];
                     ui.horizontal(|ui| {

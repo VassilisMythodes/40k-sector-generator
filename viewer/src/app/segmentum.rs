@@ -47,7 +47,7 @@ impl App {
             });
 
         super::page(ctx, |ui| {
-            ScrollArea::both().show(ui, |ui| {
+            ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
                 let next = crate::segmentum_view::show_overview(
                     ui,
                     &bundle,

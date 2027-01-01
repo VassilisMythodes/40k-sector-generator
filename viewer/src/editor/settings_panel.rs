@@ -88,7 +88,7 @@ pub(crate) fn show_settings(ui: &mut Ui, state: &mut EditorState) {
     // VED-2: expose stable_ids_on_rename so it is no longer stuck at its default.
     ui.checkbox(&mut state.stable_ids_on_rename, "Stable IDs on rename")
         .on_hover_text(
-            "§49: keep existing system/world IDs stable when renaming (off = compact renumber).",
+            "keep existing system/world IDs stable when renaming (off = compact renumber)",
         );
 
     ui.add_space(8.0);

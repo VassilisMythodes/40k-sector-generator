@@ -6,14 +6,15 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
         return;
     };
     super::page(ctx, |ui| {
-        ScrollArea::vertical().show(ui, |ui| {
+        let page = ScrollArea::vertical().auto_shrink([false; 2]);
+        page.show(ui, |ui| {
             ui.label(
                 RichText::new("TRADE & ECONOMY")
                     .color(palette::chrome_text())
                     .strong(),
             );
             ui.label(
-                RichText::new("§12 NEW.md — trade volume + resource balance")
+                RichText::new("trade volume and resource balance")
                     .color(palette::chrome_text_dim()),
             );
             ui.add_space(8.0);

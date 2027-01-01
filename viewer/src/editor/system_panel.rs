@@ -41,11 +41,13 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
         dirty = true;
     }
 
+    let mut coord = sys.coord;
+    let mut moved = false;
     ui.horizontal(|ui| {
         label(ui, "COORD Q");
-        dirty |= number_field(ui, &mut sys.coord.q, 0..=last_hex);
+        moved |= number_field(ui, &mut coord.q, 0..=last_hex);
         label(ui, "R");
-        dirty |= number_field(ui, &mut sys.coord.r, 0..=last_hex);
+        moved |= number_field(ui, &mut coord.r, 0..=last_hex);
     });
 
     ui.add_space(6.0);
@@ -142,6 +144,10 @@ pub(crate) fn show_system_inspector(ui: &mut Ui, state: &mut EditorState) {
             world_index: next,
         };
     }
+    if moved {
+        // Refuses a hex that another system is on. So does the map.
+        dirty |= sector.move_system(&sys_id, coord).is_ok();
+    }
     if let Some(world_id) = delete_world {
         let _ = sector.remove_world(&world_id);
         dirty = true;
@@ -179,9 +185,37 @@ fn truncate(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::ui_helpers::press;
+    use super::super::ui_helpers::{feed, key, press};
     use super::*;
+    use egui::Key;
     use sectorforge::sector_model::{empty_faction, empty_sector, HexCoord, SystemKind};
+    use sectorforge::sector_model::{RouteStability, RouteType};
+
+    #[test]
+    fn a_typed_coordinate_moves_the_ends_of_the_routes() {
+        let mut sector = empty_sector("s", "S", "s", 8, 8);
+        let mut add = |q| sector.add_system(HexCoord { q, r: 0 }, "S").unwrap();
+        let (system, other, _) = (add(0), add(1), add(3));
+        let (kind, stability) = (RouteType::StableWarpLane, RouteStability::Stable);
+        sector.add_route(&system, &other, kind, stability).unwrap();
+        // Q is the second field. Another system is on 3.
+        for (typed, distance) in [("5", 4), ("3", 1)] {
+            let mut state = EditorState::default();
+            state.set_sector(sector.clone(), None);
+            state.selection = Selection::System(system.clone());
+            let keys = [
+                key(Key::Tab),
+                key(Key::Tab),
+                egui::Event::Text(typed.into()),
+            ];
+            feed(&keys, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_system_inspector(ui, &mut state));
+            });
+            let sector = state.sector.unwrap();
+            assert_eq!(sector.routes[0].distance, distance, "{typed}");
+            assert!(sectorforge::validate_sector(&sector).ok);
+        }
+    }
 
     #[test]
     fn a_deleted_world_leaves_the_factions() {
