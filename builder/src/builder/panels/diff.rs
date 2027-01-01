@@ -28,26 +28,33 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
     );
     ui.separator();
 
-    show_mode(ui, state);
-    ui.separator();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            show_mode(ui, state);
+            ui.separator();
 
-    match state.diff.mode {
-        DiffMode::TwoSector => show_two_sector_inputs(ui, state),
-        DiffMode::Ticks => show_tick_inputs(ui, state),
-    }
-    ui.separator();
+            match state.diff.mode {
+                DiffMode::TwoSector => show_two_sector_inputs(ui, state),
+                DiffMode::Ticks => show_tick_inputs(ui, state),
+            }
+            ui.separator();
 
-    show_filters(ui, state);
-    ui.separator();
+            show_filters(ui, state);
+            ui.separator();
 
-    show_actions(ui, state);
+            if show_actions(ui, state) {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
 
-    if let Some(err) = state.diff.error.clone() {
-        ui.colored_label(palette::danger(), err);
-    }
-    ui.separator();
+            if let Some(err) = state.diff.error.clone() {
+                ui.colored_label(palette::danger(), err);
+            }
+            ui.separator();
 
-    show_report(ui, state);
+            show_report(ui, state);
+            ui_kit::follow_focus(ui);
+        });
 }
 
 // ── §DF1 / §DF2 mode toggle ────────────────────────────────────────────────
@@ -258,13 +265,16 @@ fn show_filters(ui: &mut egui::Ui, state: &mut BuilderState) {
 
 // ── compute + export actions ───────────────────────────────────────────────
 
-fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
+/// Returns whether a diff was computed.
+fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) -> bool {
+    let mut computed = false;
     ui.horizontal(|ui| {
         if widgets::primary_button(ui, "▶  Compute diff")
             .on_hover_text("Compare the two inputs above and show what changed")
             .clicked()
         {
             compute(state);
+            computed = true;
         }
         if ui
             .button("📸  Snapshot as 'before'")
@@ -302,6 +312,7 @@ fn show_actions(ui: &mut egui::Ui, state: &mut BuilderState) {
         }
         None => ui_kit::placeholder(ui, "no export folder chosen yet"),
     }
+    computed
 }
 
 fn compute(state: &mut BuilderState) {
@@ -429,35 +440,29 @@ fn show_report(ui: &mut egui::Ui, state: &mut BuilderState) {
         );
     }
 
-    egui::ScrollArea::vertical()
-        .id_salt("diff_tree_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            // §COLUMNS — the SectorDiff is one unified delta tree (each line is a
-            // baked before→after change, not a naturally two-sided A|B table), so
-            // rather than a side-by-side split we flow the six stratum cards
-            // across a responsive 2-column board. Collapses to one column when
-            // narrow via the `% n` round-robin.
-            ui_kit::columns_responsive(ui, 2, 420.0, |cols| {
-                let n = cols.len();
-                let mut next = 0usize;
-                macro_rules! col {
-                    () => {{
-                        let c = &mut cols[next % n];
-                        next += 1;
-                        c
-                    }};
-                }
-                show_systems(col!(), d);
-                show_routes(col!(), d);
-                show_factions(col!(), d);
-                show_regions(col!(), d);
-                show_relations(col!(), d);
-                show_economy(col!(), d);
-                let _ = next; // final col!() bump is intentionally unread
-            });
-            ui_kit::follow_focus(ui);
-        });
+    // §COLUMNS — the SectorDiff is one unified delta tree (each line is a
+    // baked before→after change, not a naturally two-sided A|B table), so
+    // rather than a side-by-side split we flow the six stratum cards
+    // across a responsive 2-column board. Collapses to one column when
+    // narrow via the `% n` round-robin.
+    ui_kit::columns_responsive(ui, 2, 420.0, |cols| {
+        let n = cols.len();
+        let mut next = 0usize;
+        macro_rules! col {
+            () => {{
+                let c = &mut cols[next % n];
+                next += 1;
+                c
+            }};
+        }
+        show_systems(col!(), d);
+        show_routes(col!(), d);
+        show_factions(col!(), d);
+        show_regions(col!(), d);
+        show_relations(col!(), d);
+        show_economy(col!(), d);
+        let _ = next; // final col!() bump is intentionally unread
+    });
 }
 
 fn show_systems(ui: &mut egui::Ui, d: &SectorDiff) {

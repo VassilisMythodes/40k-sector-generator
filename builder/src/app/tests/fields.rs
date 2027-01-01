@@ -4,6 +4,7 @@
 use super::*;
 use crate::builder::smoke_test::filled;
 use crate::builder::BuilderCommand;
+use sectorforge::personae::PersonaAnchor;
 use sectorforge_gui_core::ui_kit;
 
 const TALL: [f32; 2] = [1366.0, 2000.0];
@@ -321,6 +322,27 @@ fn own_personae_come_from_a_copy_and_types_from_a_name() {
     );
     assert_ne!(copy.id, original.id);
     assert!(personae.kinds.contains_key("rogue trader"));
+
+    screen.click(screen.find("type id, then Enter").center());
+    screen.write("chaos");
+    screen.press(Modifiers::NONE, Key::Enter);
+    assert!(screen.says("“chaos” is already in the list."));
+    assert!(!screen.says("type id, then Enter"), "the text is gone");
+}
+
+#[test]
+fn an_own_persona_gets_a_place_from_the_list() {
+    let mut state = filled(None);
+    state.data_catalogs.personae = None;
+    let mut screen = Screen::new(state, BuilderTab::Personae, TALL);
+    screen.click(screen.find("➕  Add persona").center());
+    choose(&mut screen, "Place", "pick…", "sys-0001/sys-0001-w01");
+    let personae = screen.state().data_catalogs.personae.as_ref().unwrap();
+    let place = PersonaAnchor::World {
+        system_id: "sys-0001".into(),
+        world_id: "sys-0001-w01".into(),
+    };
+    assert_eq!(personae.manual[0].anchor, place);
 }
 
 #[test]
@@ -418,8 +440,8 @@ fn a_route_gets_only_an_end_that_makes_it_new() {
         state.run(add).unwrap();
     }
     let (before, mut after) = (Vec::new(), state.sector.routes.clone());
-    for route in &mut after {
-        route.id = format!("{}-smuggling", route.id).into();
+    for (route, ending) in after.iter_mut().zip(["smuggling", "webway"]) {
+        route.id = format!("{}-{ending}", route.id).into();
     }
     state
         .run(BuilderCommand::ReplaceRoutes { before, after })

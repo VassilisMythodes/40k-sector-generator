@@ -1,6 +1,6 @@
 //! ROUTES tab (§N1 / §N2) — Phase B §R1..§R7 route editor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use egui::{RichText, Ui};
@@ -495,9 +495,18 @@ fn system_combo(
     state: &BuilderState,
 ) {
     ui_kit::combo(id, value.to_string()).show_ui(ui, |ui| {
+        // The id alone does not tell, because a hidden lane has an ending of its own.
+        let routes = state.sector.routes.iter();
+        let linked: BTreeSet<&SystemId> = routes
+            .map(|r| [&r.from_system_id, &r.to_system_id])
+            .filter(|ends| ends.contains(&other))
+            .flatten()
+            .collect();
         for sys in &state.sector.systems {
             let route = format!("{}{ending}", ids::route_id(&sys.id, other));
-            let is_new = sys.id != *other && !state.index.routes.contains_key(route.as_str());
+            let is_new = sys.id != *other
+                && !linked.contains(&sys.id)
+                && !state.index.routes.contains_key(route.as_str());
             if is_new || sys.id == *value {
                 ui.selectable_value(value, sys.id.clone(), format!("{} — {}", sys.id, sys.name));
             }

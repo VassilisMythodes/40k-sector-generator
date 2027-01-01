@@ -6,6 +6,7 @@
 
 use egui::text_edit::TextEditState;
 use egui::{Context, Id, InnerResponse, Key, Memory, TextEdit, Ui};
+use sectorforge_gui_core::palette;
 
 /// A field for `source`, a text of the document. The typed text stays in the field until the
 /// cursor leaves it; then it comes back if it says something new.
@@ -60,14 +61,26 @@ pub fn edit_optional_text(
     changed
 }
 
-/// A field for the name of a new entry: the typed text stays in it until Enter.
-pub fn new_entry_field(ui: &mut Ui, key: Id, hint: &str) -> Option<String> {
+/// A field for the name of a new entry: the typed text stays in it until Enter. A name that is
+/// already `taken` is refused, and the reason stays beside the field.
+pub fn new_entry_field(
+    ui: &mut Ui,
+    key: Id,
+    hint: &str,
+    taken: impl Fn(&str) -> bool,
+) -> Option<String> {
     let mut text = ui
         .data_mut(|d| d.remove_temp::<String>(key))
         .unwrap_or_default();
     let field = ui.add(TextEdit::singleline(&mut text).hint_text(hint));
-    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !text.trim().is_empty() {
-        return Some(text.trim().to_owned());
+    let new = text.trim();
+    if !new.is_empty() && !field.has_focus() {
+        if taken(new) {
+            let why = format!("“{new}” is already in the list.");
+            ui.colored_label(palette::danger(), why);
+        } else if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            return Some(new.to_owned());
+        }
     }
     ui.data_mut(|d| d.insert_temp(key, text));
     None

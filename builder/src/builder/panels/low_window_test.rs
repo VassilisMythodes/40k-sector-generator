@@ -258,6 +258,20 @@ fn the_comparison_takes_the_snapshot_that_was_just_made() {
 }
 
 #[test]
+fn a_computed_diff_comes_into_view() {
+    for width in WIDTHS {
+        let mut state = example(BuilderTab::Diff);
+        let window = Window::new(width);
+        window.scroll(&mut state, 100.0, 300.0);
+        window.click(&mut state, "▶  Compute diff");
+        let texts = window.show(&mut state, vec![]);
+        for text in ["What changed", "Systems  (", "Economy"] {
+            assert!(seen(&texts, text), "{width}: {text} {texts:#?}");
+        }
+    }
+}
+
+#[test]
 fn a_new_sector_replaces_unsaved_work_only_after_a_warning() {
     let lost = "Your unsaved changes will be lost";
     let tmp = tempfile::tempdir().unwrap();

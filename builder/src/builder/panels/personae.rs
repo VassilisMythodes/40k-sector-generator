@@ -9,7 +9,7 @@
 //!        anchors (system sovereign / orbital controller / economic hegemon /
 //!        hidden master / per-world presences) plus org-leadership anchors
 //!        (overall faction / sub-faction / force heads) — and lets users
-//!        add/remove manual entries with name, title, traits, agenda.
+//!        add/remove manual entries with place, name, title, traits, agenda.
 //!        Manual entries survive regenerate because
 //!        [`sectorforge::personae::derive_with`] appends `cfg.manual` last.
 //! §PER6  Org-leadership toggle + presence gate (`faction_leaders`,
@@ -42,13 +42,14 @@ use sectorforge::personae::{
     DominanceTier, KindPools, Persona, PersonaAnchor, PersonaeConfig, SystemSlot,
 };
 
+use super::missions::{location_field, ExistingRefs};
 use crate::builder::state::{ConfirmAction, EntityRef, ModalKind};
 use crate::builder::BuilderState;
 
 const DEFAULT_PERSONAE_PATH: &str = "data/personae.toml";
 
 /// Built-in faction kinds the editor lists by default. Users can add custom
-/// kinds via the "Add kind" row — anything not in this list still derives
+/// kinds via the "Add type" row — anything not in this list still derives
 /// fall-through pools from [`sectorforge::personae`].
 const BUILTIN_KINDS: &[&str] = &[
     "imperial",
@@ -392,6 +393,9 @@ fn show_persona_detail(ui: &mut Ui, state: &mut BuilderState) {
 
 fn show_anchor_link(ui: &mut Ui, state: &mut BuilderState, p: &Persona) {
     match &p.anchor {
+        PersonaAnchor::System { system_id, .. } if system_id.as_ref().is_empty() => {
+            ui.label(anchor_label(&p.anchor));
+        }
         PersonaAnchor::System { system_id, slot }
             if ui
                 .link(format!("{system_id} · {}", slot_label(*slot)))
@@ -453,6 +457,9 @@ fn tier_label(tier: DominanceTier) -> &'static str {
 
 fn anchor_label(a: &PersonaAnchor) -> String {
     match a {
+        PersonaAnchor::System { system_id, .. } if system_id.as_ref().is_empty() => {
+            "(no place yet)".into()
+        }
         PersonaAnchor::System { system_id, slot } => {
             format!("system {system_id} ({})", slot_label(*slot))
         }
@@ -481,6 +488,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
     // Snapshot the existing faction ids before the mutable personae borrow so
     // the per-row faction picker can offer them as a dropdown (transform 6).
     let faction_ids = existing_faction_ids(state);
+    let places = ExistingRefs::from_state(state);
     let cfg = state.data_catalogs.personae.get_or_insert_default();
     let mut changed = false;
     let mut remove_idx: Option<usize> = None;
@@ -519,7 +527,7 @@ fn show_manual_editor(ui: &mut Ui, state: &mut BuilderState) {
                 },
             );
             ui_kit::collapsing_section(ui, manual_section(idx), &title, idx == last_idx, |ui| {
-                changed |= manual_persona_editor(ui, idx, p, &ids, &faction_ids);
+                changed |= manual_persona_editor(ui, idx, p, &ids, &faction_ids, &places);
                 super::roster::follow_id(&mut state.selection.persona_id, &ids[idx], &p.id);
                 if ui
                     .button(RichText::new("🗑  Delete persona").color(palette::danger()))
@@ -567,6 +575,7 @@ fn manual_persona_editor(
     p: &mut Persona,
     ids: &[sectorforge::ids::PersonaId],
     faction_ids: &[String],
+    places: &ExistingRefs,
 ) -> bool {
     let mut changed = false;
     labeled(ui, "ID", "Unique identifier (schema: id)", |ui| {
@@ -581,6 +590,34 @@ fn manual_persona_editor(
         "Faction",
         "Which faction this person belongs to (schema: faction_id)",
         |ui| changed |= faction_id_combo(ui, idx, &mut p.faction_id, faction_ids),
+    );
+    labeled(
+        ui,
+        "Place",
+        "Where this person is found, as a system or system/world (schema: anchor). Pick from the sector, or type one. The head of a faction needs none.",
+        |ui| {
+            let (mut place, slot) = match &p.anchor {
+                PersonaAnchor::System { system_id, slot } => (system_id.to_string(), *slot),
+                PersonaAnchor::World {
+                    system_id,
+                    world_id,
+                } => (format!("{system_id}/{world_id}"), SystemSlot::Sovereign),
+                _ => (String::new(), SystemSlot::Sovereign),
+            };
+            if location_field(ui, ("per_manual_place", idx), &mut place, places) {
+                p.anchor = match place.split_once('/') {
+                    Some((system, world)) => PersonaAnchor::World {
+                        system_id: system.into(),
+                        world_id: world.into(),
+                    },
+                    None => PersonaAnchor::System {
+                        system_id: place.into(),
+                        slot,
+                    },
+                };
+                changed = true;
+            }
+        },
     );
     for (label, help, text) in [
         (
@@ -744,7 +781,8 @@ fn show_kind_pools_section(ui: &mut Ui, state: &mut BuilderState) {
         ui.label("Add type:")
             .on_hover_text("Create pools for a faction type not listed above (schema: kinds key)");
         let key = egui::Id::new("persona_new_kind");
-        if let Some(kind) = super::new_entry_field(ui, key, "type id, then Enter") {
+        let taken = |new: &str| kinds.iter().any(|kind| kind == new);
+        if let Some(kind) = super::new_entry_field(ui, key, "type id, then Enter", taken) {
             cfg.kinds.entry(kind).or_default();
             changed = true;
         }

@@ -859,7 +859,7 @@ fn blank_manual_mission(id: String) -> MissionSeed {
 /// Sorted, deterministic snapshots of the sector's system / `system/world` /
 /// faction ids, used to seed the manual-editor pickers. Built from
 /// `state.sector`, which is plain `Vec`s — no `FxMap`/`FxSet` iteration.
-struct ExistingRefs {
+pub(super) struct ExistingRefs {
     /// `"sys"` system anchors and `"sys/world"` per-world anchors, sorted.
     locations: Vec<String>,
     /// Faction ids present in the generated sector, sorted.
@@ -867,7 +867,7 @@ struct ExistingRefs {
 }
 
 impl ExistingRefs {
-    fn from_state(state: &BuilderState) -> Self {
+    pub(super) fn from_state(state: &BuilderState) -> Self {
         let mut locations: BTreeSet<String> = BTreeSet::new();
         for sys in &state.sector.systems {
             locations.insert(sys.id.to_string());
@@ -890,7 +890,7 @@ impl ExistingRefs {
 /// available for ids that don't exist yet; the dropdown turns a known id into a
 /// single click instead of remembering and retyping it. Returns `true` when the
 /// value changed, preserving the caller's existing `changed` bookkeeping.
-fn location_field(
+pub(super) fn location_field(
     ui: &mut Ui,
     salt: impl std::hash::Hash,
     value: &mut String,
