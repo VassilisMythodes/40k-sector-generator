@@ -61,8 +61,9 @@ pub fn handle(ctx: &egui::Context, state: &mut BuilderState) -> Option<Later> {
             _ => {}
         }
     }
-    // Nothing behind an open window changes.
-    if state.feedback.modal.is_some() || asking {
+    // Nothing changes behind an open window or in the middle of a drag.
+    let dragging = ctx.input(|i| i.pointer.any_down());
+    if state.feedback.modal.is_some() || asking || dragging {
         return None;
     }
     if undo {

@@ -413,6 +413,7 @@ fn save(state: &mut BuilderState, rel: &str) -> Result<(), String> {
         .project_path
         .clone()
         .ok_or_else(|| "no project open".to_string())?;
+    project_io::refuse_unseen_changes(state, &root).map_err(|e| e.to_string())?;
     let worlds = state.data_catalogs.worlds.as_ref();
     let worlds = worlds.ok_or_else(|| "no worlds catalog".to_string())?;
     project_io::save_worlds(&root, rel, worlds, &mut Default::default())
@@ -453,6 +454,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join(&rel)).unwrap(), text);
         assert!(state.toml_editor.open[&rel].buffer.ends_with("# mine"));
         assert!(state.has_unsaved_changes());
+
+        // What another program has saved in the meantime is not overwritten.
+        let theirs = "[features]\nglobal = [\"Theirs\"]\n";
+        std::fs::write(root.join(&rel), theirs).unwrap();
+        let file = std::fs::File::options().append(true).open(root.join(&rel));
+        // The clock of the files is too coarse for a test.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(9);
+        file.unwrap().set_modified(later).unwrap();
+        assert!(save(&mut state, &rel).is_err());
+        assert_eq!(std::fs::read_to_string(root.join(&rel)).unwrap(), theirs);
     }
 
     #[test]

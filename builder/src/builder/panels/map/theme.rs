@@ -32,6 +32,7 @@ use sectorforge_gui_core::palette;
 use sectorforge_gui_core::ui_kit::{self, labeled};
 
 use crate::builder::panels::system::pretty_slug;
+use crate::builder::state::{ConfirmAction, ModalKind};
 use crate::builder::BuilderState;
 
 /// Entry point: heatmap selector row (§T3) + the collapsing theme section
@@ -135,15 +136,21 @@ fn show_theme_picker(ui: &mut Ui, state: &mut BuilderState) {
                         .on_hover_text(format!("schema: {name}"))
                         .clicked()
                     {
-                        // Pick a clean builtin — drop any custom overrides.
-                        let new = MapThemeConfig::named(*name);
-                        let theme = &mut state.config.outputs.bitmap.theme;
-                        let look = |t: &MapThemeConfig| format!("{:?}", resolve_map_theme(t));
-                        if look(theme) != look(&new) {
-                            *theme = new;
-                            mark_theme_dirty(state);
+                        let now = look(&state.config.outputs.bitmap.theme);
+                        let mut builtin = BUILTIN_THEME_NAMES.iter();
+                        if builtin.any(|name| look(&MapThemeConfig::named(*name)) == now) {
+                            use_theme(state, name);
+                            continue;
                         }
-                        state.theme_panel.save_name = (*name).to_string();
+                        state.feedback.modal = Some(ModalKind::ConfirmDestructive {
+                            title: "Replace your own map theme?".into(),
+                            body: format!(
+                                "“{}” replaces your own colours and settings. To keep them, save \
+                                 them first under “Custom theme editor”.",
+                                theme_display_name(name)
+                            ),
+                            action: ConfirmAction::UseMapTheme((*name).to_string()),
+                        });
                     }
                 }
             });
@@ -152,6 +159,22 @@ fn show_theme_picker(ui: &mut Ui, state: &mut BuilderState) {
             "Applies to the live map and PNG/SVG export.",
         );
     });
+}
+
+/// What a theme looks like. Two that look the same can be written in different ways.
+fn look(theme: &MapThemeConfig) -> String {
+    format!("{:?}", resolve_map_theme(theme))
+}
+
+/// Puts a built-in theme in the place of the one in use, with its own colours.
+pub(crate) fn use_theme(state: &mut BuilderState, name: &str) {
+    let new = MapThemeConfig::named(name);
+    let theme = &mut state.config.outputs.bitmap.theme;
+    if look(theme) != look(&new) {
+        *theme = new;
+        mark_theme_dirty(state);
+    }
+    state.theme_panel.save_name = name.to_string();
 }
 
 // ── §T4 route-style legend (live) ────────────────────────────────────────────

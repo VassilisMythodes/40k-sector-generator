@@ -481,7 +481,7 @@ fn apply_confirm_action(workspace: &mut BuilderWorkspace, action: ConfirmAction)
         A::RevertToSnapshot(name) => panels::project::revert_snapshot(state, &name),
         A::ApplyPreview => panels::generation::apply_preview(state),
         A::ClearSubsectorOverrides => panels::subsectors::clear_all_overrides(state),
-        A::DeleteSegmentumChild(id) => panels::segmentum::delete_child(state, &id),
+        A::DeleteSegmentumChild(i) => panels::segmentum::delete_child(state, i),
         A::DeleteSegmentumLink(i) => panels::segmentum::delete_link(state, i),
         A::CloseSegmentum => state.segmentum = Default::default(),
         A::DeleteWorldGenRow(i) => panels::worlds_editor::delete_gen_row(state, i),
@@ -497,6 +497,7 @@ fn apply_confirm_action(workspace: &mut BuilderWorkspace, action: ConfirmAction)
         }
         A::OpenProject(path) => panels::open_project::open(state, &path),
         A::DiscardIterative => iterative_gen::cancel(state),
+        A::UseMapTheme(name) => panels::map::theme::use_theme(state, &name),
     }
 }
 

@@ -254,7 +254,7 @@ fn config_editor(ui: &mut Ui, state: &mut BuilderState) {
     // §FRIENDLY_PANEL_PASS transform #7: `sg_children_section` runs with only a
     // `&mut SegmentumFile`, so a child 🗑 records the child id here; the confirm
     // modal is opened below, once the `file` borrow on `state` has ended.
-    let mut delete_child: Option<String> = None;
+    let mut delete_child: Option<(usize, String)> = None;
     {
         let Some(file) = state.segmentum.file.as_mut() else {
             return;
@@ -289,11 +289,11 @@ fn config_editor(ui: &mut Ui, state: &mut BuilderState) {
         grid_preview(ui, file);
     }
 
-    if let Some(id) = delete_child {
+    if let Some((i, id)) = delete_child {
         state.feedback.modal = Some(ModalKind::ConfirmDestructive {
             title: "Remove child sector?".into(),
             body: format!("Drop child “{id}” from the segmentum grid."),
-            action: ConfirmAction::DeleteSegmentumChild(id),
+            action: ConfirmAction::DeleteSegmentumChild(i),
         });
     }
 }
@@ -409,7 +409,7 @@ fn sg_stitch_policy_section(ui: &mut Ui, file: &mut sectorforge::segmentum::Segm
 fn sg_children_section(
     ui: &mut Ui,
     file: &mut sectorforge::segmentum::SegmentumFile,
-    delete_request: &mut Option<String>,
+    delete_request: &mut Option<(usize, String)>,
 ) {
     ui_kit::collapsing_section(
         ui,
@@ -504,11 +504,11 @@ fn sg_children_section(
                     );
                 });
             }
-            // §FRIENDLY_PANEL_PASS transform #7: record the child id for the
+            // §FRIENDLY_PANEL_PASS transform #7: record the child for the
             // caller to confirm, rather than dropping the child inline.
             if let Some(i) = remove {
                 if let Some(child) = file.children.get(i) {
-                    *delete_request = Some(child.id.clone());
+                    *delete_request = Some((i, child.id.clone()));
                 }
             }
             if ui
@@ -875,13 +875,13 @@ fn link_editor(ui: &mut Ui, state: &mut BuilderState) {
     }
 }
 
-/// §FRIENDLY_PANEL_PASS transform #7: remove the child sector with id `id`
+/// §FRIENDLY_PANEL_PASS transform #7: remove the child sector at `index`
 /// (confirmed payload of [`ModalKind::ConfirmDestructive`]) from the segmentum
 /// document. The segmentum file bypasses the undo bus.
-pub(crate) fn delete_child(state: &mut BuilderState, id: &str) {
+pub(crate) fn delete_child(state: &mut BuilderState, index: usize) {
     if let Some(file) = state.segmentum.file.as_mut() {
-        if let Some(i) = file.children.iter().position(|c| c.id == id) {
-            file.children.remove(i);
+        if index < file.children.len() {
+            file.children.remove(index);
         }
     }
 }

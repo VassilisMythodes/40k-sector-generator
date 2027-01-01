@@ -1485,6 +1485,27 @@ fn recompute_economy_rollup_surplus_shortage() {
     assert_eq!(report.sector_balance.foodstuffs, -25.0);
 }
 
+/// ITERATIVE can re-roll the history alone. Otherwise the first edit brings back the one of the seed.
+#[test]
+fn a_rerolled_history_stays_after_an_edit() {
+    let mut s = crate::builder::smoke_test::generated();
+    let texts = |s: &BuilderState| -> Vec<String> {
+        let events = s.sector.chronicle.events.iter();
+        events.map(|e| e.narrative.clone()).collect()
+    };
+    let first = texts(&s);
+    let derive = sectorforge::history::derive_with_progress_reroll;
+    let cfg = s.data_catalogs.history.clone().unwrap_or_default();
+    s.sector.chronicle = derive(&s.sector, &cfg, ":r1", |_| {});
+    let rerolled = texts(&s);
+    assert_ne!(rerolled, first);
+    let system = s.sector.systems[0].id.clone();
+    s.edit_system(system, |x| x.tags.push("mine".into()))
+        .unwrap();
+    s.refresh_for_save();
+    assert_eq!(texts(&s), rerolled);
+}
+
 /// Gap 206 (M) — `recompute_chronicle_undoable` routes through the command bus
 /// as one `EditChronicle`, preserves manual events, and is undoable.
 #[test]

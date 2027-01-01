@@ -252,6 +252,53 @@ fn a_typed_text_is_one_step() {
     }
 }
 
+/// Otherwise Ctrl+Z takes back the text together with the click.
+#[test]
+fn a_click_right_after_a_text_is_its_own_step() {
+    let mut state = filled(None);
+    let mut events = state.sector.chronicle.events.iter_mut();
+    let event = events.find(|e| !e.factions.is_empty()).unwrap();
+    event.summary = "Mark".into();
+    let (id, factions) = (event.id.clone(), event.factions.len());
+    state.selection.history_event = Some(id.clone());
+    let mut screen = Screen::new(state, BuilderTab::History, TALL);
+    let now = |screen: &mut Screen| {
+        let mut events = screen.state().sector.chronicle.events.iter();
+        let event = events.find(|e| e.id == id).unwrap();
+        (event.summary.clone(), event.factions.len())
+    };
+    let field = screen.texts.iter().rev().find(|t| t.text == "Mark");
+    let field = field.expect("the field").rect;
+    screen.click(pos2(field.right() + 2.0, field.center().y));
+    screen.write(" of my own");
+    let chip = screen.texts.iter().find(|t| t.text.ends_with(" ×"));
+    screen.click(chip.expect("a faction").rect.center());
+    let text = String::from("Mark of my own");
+    assert_eq!(now(&mut screen), (text.clone(), factions - 1));
+    screen.press(Modifiers::COMMAND, Key::Z);
+    assert_eq!(now(&mut screen), (text, factions));
+}
+
+/// Otherwise letting go of the mouse puts back what the key has just taken back.
+#[test]
+fn no_shortcut_works_in_the_middle_of_a_drag() {
+    let mut state = systems(&["Alpha"]);
+    let id = state.sector.systems[0].id.clone();
+    state
+        .edit_system(id, |s| s.tags.push("mine".into()))
+        .unwrap();
+    let mut screen = Screen::new(state, BuilderTab::Map, TALL);
+    let steps = screen.state().command_cursor;
+    let mut events = tap(pos2(700.0, 500.0));
+    let up = events.pop().unwrap();
+    screen.frame(events);
+    screen.press(Modifiers::COMMAND, Key::Z);
+    assert_eq!(screen.state().command_cursor, steps);
+    screen.frame(vec![up]);
+    screen.press(Modifiers::COMMAND, Key::Z);
+    assert_eq!(screen.state().command_cursor, steps - 1);
+}
+
 /// Clicks the list that shows `now` below or beside `near`, and then `entry` in it.
 fn choose(screen: &mut Screen, near: &str, now: &str, entry: &str) {
     let near = screen.find(near);
@@ -468,6 +515,7 @@ fn a_click_that_changes_nothing_is_no_step() {
             "▶ Run on whole sector",
         ),
         (BuilderTab::Relations, "", "🔄  Regenerate matrix"),
+        (BuilderTab::History, "", "🔄  Regenerate chronicle"),
     ] {
         screen.state().set_active_tab(tab);
         ui_kit::open_section(&screen.ctx, &[section]);
@@ -486,11 +534,17 @@ fn a_click_that_changes_nothing_is_no_step() {
     screen.state().set_active_tab(BuilderTab::Map);
     screen.settle();
     screen.click(screen.find("Map theme").center());
-    // The first choice drops the theme settings of this project, the second one has nothing to do.
-    for changes in [true, false] {
+    // The first choice would drop the theme settings of this project, so it asks. The second one
+    // has nothing to do.
+    for asks in [true, false] {
         screen.state().dirty = false;
         choose(&mut screen, "Map theme", "GM dark", "GM dark");
-        assert_eq!(screen.state().dirty, changes);
+        assert!(!screen.state().dirty);
+        assert_eq!(screen.state().feedback.modal.is_some(), asks);
+        if asks {
+            screen.click_on("Replace my theme");
+            assert!(screen.state().dirty);
+        }
     }
 }
 

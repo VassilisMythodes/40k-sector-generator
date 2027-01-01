@@ -1204,6 +1204,7 @@ impl BuilderCommand {
             Self::SetStar { before, after, .. } => (digest_input(before), digest_input(after)),
             Self::EditWorld { before, after, .. } => (digest_input(before), digest_input(after)),
             Self::EditSystem { before, after, .. } => (digest_input(before), digest_input(after)),
+            Self::EditChronicle { before, after } => (digest_input(before), digest_input(after)),
             _ => return false,
         };
         before.is_some() && before == after

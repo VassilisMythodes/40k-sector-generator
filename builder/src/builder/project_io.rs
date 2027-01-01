@@ -381,6 +381,7 @@ pub fn open_project(project_dir: &Utf8Path) -> Result<BuilderState, BuilderError
     state.config = input.config;
     state.data_catalogs = catalogs;
     state.adopt_stored_derivations();
+    state.find_own_figures();
     state.find_deleted_events();
     let root = input.root_dir.clone();
     state.project_path = Some(root.clone());
@@ -425,6 +426,14 @@ pub fn save_project(state: &mut BuilderState) -> Result<(), BuilderError> {
 pub fn save_project_as(state: &mut BuilderState, root: &Utf8Path) -> Result<(), BuilderError> {
     if state.project_path.as_deref() == Some(root) {
         refuse_unseen_changes(state, root)?;
+        let sector = sector_file(&state.config);
+        // Possible when the settings name another output folder since the project was opened.
+        if !state.file_mtimes.contains_key(&sector) && fs::exists(root.join(&sector)) {
+            return Err(BuilderError::Refused(format!(
+                "{sector} already holds a sector that is not open here. Nothing was overwritten. \
+                 Choose another output folder in sectorforge.toml, or move that file away"
+            )));
+        }
     }
     fs::create_dir_all(Path::new(root.as_str()))?;
     let mut digests: BTreeMap<String, String> = BTreeMap::new();
@@ -664,7 +673,10 @@ fn restart_watcher(state: &mut BuilderState) {
 /// What another window or program has saved is not overwritten before the user knows about it.
 /// The watcher looks only once a second, and its question may still be open. It tells the user
 /// after this error.
-fn refuse_unseen_changes(state: &mut BuilderState, root: &Utf8Path) -> Result<(), BuilderError> {
+pub(crate) fn refuse_unseen_changes(
+    state: &mut BuilderState,
+    root: &Utf8Path,
+) -> Result<(), BuilderError> {
     let changed = super::file_watcher::scan_once(root, &mut state.file_mtimes.clone());
     let unseen = changed.into_iter().find(|file| {
         let text = fs::read_to_string(root.join(&file.rel_path));
@@ -1240,6 +1252,7 @@ fn take_over(state: &mut BuilderState, sector: GeneratedSector) {
     }
     ledger.invalidate_all();
     state.adopt_stored_derivations();
+    state.find_own_figures();
     state.find_deleted_events();
     // The undo steps belong to the old sector.
     state.truncate_command_log(0);
@@ -1830,6 +1843,67 @@ mod tests {
         let wanted = format!("feed_conflict = {}", relations.feed_conflict);
         save_project(&mut state).unwrap();
         assert!(read("relations.toml").contains(&wanted));
+    }
+
+    #[test]
+    fn a_save_never_replaces_a_sector_that_is_not_open() {
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut state = BuilderState::new_blank("s", "S", "seed", 4, 4);
+        save_project_as(&mut state, root).unwrap();
+        let file = root.join("other/sector.json");
+        fs::create_dir_all(root.join("other")).unwrap();
+        fs::write(&file, "theirs").unwrap();
+        state.config.outputs.directory = "other".into();
+        let why = save_project(&mut state).unwrap_err().to_string();
+        assert!(why.contains("other/sector.json"), "{why}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
+
+        fs::remove_file(&file).unwrap();
+        for _ in 0..2 {
+            save_project(&mut state).unwrap();
+        }
+    }
+
+    /// Otherwise the first edit after that puts the derived figures in their place.
+    #[test]
+    fn figures_set_by_hand_come_back_with_the_file() {
+        use sectorforge::economy::{ResourceVector, StrategicOutput};
+        use sectorforge::economy::{StrategicPriority, SupplyRisk, TitheStatus};
+        let dir = td();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let mut made = crate::builder::smoke_test::generated();
+        let (system, other) = (&made.sector.systems[0], &made.sector.systems[1]);
+        let (id, world) = (system.id.clone(), system.worlds[0].id.clone());
+        let other = other.worlds[0].id.clone();
+        let vector = ResourceVector {
+            foodstuffs: -90.0,
+            ..Default::default()
+        };
+        let output = StrategicOutput {
+            food: 77.0,
+            ..Default::default()
+        };
+        made.world_economy_overrides.insert(world.clone(), vector);
+        made.world_strategic_overrides.insert(world, output);
+        made.system_tithe_overrides
+            .insert(id.clone(), TitheStatus::Falsified);
+        made.system_supply_overrides
+            .insert(id.clone(), SupplyRisk::Collapsing);
+        made.system_priority_overrides
+            .insert(id, StrategicPriority::CrusadeLevel);
+        made.recompute_economy();
+        save_project_as(&mut made, root).unwrap();
+
+        let mut opened = open_project(root).unwrap();
+        for state in [&mut made, &mut opened] {
+            let own = ResourceVector::default();
+            state.world_economy_overrides.insert(other.clone(), own);
+            state.recompute_economy();
+        }
+        let json = |s: &BuilderState| serde_json::to_string(&s.sector.economy).unwrap();
+        assert!(json(&made).contains("own_priority"));
+        assert!(json(&made) == json(&opened));
     }
 
     /// A saved project with its personae in `p.toml`, and the text of its settings.

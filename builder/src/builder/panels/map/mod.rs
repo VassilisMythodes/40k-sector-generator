@@ -17,7 +17,7 @@ mod cache;
 mod context_menu;
 mod dialogs;
 mod interactions;
-mod theme;
+pub(crate) mod theme;
 
 use crate::builder::state::{BuilderTab, EntityRef, MapTool};
 use crate::builder::BuilderState;

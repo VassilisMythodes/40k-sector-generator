@@ -328,6 +328,7 @@ impl BuilderState {
         for w in report.worlds.iter_mut() {
             if let Some(v) = self.world_economy_overrides.get(&w.world_id) {
                 w.vector = v.clone();
+                w.own_vector = true;
                 w.shortages = RESOURCE_KEYS
                     .iter()
                     .filter(|k| v.get(k) <= -20.0)
@@ -336,6 +337,7 @@ impl BuilderState {
             }
             if let Some(s) = self.world_strategic_overrides.get(&w.world_id) {
                 w.strategic_output = *s;
+                w.own_output = true;
             }
         }
 
@@ -380,12 +382,15 @@ impl BuilderState {
         for sy in report.systems.iter_mut() {
             if let Some(t) = self.system_tithe_overrides.get(&sy.system_id) {
                 sy.tithe_status = *t;
+                sy.own_tithe = true;
             }
             if let Some(r) = self.system_supply_overrides.get(&sy.system_id) {
                 sy.supply_risk = *r;
+                sy.own_risk = true;
             }
             if let Some(p) = self.system_priority_overrides.get(&sy.system_id) {
                 sy.strategic_priority = *p;
+                sy.own_priority = true;
             }
         }
 
@@ -462,6 +467,28 @@ impl BuilderState {
         }
     }
 
+    /// For a sector from a file: what the user has set by hand in ECONOMY stays as it is.
+    pub(crate) fn find_own_figures(&mut self) {
+        let economy = self.sector.economy.clone();
+        let (worlds, systems) = (&economy.worlds, &economy.systems);
+        let own = worlds.iter().filter(|w| w.own_vector);
+        self.world_economy_overrides = own
+            .map(|w| (w.world_id.clone(), w.vector.clone()))
+            .collect();
+        let own = worlds.iter().filter(|w| w.own_output);
+        self.world_strategic_overrides = own
+            .map(|w| (w.world_id.clone(), w.strategic_output))
+            .collect();
+        let own = systems.iter().filter(|s| s.own_tithe);
+        self.system_tithe_overrides = own.map(|s| (s.system_id.clone(), s.tithe_status)).collect();
+        let own = systems.iter().filter(|s| s.own_risk);
+        self.system_supply_overrides = own.map(|s| (s.system_id.clone(), s.supply_risk)).collect();
+        let own = systems.iter().filter(|s| s.own_priority);
+        self.system_priority_overrides = own
+            .map(|s| (s.system_id.clone(), s.strategic_priority))
+            .collect();
+    }
+
     /// For a sector from a file, which does not name the events that the user has
     /// deleted: they are what its sector gives and its chronicle lacks. Nobody can
     /// tell when it has events that the sector does not give.
@@ -489,7 +516,8 @@ impl BuilderState {
         let old = &self.sector.chronicle;
         let manual: Vec<sectorforge::history::HistoryEvent> =
             old.events.iter().filter(|e| e.manual).cloned().collect();
-        let mut report = sectorforge::history::derive_with(&self.sector, &cfg);
+        let derive = sectorforge::history::derive_with_progress_reroll;
+        let mut report = derive(&self.sector, &cfg, &old.reroll, |_| {});
         if !with_deleted {
             report.deleted.clone_from(&old.deleted);
         }

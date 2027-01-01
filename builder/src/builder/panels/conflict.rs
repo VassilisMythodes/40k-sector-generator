@@ -280,7 +280,7 @@ fn advance_ticks_block(ui: &mut Ui, state: &mut BuilderState, scope_id: &str) {
         ui.label("Ticks:");
         ui.add(
             egui::DragValue::new(&mut state.conflict_panel.ticks_to_advance)
-                .range(1..=u32::MAX)
+                .range(1..=1000)
                 .speed(1.0),
         );
         let label = format!("▶  Advance {scope_id}");

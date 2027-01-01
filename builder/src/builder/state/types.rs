@@ -129,8 +129,8 @@ pub enum ConfirmAction {
     ApplyPreview,
     /// SUBSECTORS: drop every manual move / capital / colour override.
     ClearSubsectorOverrides,
-    /// SEGMENTUM: remove the child sector with this id from the grid.
-    DeleteSegmentumChild(String),
+    /// SEGMENTUM: remove the child sector at this index from the grid. Two can have one id.
+    DeleteSegmentumChild(usize),
     /// SEGMENTUM: remove the inter-sector link at this index.
     DeleteSegmentumLink(usize),
     /// SEGMENTUM: close the open segmentum, which has unsaved changes.
@@ -157,6 +157,8 @@ pub enum ConfirmAction {
     OpenProject(Utf8PathBuf),
     /// ITERATIVE: drop the sector that the wizard is building.
     DiscardIterative,
+    /// MAP: put this built-in theme in the place of the user's own colours.
+    UseMapTheme(String),
 }
 
 impl ConfirmAction {
@@ -170,6 +172,7 @@ impl ConfirmAction {
             Self::CloseWorkspace | Self::CloseSegmentum => "✖  Close",
             Self::OpenProject(_) => "📂  Open",
             Self::DiscardIterative => "✖  Discard",
+            Self::UseMapTheme(_) => "Replace my theme",
             _ => "🗑  Delete",
         }
     }
