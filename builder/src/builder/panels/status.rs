@@ -43,13 +43,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuilderState) {
         )));
         // §39 LD3: live-derivation freshness — fresh count + stale tag.
         render_derivations(ui, state);
-        // §CTX1 Phase 7 — right-click menu telemetry tail. Shows the most
-        // recent menu activation as `ctx_menu: <schema> :: <item>` so the
-        // status bar gives a single-line trace of what the menu dispatched.
-        if let Some(label) = state.feedback.last_menu_action.as_ref() {
-            ui.separator();
-            ui.label(mono(format!("ctx_menu: {label}")));
-        }
         if let Some(err) = state.feedback.last_save_error.as_ref() {
             ui.separator();
             ui.label(mono(format!("save: {err}")).color(palette::danger()));

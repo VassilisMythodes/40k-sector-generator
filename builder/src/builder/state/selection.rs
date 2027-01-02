@@ -69,13 +69,11 @@ impl BuilderState {
     /// (capped at 64) and clears `nav_forward_stack`.
     pub fn focus_entity(&mut self, target: EntityRef) {
         let prev = self.current_focus();
-        if prev.as_ref() == Some(&target) {
+        if prev == target {
             return;
         }
-        if let Some(prev) = prev {
-            push_capped(&mut self.selection.nav_back_stack, prev);
-            self.selection.nav_forward_stack.clear();
-        }
+        push_capped(&mut self.selection.nav_back_stack, prev);
+        self.selection.nav_forward_stack.clear();
         self.apply_focus(target);
     }
 
@@ -85,9 +83,8 @@ impl BuilderState {
         let Some(prev) = self.selection.nav_back_stack.pop() else {
             return;
         };
-        if let Some(cur) = self.current_focus() {
-            push_capped(&mut self.selection.nav_forward_stack, cur);
-        }
+        let cur = self.current_focus();
+        push_capped(&mut self.selection.nav_forward_stack, cur);
         self.apply_focus(prev);
     }
 
@@ -96,16 +93,16 @@ impl BuilderState {
         let Some(next) = self.selection.nav_forward_stack.pop() else {
             return;
         };
-        if let Some(cur) = self.current_focus() {
-            push_capped(&mut self.selection.nav_back_stack, cur);
-        }
+        let cur = self.current_focus();
+        push_capped(&mut self.selection.nav_back_stack, cur);
         self.apply_focus(next);
     }
 
-    /// Snapshot the currently-focused entity on the active tab. Drives the
-    /// back-stack so that returning to a tab restores the previous focus.
-    pub fn current_focus(&self) -> Option<EntityRef> {
-        match self.active_tab {
+    /// Snapshot the currently-focused entity on the active tab, or the tab alone
+    /// when nothing is selected there. Drives the back-stack so that returning to a
+    /// tab restores the previous focus.
+    pub fn current_focus(&self) -> EntityRef {
+        let selected = match self.active_tab {
             BuilderTab::System => self.selection.system_id.clone().map(EntityRef::System),
             BuilderTab::World => match (&self.selection.system_id, &self.selection.world_id) {
                 (Some(s), Some(w)) => Some(EntityRef::World {
@@ -129,8 +126,9 @@ impl BuilderState {
                 .clone()
                 .map(EntityRef::HistoryEvent),
             BuilderTab::Hooks => self.selection.hook_id.clone().map(EntityRef::Hook),
-            other => Some(EntityRef::Tab(other)),
-        }
+            _ => None,
+        };
+        selected.unwrap_or(EntityRef::Tab(self.active_tab))
     }
 
     fn apply_focus(&mut self, target: EntityRef) {

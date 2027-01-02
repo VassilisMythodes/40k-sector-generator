@@ -11,9 +11,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::ids::SystemId;
-use crate::sector_model::{
-    hex_distance, GeneratedRoute, GeneratedSector, GeneratedSystem, HexCoord,
-};
+use crate::sector_model::{hex_distance, GeneratedSector, GeneratedSystem, HexCoord};
 
 /// Default target system count per subsector. Cluster count is derived as
 /// `ceil(system_count / target)`.
@@ -164,31 +162,11 @@ pub fn build_subsectors(
         }
     }
 
-    // ── Per-system precomputation used by clustering + capital scoring. ─────────
-    let sys_by_id: BTreeMap<&str, &GeneratedSystem> =
-        sector.systems.iter().map(|s| (s.id.as_str(), s)).collect();
-    let route_by_id: BTreeMap<&str, &GeneratedRoute> =
-        sector.routes.iter().map(|r| (r.id.as_str(), r)).collect();
-
-    let mut route_degree: BTreeMap<&str, u32> = BTreeMap::new();
-    let mut stable_route_degree: BTreeMap<&str, u32> = BTreeMap::new();
-    for r in &sector.routes {
-        *route_degree.entry(r.from_system_id.as_str()).or_default() += 1;
-        *route_degree.entry(r.to_system_id.as_str()).or_default() += 1;
-        if matches!(r.stability, crate::sector_model::RouteStability::Stable) {
-            *stable_route_degree
-                .entry(r.from_system_id.as_str())
-                .or_default() += 1;
-            *stable_route_degree
-                .entry(r.to_system_id.as_str())
-                .or_default() += 1;
-        }
-    }
-
-    let owners = resolve_system_owners(sector);
+    let tables = Tables::new(sector);
+    let sys_by_id = &tables.sys_by_id;
 
     // ── Cluster systems. ────────────────────────────────────────────────────────
-    let (assignment, seed_indices) = cluster_systems(sector, &route_degree, &config);
+    let (assignment, seed_indices) = cluster_systems(sector, &tables.route_degree, &config);
     if seed_indices.is_empty() {
         return Ok(Vec::new());
     }
@@ -231,11 +209,9 @@ pub fn build_subsectors(
         .collect();
 
     // Populate system_ids per cluster.
-    let mut system_to_cluster: BTreeMap<crate::ids::SystemId, usize> = BTreeMap::new();
     for (sys_idx, &cluster_idx) in assignment.iter().enumerate() {
         let sys = &sector.systems[sys_idx];
         cells[cluster_idx].system_ids.push(sys.id.clone());
-        system_to_cluster.insert(sys.id.clone(), cluster_idx);
     }
     // Stable system order: by sector-level system.index, then id.
     let sys_index_by_id: BTreeMap<&str, usize> = sector
@@ -269,14 +245,7 @@ pub fn build_subsectors(
 
     // Pick capital per cluster using existing scoring helper.
     for cell in &mut cells {
-        let (cap_sys_id, cap_world_id) = pick_capital(
-            cell,
-            &sys_by_id,
-            &route_degree,
-            &stable_route_degree,
-            &owners,
-            None,
-        );
+        let (cap_sys_id, cap_world_id) = pick_capital(cell, &tables, None);
         cell.summary.subsector_capital_system_id = cap_sys_id.clone();
         cell.summary.subsector_capital_world_id = cap_world_id;
         if let Some(id) = &cap_sys_id {
@@ -290,8 +259,8 @@ pub fn build_subsectors(
     // a cell has no capital.
     let mut order: Vec<usize> = (0..cells.len()).collect();
     order.sort_by(|&a, &b| {
-        let ca = capital_or_seed_coord(&cells[a], &sys_by_id, &seed_ids);
-        let cb = capital_or_seed_coord(&cells[b], &sys_by_id, &seed_ids);
+        let ca = capital_or_seed_coord(&cells[a], sys_by_id, &seed_ids);
+        let cb = capital_or_seed_coord(&cells[b], sys_by_id, &seed_ids);
         ca.1.cmp(&cb.1)
             .then_with(|| ca.0.cmp(&cb.0))
             .then_with(|| cells[a].name.cmp(&cells[b].name))
@@ -314,15 +283,30 @@ pub fn build_subsectors(
         relabeled.push(cell);
     }
     cells = relabeled;
+    recount(sector, &tables, &mut cells)?;
+    Ok(cells)
+}
 
-    // Re-map system → cluster pointers from old indices to new positions.
-    let new_index_by_old: BTreeMap<usize, usize> = order
-        .iter()
-        .enumerate()
-        .map(|(new_i, &old_i)| (old_i, new_i))
-        .collect();
-    for (_, ci) in system_to_cluster.iter_mut() {
-        *ci = new_index_by_old[ci];
+/// Renews the routes, the neighbours and the summary of each of `cells` after systems were moved
+/// from one to another.
+pub fn recount_subsectors(
+    sector: &GeneratedSector,
+    cells: &mut [Subsector],
+) -> Result<(), SubsectorBuildError> {
+    recount(sector, &Tables::new(sector), cells)
+}
+
+fn recount(
+    sector: &GeneratedSector,
+    tables: &Tables<'_>,
+    cells: &mut [Subsector],
+) -> Result<(), SubsectorBuildError> {
+    let mut system_to_cluster: BTreeMap<SystemId, usize> = BTreeMap::new();
+    for (i, cell) in cells.iter_mut().enumerate() {
+        system_to_cluster.extend(cell.system_ids.iter().map(|id| (id.clone(), i)));
+        cell.route_ids_internal.clear();
+        cell.route_ids_border.clear();
+        cell.connected_subsector_ids.clear();
     }
 
     // Route classification.
@@ -357,25 +341,13 @@ pub fn build_subsectors(
         }
     }
 
-    for cell in &mut cells {
+    for cell in cells {
         cell.route_ids_internal.sort();
         cell.route_ids_border.sort();
         cell.connected_subsector_ids.sort();
+        populate_summary(cell, tables);
     }
-
-    // Summaries.
-    for cell in &mut cells {
-        populate_summary(SummaryParams {
-            cell,
-            sys_by_id: &sys_by_id,
-            route_by_id: &route_by_id,
-            route_degree: &route_degree,
-            stable_route_degree: &stable_route_degree,
-            owners: &owners,
-        });
-    }
-
-    Ok(cells)
+    Ok(())
 }
 
 fn capital_or_seed_coord(
@@ -640,17 +612,16 @@ fn push_unique(v: &mut Vec<String>, s: String) {
 }
 
 pub(crate) mod summary;
-use summary::{
-    pick_capital, populate_summary, population_rank, resolve_system_owners, tech_rank,
-    SummaryParams,
-};
+use summary::{pick_capital, populate_summary, population_rank, tech_rank, Tables};
 
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sector_model::{GeneratedStar, GeneratedSystem, GenerationManifest, HexCoord};
+    use crate::sector_model::{
+        GeneratedRoute, GeneratedStar, GeneratedSystem, GenerationManifest, HexCoord,
+    };
 
     fn mini_sector(width: u32, height: u32, systems: Vec<(i32, i32)>) -> GeneratedSector {
         let mut sys_vec = Vec::new();

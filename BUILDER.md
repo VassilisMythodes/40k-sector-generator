@@ -46,7 +46,7 @@ Throughout this document:
   is a red **danger button** (it fills with the danger colour on hover), and its
   **Cancel** is a quiet **ghost button** that recedes until you point at it — so the
   dangerous choice never looks like the safe default. A few prominent on/off settings
-  (on EXPORT, *Draw systems* and *Shade faction areas*) are **sliding toggles**
+  (on EXPORT, *Draw systems* and *Faction colours*) are **sliding toggles**
   rather than checkboxes.
 - **The keyboard reaches everything you can press.** `Tab` goes to the next control
   and `Shift+Tab` back; a ring shows where you are, and the list scrolls along.
@@ -541,8 +541,8 @@ Classification and Claims are open at first):
   (`Trade Hub`, `Administrative Hub`, `Psyker Cult`, etc.).
 - **Coupling warnings** — derived sanity checks across the world's
   fields; shown only when there are any.
-- **Tags + Notes** — the tags of the world and a free text. Tags for the fields above
-  come by themselves and follow every change; the ones you add stay.
+- **Tags + Notes** — your own tags and a free text. A dim line below the tags names
+  those of the fields above: they come by themselves and follow every change.
 - **Faction presence** — per-faction influence + dominance rows
   (this is where **➕ Add presence** lives — see §6.2).
 - **Claims** — `FactionClaim` rows.
@@ -589,7 +589,7 @@ Two things drive how it looks, and both update the preview:
 
 - The **map theme** you picked in §2.3 (e.g. switch to `Print (mono)` and the
   preview turns into clean black-on-white line art).
-- The **Shade faction areas** toggle (`faction_fill`) on the EXPORT tab, under
+- The **Faction colours** toggle (`faction_fill`) on the EXPORT tab, under
   **Image (PNG) settings** (§EX3) (halo each planet with its dominant faction's
   colour).
 
@@ -770,7 +770,8 @@ new project starts with 0) and the other settings (**Min worlds / system** and
 **Live preview** (§G3); **Regenerate preview** builds it once more. When the green
 `PREVIEW READY` line appears, click the brass **Apply preview** button (§G4). The
 preview takes the place of your sector: only pinned systems stay, and the undo
-history is gone, so a window asks first if there is something to lose. Your snapshots
+history is gone, so a window asks first if there is something to lose. If a pinned
+system has no hex on a smaller map, the builder names it and changes nothing. Your snapshots
 (§12.3) stay; take one before you apply, and you can go back. **Seed control** (§G2)
 re-rolls or locks the seed.
 
@@ -913,8 +914,8 @@ Click **REGIONS**. The panel has:
   ignore if green).
 - A **region list** with a **➕ New region** button.
 
-Click **➕ New region**. The new region is selected at once. It starts with one hex in
-the middle of the map. Fill in:
+Click **➕ New region**. The new region is selected at once. It starts with one hex, the
+free one nearest to the middle of the map. Fill in:
 
 | Field        | Value                  |
 |--------------|------------------------|
@@ -996,7 +997,7 @@ with an opened or generated project wait for this button after an edit. Figures 
 you set by hand stay, also after you have saved the project and opened it again. (In
 a project that was last saved by an older version the button replaces them.) They
 belong to their world or system: a later one with the same number does not get them.
-Below it:
+The stranded worlds and the supply lines follow your figures too. Below it:
 
 - **Per-world production** — pick a world and edit its raw resources and its
   strategic output.
@@ -1093,9 +1094,9 @@ systems** is 0 in a new project: set it first, or every seed gives an empty sect
    click **➕ Add constraint**. Each constraint renders its own form — faction
    pickers, world-type / region-kind / stance / system-state dropdowns,
    share/ratio sliders, count fields, etc. Add as many as you like.
-4. If a constraint names a faction that is not in the roster, a red
-   **Unknown faction id(s)** line appears (§SR5) and **Run search** is disabled
-   until you fix it.
+4. The factions are those that a sector can have: the groups of FACTIONS, not its
+   single entries. If a constraint names another one, a red **Unknown faction
+   id(s)** line appears (§SR5) and **Run search** is disabled until you fix it.
 5. Click **▶ Run search**, to the right of your wishes. The search runs
    off-thread; a progress bar shows `tried / budget · passed · best near-miss`.
    **■ Cancel** gives up on a long run.

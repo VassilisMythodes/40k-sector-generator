@@ -360,6 +360,17 @@ fn forward_stack_clears_on_new_focus() {
 }
 
 #[test]
+fn back_leads_also_to_a_tab_where_nothing_was_selected() {
+    let mut s = BuilderState::new_blank("t", "T", "seed", 8, 8);
+    s.set_active_tab(BuilderTab::Factions);
+    s.focus_entity(EntityRef::System(sid("a")));
+    s.nav_back();
+    assert_eq!(s.active_tab, BuilderTab::Factions);
+    s.nav_forward();
+    assert_eq!(s.active_tab, BuilderTab::System);
+}
+
+#[test]
 fn nav_back_on_empty_stack_is_noop() {
     let mut s = BuilderState::new_blank("t", "T", "seed", 8, 8);
     let tab = s.active_tab;
@@ -446,6 +457,7 @@ fn round_trip_move_system() {
             id,
             from: from_coord,
             to: HexCoord { q: 4, r: 4 },
+            lengths: Vec::new(),
         },
     );
 }
@@ -470,7 +482,8 @@ fn round_trip_swap_systems() {
     let s = seeded();
     let a = s.sector.systems[0].id.clone();
     let b = s.sector.systems[1].id.clone();
-    assert_round_trip(s, BuilderCommand::SwapSystems { a, b });
+    let lengths = Vec::new();
+    assert_round_trip(s, BuilderCommand::SwapSystems { a, b, lengths });
 }
 
 #[test]
@@ -820,6 +833,34 @@ fn edit_system_round_trip() {
     ));
 }
 
+#[test]
+fn a_rename_to_the_same_name_is_no_step() {
+    let mut s = crate::builder::smoke_test::generated();
+    let system = s.sector.systems[0].clone();
+    let (world, region) = (system.worlds[0].clone(), s.sector.regions[0].clone());
+    let name = |name: &str| name.to_string();
+    for cmd in [
+        BuilderCommand::RenameSystem {
+            id: system.id,
+            from: name(&system.name),
+            to: name(&system.name),
+        },
+        BuilderCommand::RenameWorld {
+            world: world.id,
+            before: String::new(),
+            after: name(&world.name),
+        },
+        BuilderCommand::RenameRegion {
+            region: region.id,
+            before: String::new(),
+            after: region.name,
+        },
+    ] {
+        s.run(cmd).unwrap();
+    }
+    assert!(s.command_log.is_empty());
+}
+
 /// The cursor only went through a text field: nothing to undo, and what can be redone stays.
 #[test]
 fn an_edit_without_a_change_is_no_step() {
@@ -917,83 +958,40 @@ fn remove_world_revert_restores_original_index() {
     );
 }
 
-/// Gap 195 (H) — `AdvanceConflictTicks` apply/revert. ticks=0 is a no-op on the
-/// sector JSON (but still captures before-vecs + pushes a command); ticks=3
-/// advances the world's conflict age and revert restores conflict + dominant.
+/// Gap 195 (H) — `AdvanceConflictTicks` moves on only what `scope` names, and undo brings back
+/// exactly what was there.
 #[test]
 fn advance_conflict_ticks_command_apply_revert() {
-    // ── ticks=0 sub-case: sector JSON unchanged ──
-    {
-        let mut s = seeded();
-        let sys = s.sector.systems[0].id.clone();
+    let mut s = seeded();
+    for at in [0, 0, 1] {
+        let system = s.sector.systems[at].id.clone();
         s.run(BuilderCommand::AddWorld {
-            system: sys,
+            system,
             name: "w".into(),
             result_id: None,
         })
         .unwrap();
-        let before = serde_json::to_string(&s.sector).unwrap();
-        s.run(BuilderCommand::AdvanceConflictTicks {
-            ticks: 0,
-            relations: None,
-            before_world: vec![],
-            before_system: vec![],
-            before_dominant: vec![],
-        })
-        .unwrap();
-        assert_eq!(
-            serde_json::to_string(&s.sector).unwrap(),
-            before,
-            "ticks=0 advances nothing, so the sector JSON is byte-identical"
-        );
     }
-
-    // ── ticks=3 sub-case: world age advances; undo restores ──
-    {
-        let mut s = seeded();
-        let sys = s.sector.systems[0].id.clone();
-        s.run(BuilderCommand::AddWorld {
-            system: sys,
-            name: "w".into(),
-            result_id: None,
-        })
-        .unwrap();
-        let before = serde_json::to_string(&s.sector).unwrap();
+    let system = s.sector.systems[0].id.clone();
+    let world = s.sector.systems[0].worlds[0].id.clone();
+    let before = serde_json::to_string(&s.sector).unwrap();
+    for (ticks, scope, ages) in [
+        (0, TickLogScope::System(system.clone()), [0, 0, 0]),
+        (3, TickLogScope::System(system.clone()), [3, 3, 0]),
+        (3, TickLogScope::World { system, world }, [3, 0, 0]),
+    ] {
         s.run(BuilderCommand::AdvanceConflictTicks {
-            ticks: 3,
+            ticks,
+            scope: scope.clone(),
             relations: None,
-            before_world: vec![],
-            before_system: vec![],
-            before_dominant: vec![],
+            before: None,
         })
         .unwrap();
-        assert_eq!(
-            s.sector.systems[0].worlds[0].conflict.age, 3,
-            "advance_one increments age once per tick"
-        );
-
-        // The before-vecs were captured on apply (one system, one world).
-        let BuilderCommand::AdvanceConflictTicks {
-            before_world,
-            before_system,
-            before_dominant,
-            ..
-        } = &s.command_log[s.command_cursor - 1]
-        else {
-            panic!("last command should be AdvanceConflictTicks");
-        };
-        // `seeded()` builds two systems (alpha + beta); apply snapshots one
-        // entry per system, plus one world entry (the single world on alpha).
-        assert_eq!(before_system.len(), 2);
-        assert_eq!(before_world.len(), 1);
-        assert_eq!(before_dominant.len(), 2);
-
+        let worlds = s.sector.systems.iter().flat_map(|x| &x.worlds);
+        let now: Vec<_> = worlds.map(|w| w.conflict.age).collect();
+        assert_eq!(now, ages, "{ticks} on {scope:?}");
         s.undo().unwrap();
-        assert_eq!(
-            serde_json::to_string(&s.sector).unwrap(),
-            before,
-            "revert restores per-world conflict AND per-system control.dominant"
-        );
+        assert_eq!(serde_json::to_string(&s.sector).unwrap(), before);
     }
 }
 
@@ -1005,14 +1003,15 @@ fn advance_conflict_ticks_wrapper_command_count() {
     let mut s = seeded();
     let sys = s.sector.systems[0].id.clone();
     s.run(BuilderCommand::AddWorld {
-        system: sys,
+        system: sys.clone(),
         name: "w".into(),
         result_id: None,
     })
     .unwrap();
+    let scope = TickLogScope::System(sys);
 
     let n = s.command_log.len();
-    s.advance_conflict_ticks(0).unwrap();
+    s.advance_conflict_ticks(0, scope.clone()).unwrap();
     assert_eq!(
         s.command_log.len(),
         n,
@@ -1021,7 +1020,7 @@ fn advance_conflict_ticks_wrapper_command_count() {
 
     let before = serde_json::to_string(&s.sector).unwrap();
     let n = s.command_log.len();
-    s.advance_conflict_ticks(2).unwrap();
+    s.advance_conflict_ticks(2, scope).unwrap();
     assert_eq!(
         s.command_log.len(),
         n + 1,
@@ -1171,6 +1170,53 @@ fn deriving_the_economy_changes_no_world() {
     s.ensure_fresh(DerivationKind::Economy);
     s.undo().unwrap();
     assert!(systems(&s) == before);
+}
+
+#[test]
+fn nothing_names_a_route_with_other_ends_or_a_deleted_region() {
+    let mut s = crate::builder::smoke_test::generated();
+    let said = |s: &BuilderState| serde_json::to_string(&s.sector.chronicle).unwrap();
+    // In quotes, because the id of an event has other ids in it.
+    let quoted = |id: &str| format!("\"{id}\"");
+    let (route, region) = (s.sector.routes[0].clone(), s.sector.regions[0].id.clone());
+    for anchor in [
+        sectorforge::history::HistoryAnchor::Route {
+            route_id: route.id.clone(),
+            from_system_id: route.from_system_id.clone(),
+            to_system_id: route.to_system_id.clone(),
+        },
+        sectorforge::history::HistoryAnchor::Region {
+            region_id: region.clone(),
+        },
+    ] {
+        let mut own = s.sector.chronicle.events[0].clone();
+        own.id = format!("own-{}", s.command_cursor);
+        own.entities.clear();
+        (own.anchor, own.manual) = (anchor, true);
+        s.run(BuilderCommand::EditEvent {
+            index: 0,
+            before: None,
+            after: Some(Box::new(own)),
+        })
+        .unwrap();
+    }
+    let before = said(&s);
+    assert!(before.contains(&quoted(&route.id)) && before.contains(&quoted(&region)));
+
+    let mut after = s.sector.routes.clone();
+    after[0].id = "route-elsewhere".into();
+    s.run(BuilderCommand::ReplaceRoutes {
+        before: Vec::new(),
+        after,
+        links: None,
+    })
+    .unwrap();
+    assert!(!said(&s).contains(&quoted(&route.id)));
+    s.remove_region(&region).unwrap();
+    assert!(!said(&s).contains(&quoted(&region)));
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert!(said(&s) == before);
 }
 
 #[test]
@@ -1485,6 +1531,60 @@ fn recompute_economy_rollup_surplus_shortage() {
     assert_eq!(report.sector_balance.foodstuffs, -25.0);
 }
 
+#[test]
+fn own_figures_decide_who_is_stranded_and_who_supplies() {
+    use sectorforge::economy::{ResourceVector, StrategicOutput};
+    use sectorforge::sector_model::{RouteStability, RouteType};
+    let mut s = seeded();
+    let [hive, farm] = [0, 1].map(|at| s.sector.systems[at].id.clone());
+    for system in [&hive, &farm] {
+        s.run(BuilderCommand::AddWorld {
+            system: system.clone(),
+            name: "w".into(),
+            result_id: None,
+        })
+        .unwrap();
+    }
+    let [eater, grower] = [0, 1].map(|at| s.sector.systems[at].worlds[0].id.clone());
+    s.edit_world(eater.clone(), |w| {
+        w.world.world_type = sectorforge::worlds::WorldType::HiveWorld;
+    })
+    .unwrap();
+    s.run(BuilderCommand::AddRoute {
+        from: hive.clone(),
+        to: farm.clone(),
+        route_type: RouteType::ChartedPassage,
+        stability: RouteStability::Stable,
+        result_id: None,
+    })
+    .unwrap();
+    for (shortage, supply) in [(0.0, 0.0), (-50.0, 90.0)] {
+        let vector = ResourceVector {
+            foodstuffs: shortage,
+            ..Default::default()
+        };
+        let output = StrategicOutput {
+            food: supply,
+            ..Default::default()
+        };
+        let none = (ResourceVector::default(), StrategicOutput::default());
+        for (world, vector, output) in [(&eater, vector, none.1), (&grower, none.0, output)] {
+            s.world_economy_overrides.insert(world.clone(), vector);
+            s.world_strategic_overrides.insert(world.clone(), output);
+        }
+        s.recompute_economy();
+        let report = &s.sector.economy;
+        let row = report.worlds.iter().find(|w| w.world_id == eater).unwrap();
+        assert_eq!(row.stranded, shortage < 0.0);
+        let lines = report.dependency_edges.iter();
+        let lines: Vec<_> = lines
+            .map(|e| (&e.from_system_id, &e.to_system_id, &*e.resource))
+            .collect();
+        let expected = [(&farm, &hive, "food")];
+        assert_eq!(lines, expected[..usize::from(supply > 0.0)]);
+    }
+}
+
 /// ITERATIVE can re-roll the history alone. Otherwise the first edit brings back the one of the seed.
 #[test]
 fn a_rerolled_history_stays_after_an_edit() {
@@ -1675,14 +1775,15 @@ fn advance_conflict_ticks_zero_guard_and_change_only_log() {
         let mut s = seeded();
         let sys = s.sector.systems[0].id.clone();
         s.run(BuilderCommand::AddWorld {
-            system: sys,
+            system: sys.clone(),
             name: "w".into(),
             result_id: None,
         })
         .unwrap();
         let log_before = s.command_log.len();
         let tick_before = s.conflict_panel.tick_log.len();
-        s.advance_conflict_ticks(0).unwrap();
+        s.advance_conflict_ticks(0, TickLogScope::System(sys))
+            .unwrap();
         assert_eq!(s.command_log.len(), log_before, "ticks=0 pushes no command");
         assert_eq!(
             s.conflict_panel.tick_log.len(),
@@ -1696,13 +1797,14 @@ fn advance_conflict_ticks_zero_guard_and_change_only_log() {
         let mut s = seeded();
         let sys = s.sector.systems[0].id.clone();
         s.run(BuilderCommand::AddWorld {
-            system: sys,
+            system: sys.clone(),
             name: "w".into(),
             result_id: None,
         })
         .unwrap();
         let wid = s.sector.systems[0].worlds[0].id.clone();
-        s.advance_conflict_ticks(1).unwrap();
+        s.advance_conflict_ticks(1, TickLogScope::System(sys))
+            .unwrap();
         assert!(
             s.conflict_panel.tick_log.iter().any(|e| matches!(
                 &e.scope,
@@ -1919,10 +2021,7 @@ fn apply_preview_resets_undo_history() {
     // does `self.sector = preview_sector.into()`, mirroring this empty-sector path.
     s.generation.preview.sector = Some(GeneratedSector::empty("p", "P", "s", 1, 1));
 
-    assert!(
-        s.apply_preview(),
-        "apply_preview consumes the staged sector"
-    );
+    s.apply_preview().unwrap();
 
     // §P5: the wholesale swap reset the entire undo history.
     assert!(
@@ -1999,6 +2098,8 @@ fn assert_same(s: &BuilderState, then: &str, what: &str) {
 #[test]
 fn every_step_leads_back_to_exactly_the_same_document() {
     let mut s = crate::builder::smoke_test::generated();
+    let routes = s.sector.routes.iter_mut();
+    routes.for_each(|r| r.distance += 7); // typed by the user
     let mut steps = vec![("the start".to_string(), document(&s))];
     for cmd in crate::builder::command::tests::every_variant(&s) {
         let name = format!("{cmd:?}");
@@ -3234,13 +3335,13 @@ fn what_a_sector_has_brought_along_follows_the_edits() {
     let mut s = BuilderState::new_blank("t", "T", "seed", 12, 12);
     s.data_catalogs = first.data_catalogs.clone();
     s.generation.preview.sector = Some(sector.clone());
-    assert!(s.apply_preview());
+    s.apply_preview().unwrap();
     assert_eq!(s.derivations.stale_count(), 0);
     remove(&mut s);
     // A pinned system is not of that sector.
     s.pinned_systems.insert(s.sector.systems[0].id.clone());
     s.generation.preview.sector = Some(sector.clone());
-    assert!(s.apply_preview());
+    s.apply_preview().unwrap();
     assert!(s.derivations.is_stale(DerivationKind::History));
 
     // From a file of a version that gave the events other ids.
@@ -3346,9 +3447,23 @@ fn a_rebuilt_part_of_the_map_can_be_exported_and_taken_back() {
         corner(0, 0),
         corner(8, 8),
     ));
+    let (id, old) = {
+        let world = &s
+            .sector
+            .systems
+            .iter()
+            .find(|x| x.coord.q < 8 && x.coord.r < 8);
+        let world = &world.unwrap().worlds[0];
+        (world.id.clone(), world.name.clone())
+    };
     assert!(s.regenerate_partial().unwrap() > 5);
     let after = sector_json(&s);
     assert_ne!(after, before);
+    // The world with this number is another one now.
+    assert_ne!(s.sector.get_world(&id).unwrap().name, old);
+    let named = serde_json::to_string(&(&s.sector.economy, &s.sector.chronicle)).unwrap();
+    assert!(before.contains(&format!("\"world_id\":\"{id}\"")));
+    assert!(!named.contains(&format!("\"{id}\"")));
     assert_lists_match_the_worlds(&s);
     assert_eq!(s.export_block_reason(), None);
     // As complete as the generated ones.
@@ -3411,8 +3526,17 @@ fn an_applied_preview_keeps_pinned_systems_and_can_be_exported() {
     let mut input = s.synthesize_project_input().unwrap();
     input.config.generation.seed = "another seed".into();
     input.config.generation.system_count = 20; // some pinned numbers do not come up again
-    s.generation.preview.sector = Some(sectorforge::generate_sector(input).unwrap());
-    assert!(s.apply_preview());
+    let preview = sectorforge::generate_sector(input).unwrap();
+    let mut smaller = preview.clone();
+    (smaller.width, smaller.height) = (1, 1);
+    s.generation.preview.sector = Some(smaller);
+    let refused = s.apply_preview().unwrap_err().to_string();
+    assert!(refused.starts_with(&format!("{} is pinned", pinned[0].name)));
+
+    s.generation.preview.sector = Some(preview);
+    s.apply_preview().unwrap();
+    let mut figures = s.sector.economy.worlds.iter();
+    assert!(figures.all(|w| s.sector.get_world(&w.world_id).is_some()));
     for p in &pinned {
         let kept = s.system_by_id(&p.id).unwrap();
         assert_eq!((kept.coord, &kept.name), (p.coord, &p.name));
@@ -3634,7 +3758,11 @@ fn ticks_come_out_the_same_after_undo_and_redo() {
         worlds.map(|w| w.conflict.intensity).collect()
     };
     let before = conflicts(&s);
-    s.advance_conflict_ticks(3).unwrap();
+    let worlds = (s.sector.systems.iter())
+        .flat_map(|x| x.worlds.iter().map(|w| (x.id.clone(), w.id.clone())));
+    let (system, world) = worlds.clone().nth(at).unwrap();
+    s.advance_conflict_ticks(3, TickLogScope::World { system, world })
+        .unwrap();
     let then = conflicts(&s);
     assert!(then[at] > before[at]);
     s.undo().unwrap();
@@ -3750,7 +3878,7 @@ fn own_values_do_not_go_to_a_later_thing_with_the_same_number() {
 
     let input = s.synthesize_project_input().unwrap();
     s.generation.preview.sector = Some(sectorforge::generate_sector(input).unwrap());
-    assert!(s.apply_preview());
+    s.apply_preview().unwrap();
     assert!(s.index.worlds.contains_key(&world));
     assert_eq!(own(&s), [false; 3]);
 }

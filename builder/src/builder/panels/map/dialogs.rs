@@ -194,6 +194,7 @@ pub(super) fn show_collision_dialog(ctx: &egui::Context, state: &mut BuilderStat
         let cmd = BuilderCommand::SwapSystems {
             a: pending.dragging.clone(),
             b: pending.occupant.clone(),
+            lengths: Vec::new(),
         };
         if let Err(e) = state.run(cmd) {
             state.feedback.modal = Some(ModalKind::Message(format!("Swap failed: {e}")));

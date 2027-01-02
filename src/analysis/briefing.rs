@@ -202,7 +202,8 @@ pub struct BriefingPack {
 // ── Apply ──────────────────────────────────────────────────────────────────────
 
 /// Bake the audience preset into the explicit fields.
-fn with_preset(profile: &BriefingProfile) -> BriefingProfile {
+#[must_use]
+pub fn with_preset(profile: &BriefingProfile) -> BriefingProfile {
     let mut p = profile.clone();
     if let Some(preset) = p.preset {
         preset.apply(&mut p);

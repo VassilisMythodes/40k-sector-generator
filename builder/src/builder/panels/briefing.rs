@@ -206,32 +206,7 @@ fn show_confidence_row(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 fn effective_min_confidence(state: &BuilderState) -> u8 {
-    let mut profile = build_profile(state);
-    if let Some(preset) = profile.preset {
-        preset_apply(preset, &mut profile);
-    }
-    profile.minimum_intel_confidence
-}
-
-// AudiencePreset::apply is `pub(crate)`; emulate the public-only behaviour
-// by re-issuing the preset through `briefing::preset` and copying back the
-// effective floor.
-fn preset_apply(preset: AudiencePreset, profile: &mut BriefingProfile) {
-    let baseline = briefing::preset(preset);
-    profile.minimum_intel_confidence = match preset {
-        AudiencePreset::GmFullTruth | AudiencePreset::Inquisition => profile
-            .minimum_intel_confidence
-            .min(baseline.minimum_intel_confidence),
-        AudiencePreset::ImperialNavy
-        | AudiencePreset::RogueTrader
-        | AudiencePreset::LocalGovernor
-        | AudiencePreset::PublicAtlas => profile
-            .minimum_intel_confidence
-            .max(baseline.minimum_intel_confidence),
-        _ => profile
-            .minimum_intel_confidence
-            .max(baseline.minimum_intel_confidence),
-    };
+    briefing::with_preset(&build_profile(state)).minimum_intel_confidence
 }
 
 // ── §BR4 generate ─────────────────────────────────────────────────────────
@@ -386,12 +361,24 @@ fn preset_label(p: AudiencePreset) -> &'static str {
 
 fn preset_blurb(p: AudiencePreset) -> &'static str {
     match p {
-        AudiencePreset::GmFullTruth => "no redaction",
-        AudiencePreset::ImperialNavy => "hidden routes hidden, secret relations stripped",
-        AudiencePreset::Inquisition => "hidden routes kept, secret relations visible",
-        AudiencePreset::RogueTrader => "trade-oriented, hidden routes hidden",
-        AudiencePreset::LocalGovernor => "own faction only, no orbital detail",
-        AudiencePreset::PublicAtlas => "unknown factions + claims + archetype state stripped",
+        AudiencePreset::GmFullTruth => "everything, at every confidence",
+        AudiencePreset::ImperialNavy => {
+            "confidence 20 or more; no hidden routes and no secret relations"
+        }
+        AudiencePreset::Inquisition => {
+            "confidence from 20 or lower; with hidden routes and secret relations"
+        }
+        AudiencePreset::RogueTrader => {
+            "confidence 40 or more; no hidden routes, relations or archetype state"
+        }
+        AudiencePreset::LocalGovernor => {
+            "confidence 60 or more; no hidden routes, relations, archetype state, blockades, \
+             orbital assets or unknown factions"
+        }
+        AudiencePreset::PublicAtlas => {
+            "confidence 80 or more; no hidden routes, relations, archetype state, blockades, \
+             orbital assets, claims or unknown factions"
+        }
         _ => "",
     }
 }
@@ -452,6 +439,21 @@ mod tests {
         assert!(state.briefing_panel.preview_pack.is_some());
         let pack = state.briefing_panel.preview_pack.as_ref().unwrap();
         assert_eq!(pack.profile_id, "gm_full_truth");
+    }
+
+    #[test]
+    fn the_shown_floor_is_the_one_of_the_audience() {
+        let mut state = seeded_state();
+        for (preset, slider, floor) in [
+            (AudiencePreset::GmFullTruth, 30, 0),
+            (AudiencePreset::ImperialNavy, 30, 30),
+            (AudiencePreset::Inquisition, 30, 20),
+            (AudiencePreset::PublicAtlas, 90, 80),
+        ] {
+            state.briefing_panel.preset = preset;
+            state.briefing_panel.min_confidence = slider;
+            assert_eq!(effective_min_confidence(&state), floor, "{preset}");
+        }
     }
 
     #[test]

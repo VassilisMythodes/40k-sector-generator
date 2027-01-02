@@ -75,6 +75,7 @@ fn bench_command_apply(c: &mut Criterion) {
                 id: first.id.clone(),
                 from: first.coord,
                 to: first.coord,
+                lengths: Vec::new(),
             },
         ),
         // Cheap: rename a single system.

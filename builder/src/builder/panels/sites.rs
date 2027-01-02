@@ -397,10 +397,6 @@ fn show_site_list(ui: &mut Ui, state: &mut BuilderState) {
                             .clicked()
                         {
                             state.selection.site_id = Some(s.id.clone());
-                            state.focus_entity(EntityRef::World {
-                                system: s.system_id.clone(),
-                                world: s.world_id.clone(),
-                            });
                         }
                         ui.label(kind_label(s.kind))
                             .on_hover_text(format!("schema key: {}", s.kind.as_slug()));

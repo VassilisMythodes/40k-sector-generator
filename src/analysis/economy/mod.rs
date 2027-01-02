@@ -29,7 +29,7 @@ pub use config::{
     SystemEconomy, TitheStatus, WorldEconomy, RESOURCE_KEYS, STRATEGIC_RESOURCE_KEYS,
 };
 pub(crate) use derive::TakenRows;
-pub use derive::{apply_stability_nudge, derive_with, load_economy_file};
+pub use derive::{apply_stability_nudge, derive_with, derive_with_own, load_economy_file};
 pub use render::{render_markdown, write_report};
 
 #[cfg(test)]

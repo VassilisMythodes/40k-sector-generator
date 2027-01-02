@@ -602,6 +602,7 @@ fn replace_routes(state: &mut BuilderState, mut routes: Vec<GeneratedRoute>) {
     let cmd = BuilderCommand::ReplaceRoutes {
         before: Vec::new(),
         after: routes,
+        links: None,
     };
     if let Err(e) = state.run(cmd) {
         state.feedback.modal = Some(ModalKind::Message(format!("Route update failed: {e}")));
@@ -616,8 +617,11 @@ fn delete_route(state: &mut BuilderState, id: RouteId) {
     if state.config.generation.routes.ensure_connected_graph {
         let (after, bridges) = ensure_connected_routes(state, routes);
         if bridges > 0 {
-            let before = Vec::new();
-            steps.push(BuilderCommand::ReplaceRoutes { before, after });
+            steps.push(BuilderCommand::ReplaceRoutes {
+                before: Vec::new(),
+                after,
+                links: None,
+            });
         }
     }
     if let Err(e) = state.run(BuilderCommand::Several(steps)) {
@@ -883,21 +887,6 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                 .get_or_insert_with(RouteRules::default);
             labeled(
                 ui,
-                "Base likelihood",
-                "Baseline weight for considering any route (schema: default_weight). Higher = more routes drawn.",
-                |ui| {
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut rules.default_weight)
-                                .speed(0.1)
-                                .range(0.01..=1000.0)
-                                .clamp_existing_to_range(false),
-                        )
-                        .changed();
-                },
-            );
-            labeled(
-                ui,
                 "Max length (hops)",
                 "Longest route the generator will draw, in hexes (schema: max_distance).",
                 |ui| {
@@ -908,32 +897,6 @@ fn show_route_rules_editor(ui: &mut Ui, state: &mut BuilderState) {
                                 .clamp_existing_to_range(false),
                         )
                         .changed();
-                },
-            );
-            labeled(
-                ui,
-                "Favour populated worlds",
-                "Prefer linking systems with populated worlds (schema: prefer_populated_worlds).",
-                |ui| {
-                    changed |= ui
-                        .checkbox(&mut rules.prefer_populated_worlds, "")
-                        .changed();
-                },
-            );
-            labeled(
-                ui,
-                "Favour trade hubs",
-                "Prefer linking trade-hub systems (schema: prefer_trade_hubs).",
-                |ui| {
-                    changed |= ui.checkbox(&mut rules.prefer_trade_hubs, "").changed();
-                },
-            );
-            labeled(
-                ui,
-                "Avoid warp hazards",
-                "Steer routes around warp phenomena where possible (schema: avoid_warp_phenomena).",
-                |ui| {
-                    changed |= ui.checkbox(&mut rules.avoid_warp_phenomena, "").changed();
                 },
             );
 

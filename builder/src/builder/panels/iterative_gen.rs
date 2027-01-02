@@ -173,7 +173,6 @@ fn show_step_rail(ui: &mut Ui, state: &mut BuilderState) {
     };
     let current = session.current_step;
     let accepted = session.accepted_through;
-    let running = session.is_running();
 
     // The furthest step the user may click: the current step, or one past the
     // accepted-through frontier (whichever is later). Steps beyond that are
@@ -206,9 +205,8 @@ fn show_step_rail(ui: &mut Ui, state: &mut BuilderState) {
         }
 
         // Clicking the current step is a no-op; jumping forward of the frontier
-        // is disabled; a running prefix freezes navigation to avoid stacking
-        // dispatches.
-        let clickable = reachable && !is_current && !running;
+        // is disabled.
+        let clickable = reachable && !is_current;
         let resp = ui.add_enabled(clickable, egui::Button::new(text).frame(is_current));
         let resp = resp.on_hover_text(step_hint(step));
         if resp.clicked() {
@@ -1351,7 +1349,7 @@ fn show_preview(ui: &mut Ui, state: &mut BuilderState) {
 fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
     egui::TopBottomPanel::bottom("iterative_gen_actions").show_inside(ui, |ui| {
         ui.add_space(4.0);
-        let (current, has_prev, has_next, running) = {
+        let (current, has_prev, has_next) = {
             let Some(session) = state.iterative_gen.as_ref() else {
                 return;
             };
@@ -1359,19 +1357,20 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
                 session.current_step,
                 session.current_step.prev().is_some(),
                 session.current_step.next().is_some(),
-                session.is_running(),
             )
         };
 
+        // Not greyed while a preview is built: each run replaces the one before, and the click
+        // that ends the typing in a field starts one itself.
         ui.horizontal_wrapped(|ui| {
-            // 🎲 Re-roll this step. Disabled while a prefix run is in flight.
+            // 🎲 Re-roll this step.
             let reroll_label = if current == GenStep::Size {
                 "🎲  New seed"
             } else {
                 "🎲  Re-roll this step"
             };
             if ui
-                .add_enabled(!running, egui::Button::new(reroll_label))
+                .button(reroll_label)
                 .on_hover_text(reroll_hint(current))
                 .clicked()
             {
@@ -1381,14 +1380,14 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
             ui.separator();
 
             if ui
-                .add_enabled(has_prev && !running, egui::Button::new("◀  Back"))
+                .add_enabled(has_prev, egui::Button::new("◀  Back"))
                 .on_hover_text("Go to the previous step")
                 .clicked()
             {
                 state.step_back(ui.ctx());
             }
             if ui
-                .add_enabled(has_next && !running, egui::Button::new("▶  Next"))
+                .add_enabled(has_next, egui::Button::new("▶  Next"))
                 .on_hover_text("Accept this step and move to the next")
                 .clicked()
             {
@@ -1400,7 +1399,7 @@ fn show_action_bar(ui: &mut Ui, state: &mut BuilderState) {
             // ✔ Commit — Phase C1 new-project commit: runs the full sector,
             // writes a new project, and reopens it (a session boundary).
             if ui
-                .add_enabled(!running, egui::Button::new("✔  Commit…"))
+                .button("✔  Commit…")
                 .on_hover_text("Run the full sector and save it as a new project")
                 .clicked()
             {
@@ -1460,8 +1459,7 @@ pub(crate) fn cancel(state: &mut BuilderState) {
 /// 3. the reopened state has `iterative_gen == None`, so the wizard is cleared by
 ///    the replacement itself.
 ///
-/// The button is disabled while a run is in flight. On failure the session is
-/// left intact and the error is surfaced so the user can retry.
+/// On failure the session is left intact and the error is surfaced so the user can retry.
 fn commit(state: &mut BuilderState, ui: &mut Ui) {
     // Ensure a destination is chosen — the commit needs a folder to write into.
     if let Some(session) = state.iterative_gen.as_mut().filter(|s| s.dest.is_none()) {

@@ -91,13 +91,18 @@ impl App {
                 });
             });
 
+        self.route_view_mode = self.editor.route_view_mode;
+    }
+
+    /// The open window of EDIT-MAP. Every view draws it, because a click on another view can be
+    /// what makes a field refuse its text, and while it is open nothing is saved.
+    pub(super) fn draw_editor_dialog(&mut self, ctx: &egui::Context) {
         if let Some((sector, source_path)) = editor::draw_dialog(ctx, &mut self.editor) {
             let is_new = source_path.is_none();
             if self.set_loaded_sector(sector, source_path) && is_new {
                 self.editor.mark_dirty();
             }
         }
-        self.route_view_mode = self.editor.route_view_mode;
     }
 
     pub(super) fn draw_preset_gallery(&mut self, ctx: &egui::Context) {
@@ -318,7 +323,7 @@ mod tests {
         for (answer, open) in [(false, "t"), (true, "new")] {
             app.editor.confirm = if answer { |_| true } else { |_| false };
             feed(&[egui::Event::PointerGone, key(Key::Enter)], |ctx| {
-                app.draw_edit_layout(ctx)
+                app.draw_editor_dialog(ctx)
             });
             assert_eq!(&*app.editor.sector.as_ref().unwrap().id, open);
             let form =

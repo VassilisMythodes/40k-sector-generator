@@ -613,8 +613,9 @@ R4.   [DONE] Bulk operations support predicates over route type, stability,
       -> Hazardous).
 
 R5.   [DONE] Route-rules editor (`data/routes/route_rules.toml`) edits
-      default_weight, max_distance, preference flags, and modifier rows for
-      notable_feature, world_type, government, and route_type. Changes mark
+      max_distance and modifier rows for notable_feature, world_type,
+      government, and route_type. It does not show default_weight and the
+      preference flags, which change no sector. Changes mark
       the route_rules file dirty and schedule the live preview. Core
       `RouteCondition` includes `route_type`, and generation applies
       government + route_type modifiers.
@@ -1584,7 +1585,7 @@ SR4.  [DONE] `base_seed`, `budget`, `report_top` fields. Implementation:
 
 SR5.  [DONE] Validation: faction id existence preflight before run.
       Implementation: the panel mirrors the library's `referenced_faction`,
-      checks each referenced id against the roster (faction ids + kinds), and
+      checks each referenced id against the factions a sector can have, and
       surfaces unknown ids inline while disabling "Run search". The library
       `run_search` re-checks and returns `preflight_errors`, which the §SR3
       panel also renders.
@@ -1635,8 +1636,8 @@ CF2.  Per-system conflict view: aggregated from worlds; "Override
 CF3.  Per-world stability editor: 7 dimensions (public_order, corruption,
       fear, rebellion, xenos_threat, warp_instability, famine).
 
-CF4.  "Advance N ticks" button runs `src/analysis/conflict.rs::advance_sector`.
-      Hysteresis preserved.
+CF4.  "Advance N ticks" button runs `src/analysis/conflict.rs::advance_system`
+      on the open world or system. Hysteresis preserved.
 
 CF5.  Tick log: chronological list of momentum / state changes.
 
@@ -2535,12 +2536,11 @@ Phase C — Overlays editable
                    `BuilderCommand::SetWorldStability` with "↺  Re-derive
                    stability" calling `stability::derive_world_stability`;
                    §CF4 a number of ticks and the button "▶  Advance world" /
-                   "▶  Advance system", which both move the whole sector on
-                   through `BuilderState::advance_conflict_ticks` →
-                   `BuilderCommand::AdvanceConflictTicks` (snapshots per-system
-                   + per-world `ConflictState` + per-system `dominant` for an
-                   exact revert; `HYSTERESIS_TICKS` preserved because the loop
-                   calls `conflict::advance_sector` per tick);
+                   "▶  Advance system", which move on only that world or
+                   system through `BuilderState::advance_conflict_ticks` →
+                   `BuilderCommand::AdvanceConflictTicks` (keeps the system as
+                   it was for an exact revert; `HYSTERESIS_TICKS` preserved
+                   because `conflict::advance_system` steps tick by tick);
                    §CF5 chronological tick log (`conflict_panel.tick_log`,
                    bounded ring of `TickLogEntry` capped by
                    `tick_log_capacity`, in-memory only, filtered to the focused
@@ -2888,18 +2888,8 @@ CTX1.7 [DONE] Phase 7 polish — viewport clamping + flip-anchor, hover-ring
        `Some(SystemSelection::World(idx))` for the matching
        `SystemMenuTarget` so `SystemView::show` paints the existing
        SELECTION ring around the contextual entity (no new painter
-       overlay needed). `feedback.last_menu_action:
-       Option<String>` is populated by `apply_sector_menu_action`
-       and `apply_system_menu_action` via
-       `sector_menu_action_label` (`panels/map/context_menu/action.rs`) /
-       `system_menu_action_label` (`panels/system_map.rs`), then
-       rendered by `panels/status.rs::show` as `ctx_menu: <schema> ::
-       <item>`. In-memory only — dropped by `session::SessionFile`
-       round-trip (verified by
-       `ctx_menu_telemetry_resets_through_session_round_trip`).
-       The menus have no arrow-key handling of their own, and the
-       telemetry goes to the status panel because the
-       builder has no stderr surface.
+       overlay needed).
+       The menus have no arrow-key handling of their own.
 
 CTX1.8 [DONE] Phase 8 — Documentation. "Right-click on the map" user-facing
        section in GUIDE.md under §8.2 Builder, covering every

@@ -673,7 +673,7 @@ fn show_lifeline_panel(ui: &mut Ui, state: &mut BuilderState) {
                 &mut state.economy_panel.highlight_lifelines,
                 "💡  Show supply lines on the map",
             )
-            .on_hover_text("Highlight the busiest supplier → consumer routes on the map's route layer.");
+            .on_hover_text("Highlight the routes of the supply lines listed below on the map.");
             ui.label("Min. importance:")
                 .on_hover_text("Only show supply lines scoring at least this high (schema: economy_lifeline_min_score).");
             ui.add(
@@ -683,7 +683,7 @@ fn show_lifeline_panel(ui: &mut Ui, state: &mut BuilderState) {
             );
             if ui
                 .button("Open map  →")
-                .on_hover_text("Jump to the Map tab to see the highlighted supply lines")
+                .on_hover_text("Jump to the Map tab. The supply lines are highlighted there while the box on the left is ticked.")
                 .clicked()
             {
                 state.focus_entity(EntityRef::Tab(BuilderTab::Map));
@@ -723,7 +723,7 @@ fn show_lifeline_panel(ui: &mut Ui, state: &mut BuilderState) {
                 if let Some(route_id) = e.route_id.as_ref() {
                     if ui
                         .small_button("Focus route")
-                        .on_hover_text("Select and centre this route on the map")
+                        .on_hover_text("Open this route in the Routes tab")
                         .clicked()
                     {
                         focus_route = Some(route_id.clone());

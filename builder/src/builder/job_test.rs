@@ -102,7 +102,7 @@ fn a_search_gives_the_same_seeds_in_a_worker() {
             report_top: 3,
         },
         constraints: vec![Constraint::FactionShareMin {
-            faction_id: "imperial_administration".into(),
+            faction_id: "imperial".into(),
             min: 0.99,
         }],
     };

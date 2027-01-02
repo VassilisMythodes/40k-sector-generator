@@ -484,16 +484,16 @@ pub struct PendingBulkRename {
     pub pattern: String,
 }
 
-/// §CF5: scope of a single `tick_log` entry — system-level summary or per-world
-/// detail.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// §CF4 / §CF5: what conflict ticks move on, and the scope of a single `tick_log`
+/// entry — system-level summary or per-world detail.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TickLogScope {
     System(SystemId),
     World { system: SystemId, world: WorldId },
 }
 
 /// §CF5: one row of the chronological conflict-tick log surfaced from the
-/// CONFLICT section. Captured by [`super::BuilderState::record_tick_diffs`]
+/// CONFLICT section. Captured by [`super::BuilderState::advance_conflict_ticks`]
 /// after each [`super::super::command::BuilderCommand::AdvanceConflictTicks`]
 /// run. In-memory only — never serialised to JSON.
 #[derive(Debug, Clone)]

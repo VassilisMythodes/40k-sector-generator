@@ -98,19 +98,18 @@ impl SysGeom {
         let side = 720 * s;
         // Match the GUI: orbit_step is sized so the outermost orbit fits inside
         // ~45% of the side, regardless of orbit count. Old code hard-coded 50
-        // and lost planets at orbit >= 7. Floor at 20*s so a 1-orbit system
-        // still has room for the planet disk.
+        // and lost planets at orbit >= 7. With many orbits the planets get smaller.
         let usable = (side as f32) * 0.45;
         let orbit_base = ((side as f32) * 0.13) as i32;
         let max_o = max_orbit.max(1) as f32;
-        let step_f = ((usable - orbit_base as f32) / max_o).max(20.0 * s as f32);
+        let orbit_step = ((usable - orbit_base as f32) / max_o).round() as i32;
         Self {
             scale: s,
             side,
             star_r: 40 * s,
             orbit_base,
-            orbit_step: step_f.round() as i32,
-            planet_r: 22 * s,
+            orbit_step,
+            planet_r: (22 * s).min(orbit_step),
             legend_w: 360 * s,
             legend_pad: 18 * s,
             line_h: 18 * s,
@@ -433,6 +432,15 @@ mod tests {
             regions: Vec::new(),
             conflict: Default::default(),
             intel: Default::default(),
+        }
+    }
+
+    #[test]
+    fn the_last_orbit_stays_in_the_picture() {
+        for orbit in 1..=30 {
+            let g = SysGeom::new(2, orbit);
+            let last = g.orbit_base + (orbit - 1) * g.orbit_step + g.planet_r;
+            assert!(last <= g.side / 2, "orbit {orbit}: {last}");
         }
     }
 

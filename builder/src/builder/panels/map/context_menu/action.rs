@@ -119,55 +119,12 @@ pub(in crate::builder::panels::map) enum OpenInTarget {
     Routes,
 }
 
-/// §CTX1 Phase 7 polish — short human label for the telemetry tail rendered
-/// in the status bar. Mirrors the spec's "ctx_menu: <schema> :: <item>"
-/// format.
-pub(in crate::builder::panels::map) fn sector_menu_action_label(
-    action: &SectorMenuAction,
-) -> &'static str {
-    match action {
-        SectorMenuAction::PlaceSystem { .. } => "sector :: PLACE SYSTEM",
-        SectorMenuAction::PaintRegion { .. } => "sector :: PAINT REGION",
-        SectorMenuAction::EraseRegion { .. } => "sector :: ERASE REGION",
-        SectorMenuAction::FocusSystem { .. } => "sector :: FOCUS SYSTEM",
-        SectorMenuAction::RenameSystem { .. } => "sector :: RENAME",
-        SectorMenuAction::DeleteSystem { .. } => "sector :: DELETE",
-        SectorMenuAction::AddRouteFrom { .. } => "sector :: ADD ROUTE FROM",
-        SectorMenuAction::AddWorld { .. } => "sector :: ADD WORLD",
-        SectorMenuAction::RegenerateSystem { .. } => "sector :: REGENERATE SYSTEM",
-        SectorMenuAction::TogglePin { .. } => "sector :: TOGGLE PIN",
-        SectorMenuAction::OpenIn { .. } => "sector :: OPEN IN",
-        SectorMenuAction::StartPartialRegen { .. } => "sector :: START PARTIAL REGEN",
-        SectorMenuAction::MultiFocusFirst => "multi :: FOCUS FIRST",
-        SectorMenuAction::MultiBulkRenameOpen => "multi :: BULK RENAME",
-        SectorMenuAction::MultiPinAll => "multi :: PIN ALL",
-        SectorMenuAction::MultiUnpinAll => "multi :: UNPIN ALL",
-        SectorMenuAction::MultiDeleteAllConfirmed => "multi :: DELETE ALL",
-        SectorMenuAction::MultiAssignPrimaryFaction { .. } => "multi :: ASSIGN PRIMARY FACTION",
-        SectorMenuAction::MultiFlipControlState { .. } => "multi :: FLIP CONTROL STATE",
-        SectorMenuAction::MultiReseedWorlds => "multi :: RESEED WORLDS",
-        SectorMenuAction::MultiClearSelection => "multi :: CLEAR SELECTION",
-        SectorMenuAction::FocusRoute { .. } => "route :: FOCUS",
-        SectorMenuAction::RemoveRoute { .. } => "route :: REMOVE",
-        SectorMenuAction::SetRouteType { .. } => "route :: SET TYPE",
-        SectorMenuAction::SetRouteStability { .. } => "route :: SET STABILITY",
-        SectorMenuAction::FocusRegion { .. } => "region :: FOCUS",
-        SectorMenuAction::EraseRegionHex { .. } => "region :: ERASE HEX",
-        SectorMenuAction::SetRegionKind { .. } => "region :: RECOLOR",
-        SectorMenuAction::RenameRegionOpen { .. } => "region :: RENAME",
-        SectorMenuAction::CancelRoute => "route :: CANCEL",
-    }
-}
-
 /// §CTX1 — apply one menu item. Returns the menu's close intent (always
 /// `true`: every action dismisses the menu).
 pub(in crate::builder::panels::map) fn apply_sector_menu_action(
     state: &mut BuilderState,
     action: SectorMenuAction,
 ) -> bool {
-    // §CTX1 Phase 7 — capture the activation label up-front so we record
-    // *what* the user clicked even when the action errors out below.
-    state.feedback.last_menu_action = Some(sector_menu_action_label(&action).to_string());
     match action {
         SectorMenuAction::PlaceSystem { coord } => {
             let default_name = format!("Sys-{}", state.sector.systems.len() + 1);

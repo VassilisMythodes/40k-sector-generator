@@ -109,11 +109,11 @@ fn show_controls(ui: &mut egui::Ui, state: &mut BuilderState) {
             state.revalidate_now();
         }
         // §V4 — strict toggle: promote warnings to errors for the health pip
-        // and the §V6 pre-export gate (parity with `generate --strict`).
+        // and the §V6 pre-export gate (parity with `validate --strict`).
         ui.checkbox(&mut state.validation_strict, "Strict")
             .on_hover_text(
-                "Treat warnings as errors for the health pip and the pre-export gate \
-                 (schema: strict). Mirrors `sectorforge generate --strict`.",
+                "Treat warnings as errors: the health pip turns red and an export is refused. \
+                 As `sectorforge validate --strict`.",
             );
     });
 }

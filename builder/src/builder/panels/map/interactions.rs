@@ -472,6 +472,7 @@ pub(super) fn handle_drag_drop(state: &mut BuilderState, drag_id: SystemId, coor
         id: drag_id,
         from: from_coord,
         to: coord,
+        lengths: Vec::new(),
     };
     if let Err(e) = state.run(cmd) {
         state.feedback.modal = Some(ModalKind::Message(format!("Move failed: {e}")));

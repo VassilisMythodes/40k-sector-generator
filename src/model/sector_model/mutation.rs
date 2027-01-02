@@ -13,7 +13,7 @@ use thiserror::Error;
 
 use crate::conflict::ConflictState;
 use crate::economy::TakenRows;
-use crate::history::{HistoryAnchor, HistoryEntityKind, HistoryEvent};
+use crate::history::{HistoryAnchor, HistoryConsequence, HistoryEntityKind, HistoryEvent};
 use crate::ids::{route_id, system_id, world_id, FactionId, RouteId, SystemId, WorldId};
 use crate::intel::SystemIntel;
 use crate::regions::{RegionConditionKind, WarpRegion};
@@ -52,7 +52,7 @@ pub enum MutationError {
     EventNotFound(usize),
 }
 
-/// What the figures and the chronicle said about a removed system, world or route.
+/// What the figures and the chronicle said about a removed system, world, route or region.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Links {
     economy: TakenRows,
@@ -93,8 +93,9 @@ fn follow<T: AsRef<str> + From<String>>(id: &mut T, new_ids: &BTreeMap<String, S
 impl GeneratedSector {
     /// Takes everything that names one of `gone` out of the rest of the sector. The chronicle
     /// keeps its events, without the link.
-    fn unlink(&mut self, gone: &BTreeSet<&str>) -> Links {
-        let is_gone = |id: &str| gone.contains(id);
+    pub fn unlink(&mut self, gone: &BTreeSet<&str>) -> Links {
+        // A subsector is named after its capital.
+        let is_gone = |id: &str| gone.contains(id.strip_prefix("subsector-").unwrap_or(id));
         for (_, _, systems, worlds) in homes(&mut self.factions) {
             systems.retain(|s| !is_gone(s));
             worlds.retain(|w| !is_gone(w));
@@ -125,19 +126,26 @@ impl GeneratedSector {
                     from_system_id: from,
                     to_system_id: to,
                 } if is_gone(route_id) || is_gone(from) || is_gone(to) => Some(A::Sector),
+                A::Subsector { subsector_id: id } | A::Region { region_id: id } if is_gone(id) => {
+                    Some(A::Sector)
+                }
                 _ => None,
             };
-            if anchor.is_some() || event.entities.iter().any(|e| is_gone(&e.id)) {
+            let of = |c: &HistoryConsequence| c.entity_id.as_deref().is_some_and(is_gone);
+            let named = event.entities.iter().any(|e| is_gone(&e.id));
+            if anchor.is_some() || named || event.consequences.iter().any(of) {
                 links.events.push(event.clone());
                 event.entities.retain(|e| !is_gone(&e.id));
+                for c in event.consequences.iter_mut().filter(|c| of(c)) {
+                    c.entity_id = None;
+                }
                 event.anchor = anchor.unwrap_or_else(|| event.anchor.clone());
             }
         }
         links
     }
 
-    /// Puts back what the removal of a system, world or route has taken out of the figures and
-    /// the chronicle, for an undo.
+    /// Puts back what [`Self::unlink`] has taken out of the figures and the chronicle, for an undo.
     pub fn relink(&mut self, links: &Links) {
         Arc::make_mut(&mut self.economy).put_back(&links.economy);
         let reach = Arc::make_mut(&mut self.power_projection);
@@ -624,14 +632,15 @@ impl GeneratedSector {
         id.to_string()
     }
 
-    pub fn remove_region(&mut self, id: &str) -> Result<(), MutationError> {
+    /// Remove a region + everything that names it.
+    pub fn remove_region(&mut self, id: &str) -> Result<Links, MutationError> {
         let regions = std::sync::Arc::make_mut(&mut self.regions);
         let len_before = regions.len();
         regions.retain(|r| r.id != id);
         if regions.len() == len_before {
             return Err(MutationError::RegionNotFound(id.to_string()));
         }
-        Ok(())
+        Ok(self.unlink(&BTreeSet::from([id])))
     }
 
     pub fn add_region_hex(&mut self, id: &str, hex: HexCoord) -> Result<(), MutationError> {
@@ -881,6 +890,30 @@ mod tests {
         s.add_system(HexCoord { q: 1, r: 1 }, "A").unwrap();
         let err = s.add_system(HexCoord { q: 1, r: 1 }, "B");
         assert!(matches!(err, Err(MutationError::CoordOccupied(_))));
+    }
+
+    #[test]
+    fn the_history_names_no_subsector_without_its_capital() {
+        let mut s = empty();
+        let capital = s.add_system(HexCoord { q: 0, r: 0 }, "A").unwrap();
+        let id = format!("subsector-{capital}");
+        let event = serde_json::json!({
+            "id": "own", "date": "M41.001", "kind": "founding", "narrative": "", "weight": 1,
+            "factions": [], "anchor": { "scope": "subsector", "subsector_id": id },
+            "entities": [{ "kind": "subsector", "id": id }],
+            "consequences": [
+                { "kind": "subsector_capital_named", "description": "", "entity_id": capital },
+            ],
+        });
+        let event: HistoryEvent = serde_json::from_value(event).unwrap();
+        s.chronicle.events.push(event);
+        let text = |s: &GeneratedSector| serde_json::to_string(&s.chronicle).unwrap();
+        let before = text(&s);
+
+        let links = s.remove_system(&capital).unwrap();
+        assert!(!text(&s).contains(capital.as_str()), "{}", text(&s));
+        s.relink(&links);
+        assert_eq!(text(&s), before);
     }
 
     #[test]

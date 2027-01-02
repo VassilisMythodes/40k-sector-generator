@@ -59,6 +59,15 @@ fn search_unknown_faction_reports_preflight_error() {
 }
 
 #[test]
+fn a_wish_can_name_the_factions_of_a_sector_and_no_others() {
+    let input = sectorforge::load_project(fixture_project()).unwrap();
+    let sector = sectorforge::generate_sector(input.clone()).unwrap();
+    let ids = sectorforge::search::faction_ids(&input.catalogs.factions);
+    let there = sector.factions.iter().map(|f| f.id.to_string());
+    assert_eq!(ids, there.collect());
+}
+
+#[test]
 fn search_is_deterministic_for_same_inputs() {
     let project = fixture_project();
     let input = sectorforge::load_project(&project).unwrap();
@@ -107,7 +116,7 @@ fn search_near_misses_are_byte_identical_single_vs_multi_thread() {
         6,
         5,
         vec![Constraint::FactionShareMin {
-            faction_id: "imperial_administration".into(),
+            faction_id: "imperial".into(),
             min: 0.99,
         }],
     );
@@ -217,7 +226,7 @@ fn search_story_beat_constraints() {
         5,
         vec![
             Constraint::FactionPresenceCountMin {
-                faction_id: "imperial_administration".into(),
+                faction_id: "imperial".into(),
                 min: 1,
                 presence: PresenceName::Significant,
             },

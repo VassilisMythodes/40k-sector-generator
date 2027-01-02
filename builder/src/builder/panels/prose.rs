@@ -242,11 +242,7 @@ fn show_overview_editor(ui: &mut Ui, state: &mut BuilderState) {
                 changed = true;
             }
         }
-        if is_override {
-            ui.colored_label(palette::warning(), "Hand-written");
-        } else {
-            ui.colored_label(palette::chrome_text_dim(), "Generated");
-        }
+        origin_label(ui, cfg.overrides.overview.as_ref());
     });
 
     if is_override {
@@ -398,19 +394,16 @@ fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
                 changed = true;
             }
         }
-        if is_override {
-            ui.colored_label(palette::warning(), "Hand-written");
-            if ui
+        origin_label(ui, cfg.overrides.systems.get(&sid));
+        if is_override
+            && ui
                 .button("↺  Use generated text")
                 .on_hover_text("Discard your edits and go back to the generated paragraphs.")
                 .clicked()
-            {
-                cfg.overrides.systems.remove(&sid);
-                is_override = false;
-                changed = true;
-            }
-        } else {
-            ui.colored_label(palette::chrome_text_dim(), "Generated");
+        {
+            cfg.overrides.systems.remove(&sid);
+            is_override = false;
+            changed = true;
         }
     });
 
@@ -455,6 +448,15 @@ fn show_system_editor(ui: &mut Ui, state: &mut BuilderState) {
 }
 
 // ── shared helpers ────────────────────────────────────────────────────────
+
+/// Whose text the report has: instead of an empty one it takes the generated one.
+fn origin_label(ui: &mut Ui, own: Option<&String>) {
+    if own.is_some_and(|text| !text.trim().is_empty()) {
+        ui.colored_label(palette::warning(), "Hand-written");
+    } else {
+        ui.colored_label(palette::chrome_text_dim(), "Generated");
+    }
+}
 
 fn ensure_prose_catalog(state: &mut BuilderState) {
     if state.data_catalogs.prose.is_none() {

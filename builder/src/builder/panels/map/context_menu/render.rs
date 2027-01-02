@@ -458,15 +458,10 @@ pub(super) fn render_region_hex_menu(
     close
 }
 
-/// A menu row greyed out unless `enabled`, with `hint` attached when disabled.
+/// A menu row greyed out unless `enabled`; then `hint` says why when the pointer is over it.
 /// Returns whether the row was clicked.
 fn gated_row(ui: &mut egui::Ui, enabled: bool, label: &str, hint: &str) -> bool {
-    let resp = ui.add_enabled(enabled, egui::SelectableLabel::new(false, label));
-    let clicked = resp.clicked();
-    if !enabled {
-        // NB: egui 0.29 suppresses `on_hover_text` on disabled widgets, so this
-        // hint never shows; `on_disabled_hover_text` would.
-        resp.on_hover_text(hint);
-    }
-    clicked
+    ui.add_enabled(enabled, egui::SelectableLabel::new(false, label))
+        .on_disabled_hover_text(hint)
+        .clicked()
 }

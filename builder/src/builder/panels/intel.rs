@@ -39,7 +39,7 @@ use crate::builder::BuilderState;
 pub(crate) fn show_map_intel_controls(ui: &mut Ui, state: &mut BuilderState) {
     ui.horizontal_wrapped(|ui| {
         ui.label("Seen through:")
-            .on_hover_text("Which faction's knowledge to view the map through. (omniscient) shows everything.");
+            .on_hover_text("The faction whose knowledge of a world is shown in the WORLD tab, under “Intel / fog of war”. The map itself stays as it is.");
         let current = state.history_panel.intel_observer.clone();
         let label = current
             .as_ref()
@@ -59,7 +59,7 @@ pub(crate) fn show_map_intel_controls(ui: &mut Ui, state: &mut BuilderState) {
             });
         ui.end_row();
         ui.label("Hide below:")
-            .on_hover_text("Confidence cutoff. Presences this faction is less sure of than the cutoff are hidden from the map.");
+            .on_hover_text("Confidence cutoff for that view in the WORLD tab: presences this faction is less sure of are left out. The map itself stays as it is.");
         ui.add(egui::Slider::new(&mut state.history_panel.intel_player_min_confidence, 0..=100).text("min confidence"));
         ui.end_row();
         if ui
@@ -72,7 +72,7 @@ pub(crate) fn show_map_intel_controls(ui: &mut Ui, state: &mut BuilderState) {
         if state.history_panel.intel_observer.is_some()
             && ui
                 .button("🚫  Clear lens")
-                .on_hover_text("Stop viewing through a faction — show the omniscient map.")
+                .on_hover_text("Stop viewing worlds through a faction.")
                 .clicked()
         {
             state.history_panel.intel_observer = None;

@@ -20,6 +20,14 @@ fn scaled_render_is_larger() {
 }
 
 #[test]
+fn a_png_has_the_same_pixels_and_is_much_smaller() {
+    let img = render(&sample_sector(), 2, None, RenderOptions::default());
+    let png = encode_png_bytes(&img).unwrap();
+    assert!(png.len() * 10 < img.as_raw().len(), "{}", png.len());
+    assert_eq!(image::load_from_memory(&png).unwrap().into_rgba8(), img);
+}
+
+#[test]
 fn a_picture_larger_than_the_memory_is_an_error() {
     let sector = empty_sector("a", "a", "a", 1 << 20, 1 << 20);
     let error = write_sector_png_to_with(&sector, "a.png".into(), 8, None, Default::default());

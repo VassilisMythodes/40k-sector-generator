@@ -9,6 +9,7 @@ use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
 
 use crate::errors::SectorError;
+use crate::ids::WorldId;
 use crate::sector_model::{GeneratedRoute, GeneratedSector, GeneratedWorld, RouteStability};
 
 use super::config::{
@@ -43,6 +44,18 @@ pub fn load_economy_file(path: &Utf8Path) -> Result<EconomyConfig, SectorError> 
 
 #[must_use]
 pub fn derive_with(sector: &GeneratedSector, cfg: &EconomyConfig) -> EconomyReport {
+    derive_with_own(sector, cfg, &BTreeMap::new(), &BTreeMap::new())
+}
+
+/// [`derive_with`], with figures of the user in place of the derived ones. All that follows from
+/// a figure, such as the supply lines, then follows from the user's.
+#[must_use]
+pub fn derive_with_own(
+    sector: &GeneratedSector,
+    cfg: &EconomyConfig,
+    own_vectors: &BTreeMap<WorldId, ResourceVector>,
+    own_outputs: &BTreeMap<WorldId, StrategicOutput>,
+) -> EconomyReport {
     if !cfg.enabled {
         return EconomyReport::default();
     }
@@ -75,9 +88,14 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &EconomyConfig) -> EconomyRepo
                 .get(pop_tag.as_ref())
                 .copied()
                 .unwrap_or_else(|| default_population_multiplier(&pop_tag));
-            let vector = base.scale(tech * pop);
+            let own_vector = own_vectors.get(&w.id);
+            let vector = own_vector
+                .cloned()
+                .unwrap_or_else(|| base.scale(tech * pop));
             sys_vec.add_assign(&vector);
-            let (strategic_output, supply_resilience) = derive_world_strategic_output(w, cfg);
+            let (derived_output, supply_resilience) = derive_world_strategic_output(w, cfg);
+            let own_output = own_outputs.get(&w.id);
+            let strategic_output = own_output.copied().unwrap_or(derived_output);
             sys_strategic.add_assign(&strategic_output);
 
             let shortages = resource_keys_where(&vector, |v| v <= -20.0);
@@ -86,9 +104,9 @@ pub fn derive_with(sector: &GeneratedSector, cfg: &EconomyConfig) -> EconomyRepo
                 system_id: sys.id.clone(),
                 world_id: w.id.clone(),
                 vector,
-                own_vector: false,
+                own_vector: own_vector.is_some(),
                 strategic_output,
-                own_output: false,
+                own_output: own_output.is_some(),
                 tithe_status: TitheStatus::Adequate,
                 supply_risk: SupplyRisk::Stable,
                 strategic_priority: priority_for(&strategic_output),

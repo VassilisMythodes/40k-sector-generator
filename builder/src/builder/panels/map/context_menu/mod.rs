@@ -40,9 +40,7 @@ use render::{
 // & friends via the internal `action::` path — so it is gated to the test build
 // to avoid an unused-import warning in the non-test lib.
 #[cfg(test)]
-pub(super) use action::{
-    apply_sector_menu_action, sector_menu_action_label, OpenInTarget, SectorMenuAction,
-};
+pub(super) use action::{apply_sector_menu_action, OpenInTarget, SectorMenuAction};
 pub(super) use resolve::{resolve_sector_context, sector_menu_target_is_stale};
 // `menu_anchor_pivot` is also consumed by `panels::system_map` (via the
 // `map/mod.rs` re-export), so its surface stays at panels-wide visibility.

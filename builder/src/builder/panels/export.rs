@@ -295,8 +295,8 @@ fn show_bitmap_settings(ui: &mut Ui, state: &mut BuilderState) {
         );
         labeled(
             ui,
-            "Shade faction areas",
-            "Tint each region with its controlling faction's colour (schema: faction_fill).",
+            "Faction colours",
+            "On the system maps, put a halo in the colour of the leading faction around each world (schema: faction_fill). The sector map stays as it is.",
             |ui| {
                 changed |= widgets::toggle(ui, &mut bm.faction_fill).changed();
             },

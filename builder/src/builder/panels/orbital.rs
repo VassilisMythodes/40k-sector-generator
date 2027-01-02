@@ -276,9 +276,11 @@ fn show_assets_editor(
             .first()
             .map(|(f, _)| f.clone())
             .unwrap_or_else(|| FactionId::new("unknown"));
-        let id_seq = assets.len() + 1;
+        let id = super::roster::free_id(&format!("{sys_id}-manual-"), |id| {
+            assets.iter().any(|a| a.id == id)
+        });
         assets.push(OrbitalAsset {
-            id: format!("{sys_id}-manual-{id_seq}"),
+            id,
             kind: OrbitalAssetKind::Station,
             faction_id: default_fid,
             strength: 50,

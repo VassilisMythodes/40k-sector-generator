@@ -307,76 +307,24 @@ impl BuilderState {
         }
     }
 
-    /// §E1..§E4 — run `economy::derive_with` against the live sector using the
+    /// §E1..§E4 — run `economy::derive_with_own` against the live sector using the
     /// in-memory `data_catalogs.economy` (defaulting to an enabled, empty
     /// config when none is loaded). Per-world overrides on
     /// [`Self::world_economy_overrides`] / [`Self::world_strategic_overrides`]
-    /// pin those fields on top of the derived report, the system rollups are
-    /// recomputed from the patched worlds, and per-system tithe / supply /
+    /// take the place of the derived figures, and per-system tithe / supply /
     /// priority overrides are applied last. The fresh report is installed at
     /// `sector.economy` (as an `Arc`) and invariant / validation dirty markers
     /// are armed. `cfg.feed_stability` is left to the generator: here the worlds
     /// would get hungrier with every refresh, out of reach of undo.
     pub fn recompute_economy(&mut self) {
-        use sectorforge::economy::{derive_with, ResourceVector, RESOURCE_KEYS};
         let mut cfg = self.data_catalogs.economy.clone().unwrap_or_default();
         cfg.enabled = true;
-        let mut report = derive_with(&self.sector, &cfg);
-
-        // §E1 / §E2 — pin per-world overrides on top of the freshly derived
-        // report so the user's signed sliders win against the table defaults.
-        for w in report.worlds.iter_mut() {
-            if let Some(v) = self.world_economy_overrides.get(&w.world_id) {
-                w.vector = v.clone();
-                w.own_vector = true;
-                w.shortages = RESOURCE_KEYS
-                    .iter()
-                    .filter(|k| v.get(k) <= -20.0)
-                    .map(|k| (*k).to_string())
-                    .collect();
-            }
-            if let Some(s) = self.world_strategic_overrides.get(&w.world_id) {
-                w.strategic_output = *s;
-                w.own_output = true;
-            }
-        }
-
-        // Recompute per-system aggregates from the patched per-world rows so
-        // §E1 / §E2 pins propagate into system surplus / shortage / strategic
-        // priority without re-walking the heavy derivation graph.
-        let mut by_system: BTreeMap<sectorforge::ids::SystemId, ResourceVector> = BTreeMap::new();
-        let mut strat_by_system: BTreeMap<
-            sectorforge::ids::SystemId,
-            sectorforge::economy::StrategicOutput,
-        > = BTreeMap::new();
-        for w in &report.worlds {
-            by_system
-                .entry(w.system_id.clone())
-                .or_default()
-                .add_assign(&w.vector);
-            strat_by_system
-                .entry(w.system_id.clone())
-                .or_default()
-                .add_assign(&w.strategic_output);
-        }
-        for sy in report.systems.iter_mut() {
-            if let Some(v) = by_system.get(&sy.system_id) {
-                sy.vector = v.clone();
-                sy.surplus_resources = RESOURCE_KEYS
-                    .iter()
-                    .filter(|k| v.get(k) >= 20.0)
-                    .map(|k| (*k).to_string())
-                    .collect();
-                sy.shortage_resources = RESOURCE_KEYS
-                    .iter()
-                    .filter(|k| v.get(k) <= -20.0)
-                    .map(|k| (*k).to_string())
-                    .collect();
-            }
-            if let Some(s) = strat_by_system.get(&sy.system_id) {
-                sy.strategic_output = *s;
-            }
-        }
+        let mut report = sectorforge::economy::derive_with_own(
+            &self.sector,
+            &cfg,
+            &self.world_economy_overrides,
+            &self.world_strategic_overrides,
+        );
 
         // §E3 — per-system overrides on tithe / supply / priority.
         for sy in report.systems.iter_mut() {
@@ -393,16 +341,6 @@ impl BuilderState {
                 sy.own_priority = true;
             }
         }
-
-        // Refresh sector-level balance + strategic totals from the patched rows.
-        let mut sector_balance = ResourceVector::default();
-        let mut strategic = sectorforge::economy::StrategicOutput::default();
-        for sy in &report.systems {
-            sector_balance.add_assign(&sy.vector);
-            strategic.add_assign(&sy.strategic_output);
-        }
-        report.sector_balance = sector_balance;
-        report.strategic_output = strategic;
 
         // D6: this install is *not* per-frame — every caller reaches here via
         // `ensure_fresh`, which gates on the LD1/LD2 BLAKE3 fingerprint and
@@ -857,95 +795,60 @@ impl BuilderState {
         ))
     }
 
-    /// §CF4 / §CF5: run `BuilderCommand::AdvanceConflictTicks` for `ticks` and
-    /// append per-system + per-world diff rows to the `conflict_panel` tick log.
-    /// Diffs
+    /// §CF4 / §CF5: run `BuilderCommand::AdvanceConflictTicks` for `ticks` on the
+    /// world or system `scope`, and append per-system + per-world diff rows to the
+    /// `conflict_panel` tick log. Diffs
     /// only land in the log when a momentum, intensity, defender, or visible
     /// controller field actually changed — pristine entities stay quiet.
     pub fn advance_conflict_ticks(
         &mut self,
         ticks: u32,
+        scope: super::types::TickLogScope,
     ) -> Result<(), crate::builder::errors::BuilderError> {
         use super::types::TickLogScope;
         use crate::builder::command::BuilderCommand;
         if ticks == 0 {
             return Ok(());
         }
-        let cmd = BuilderCommand::AdvanceConflictTicks {
+        self.run(BuilderCommand::AdvanceConflictTicks {
             ticks,
+            scope,
             relations: None,
-            before_world: Vec::new(),
-            before_system: Vec::new(),
-            before_dominant: Vec::new(),
-        };
-        self.run(cmd)?;
-        let last = self
-            .command_log
-            .get(self.command_cursor.saturating_sub(1))
-            .cloned();
+            before: None,
+        })?;
+        let last = self.command_log.get(self.command_cursor.saturating_sub(1));
         let Some(BuilderCommand::AdvanceConflictTicks {
-            before_world,
-            before_system,
+            before: Some(before),
             ..
         }) = last
         else {
             return Ok(());
         };
+        let Some(&at) = self.index.systems.get(&before.id) else {
+            return Ok(());
+        };
+        let (before, after) = (before.clone(), &self.sector.systems[at]);
         let next_index = self
             .conflict_panel
             .tick_log
             .back()
             .map(|e| e.tick_index + 1)
             .unwrap_or(0);
-        let mut sys_lookup: BTreeMap<sectorforge::ids::WorldId, sectorforge::ids::SystemId> =
-            BTreeMap::new();
-        for sys in &self.sector.systems {
-            for w in &sys.worlds {
-                sys_lookup.insert(w.id.clone(), sys.id.clone());
-            }
-        }
-        for (sys_id, before) in &before_system {
-            let Some(sys) = self.sector.systems.iter().find(|s| s.id == *sys_id) else {
-                continue;
+        let system = TickLogScope::System(before.id.clone());
+        let mut moved = vec![(system, &before.conflict, &after.conflict)];
+        for (old, new) in before.worlds.iter().zip(&after.worlds) {
+            let scope = TickLogScope::World {
+                system: before.id.clone(),
+                world: old.id.clone(),
             };
-            let after = &sys.conflict;
-            if before == after {
-                continue;
-            }
-            self.push_tick_entry(tick_log_entry(
-                next_index,
-                TickLogScope::System(sys_id.clone()),
-                before,
-                after,
-            ));
+            moved.push((scope, &old.conflict, &new.conflict));
         }
-        for (world_id, before) in &before_world {
-            let Some(sys_id) = sys_lookup.get(world_id).cloned() else {
-                continue;
-            };
-            let Some(world) = self
-                .sector
-                .systems
-                .iter()
-                .flat_map(|s| s.worlds.iter())
-                .find(|w| w.id == *world_id)
-            else {
-                continue;
-            };
-            let after = &world.conflict;
-            if before == after {
-                continue;
-            }
-            self.push_tick_entry(tick_log_entry(
-                next_index,
-                TickLogScope::World {
-                    system: sys_id,
-                    world: world_id.clone(),
-                },
-                before,
-                after,
-            ));
-        }
+        let entries: Vec<_> = moved
+            .into_iter()
+            .filter(|(_, old, new)| old != new)
+            .map(|(scope, old, new)| tick_log_entry(next_index, scope, old, new))
+            .collect();
+        entries.into_iter().for_each(|e| self.push_tick_entry(e));
         Ok(())
     }
 

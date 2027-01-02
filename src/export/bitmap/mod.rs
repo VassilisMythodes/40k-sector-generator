@@ -49,21 +49,24 @@ pub(crate) use primitives::{
 /// reaching into the other.
 pub use super::render_core::RenderOptions;
 
+/// Packs an image as PNG. Lossless. Level 1 without a filter is quick and suits the plain areas of a
+/// map; `CompressionType::Fast` without a filter does not make the file smaller than its pixels.
+fn write_png(img: &RgbaImage, to: impl std::io::Write) -> image::ImageResult<()> {
+    let (w, h) = img.dimensions();
+    PngEncoder::new_with_quality(to, CompressionType::Level(1), FilterType::NoFilter).write_image(
+        img.as_raw(),
+        w,
+        h,
+        ExtendedColorType::Rgba8,
+    )
+}
+
 /// Save an RGBA image as PNG using fast (low-CPU) deflate. Lossless.
 pub(crate) fn save_png_fast(img: &RgbaImage, path: &Utf8Path) -> Result<(), SectorError> {
     let file = crate::fs::File::create(path.as_std_path())
         .map_err(|e| SectorError::export(path.as_str(), e.to_string()))?;
-    let writer = std::io::BufWriter::new(file);
-    let encoder = PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::NoFilter);
-    encoder
-        .write_image(
-            img.as_raw(),
-            img.width(),
-            img.height(),
-            ExtendedColorType::Rgba8,
-        )
-        .map_err(|e| SectorError::export(path.as_str(), e.to_string()))?;
-    Ok(())
+    write_png(img, std::io::BufWriter::new(file))
+        .map_err(|e| SectorError::export(path.as_str(), e.to_string()))
 }
 
 /// Render the sector PNG to `output_dir/sector.png` with the given
@@ -90,7 +93,8 @@ pub fn write_sector_png_to_with(
 ) -> Result<(), SectorError> {
     let (_, w, h) = image_size(sector, &Geom::new(scale, &opts.theme), &opts);
     let bytes = 4 * w as u64 * h as u64;
-    // A web page has 4 GB, and packing a picture can take more than five times its size.
+    // A web page has 4 GB. shortcut: this limit is from a way of packing that took five times the
+    // size of the picture. Try a higher one when somebody needs a larger map as PNG.
     let page_is_full = cfg!(target_arch = "wasm32") && bytes > 512 << 20;
     if page_is_full || Vec::<u8>::new().try_reserve_exact(bytes as usize).is_err() {
         let message = format!(
@@ -116,25 +120,15 @@ pub fn render_sector_image(
 }
 
 /// docs/OPTIMIZE.txt G1: encode an in-memory RGBA image to PNG bytes. Same encoder
-/// settings as [`write_bitmap_with`] (fast deflate, no filter). Bench /
-/// golden-test only — production callers should use [`write_bitmap_with`] /
-/// [`write_sector_png_to_with`] which stream straight to disk.
+/// settings as [`write_bitmap_with`]. Bench / golden-test only — production callers
+/// should use [`write_bitmap_with`] / [`write_sector_png_to_with`], which write to disk.
 ///
 /// # Errors
 ///
 /// Returns [`SectorError::ExportFailed`] if the encoder rejects the buffer.
 pub fn encode_png_bytes(img: &RgbaImage) -> Result<Vec<u8>, SectorError> {
-    let mut buf: Vec<u8> = Vec::with_capacity(img.as_raw().len() / 4);
-    let encoder =
-        PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::NoFilter);
-    encoder
-        .write_image(
-            img.as_raw(),
-            img.width(),
-            img.height(),
-            ExtendedColorType::Rgba8,
-        )
-        .map_err(|e| SectorError::export("<memory>", e.to_string()))?;
+    let mut buf = Vec::new();
+    write_png(img, &mut buf).map_err(|e| SectorError::export("<memory>", e.to_string()))?;
     Ok(buf)
 }
 

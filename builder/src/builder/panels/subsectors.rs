@@ -85,6 +85,7 @@ pub(crate) fn apply_subsector_overrides(subs: &mut [Subsector], state: &BuilderS
             }
             moves.push((sid.clone(), target_sub_id.clone()));
         }
+        let mut moved = false;
         for (sid, target) in moves {
             let from_idx = subs.iter().position(|s| s.system_ids.contains(&sid));
             let to_idx = subs.iter().position(|s| s.id.as_ref() == target.as_str());
@@ -97,6 +98,11 @@ pub(crate) fn apply_subsector_overrides(subs: &mut [Subsector], state: &BuilderS
             subs[from_idx].system_ids.retain(|x| x != &sid);
             subs[to_idx].system_ids.push(sid);
             subs[to_idx].system_ids.sort();
+            moved = true;
+        }
+        if moved {
+            // It fails only for a system that is in no cell, and `subs` has them all.
+            let _ = sectorforge::subsectors::recount_subsectors(&state.sector, subs);
         }
     }
 
@@ -703,6 +709,9 @@ mod tests {
             .find(|s| s.system_ids.contains(&moving))
             .expect("system still present");
         assert_eq!(new_owner.id, recipient.id);
+        for cell in &after {
+            assert_eq!(cell.summary.system_count as usize, cell.system_ids.len());
+        }
     }
 
     #[test]
